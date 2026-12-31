@@ -185,13 +185,13 @@ On a static site a change is online only some time after it was saved: Sill wait
 
 - **3 updates go live in 0:24** while changes wait for the next publish. The countdown runs in the browser towards the queued publish job's start and never counts past 0:00; the state itself always comes from the server. A publish by hand without a waiting change reads **Site publishes in 0:24**.
 - **Publishing 3 updates…** while the build runs, with "1 more waits" or "N more wait" when further changes arrived during it.
-- **3 updates are live** for a few seconds when a publish this tab saw waiting or running has finished, then the status goes away.
+- **3 updates are live** for a few seconds when the build this tab watched has finished, then the status goes away. It reads **All updates are live** when the tab did not see everything that was built, and **Site is live** after a publish by hand without a change. It stays while its list is open or the keyboard focus is on it.
 - **3 updates are not live** when the newest publish failed; it stays until a publish succeeds. The list names the time of the next try when Sill makes one by itself.
 - **3 updates wait for Publish now** while a publishing host is connected and automatic publishing to it is off. They go live with the next publish by hand.
 
-One change reads "1 update". On a phone, and in the entry editor on all but very wide screens, the status is an icon with the number. Screen readers hear the state when it changes, never the countdown.
+One change reads "1 update". On a phone, and in the entry editor on all but very wide screens, the status is an icon with the number; on a phone the language button then shows only its code. Screen readers hear the state when it changes, never the countdown.
 
-Choosing the status opens the changes, newest first: what changed, who did it and when, with a link to the entry when you may open it. Titles and names follow the publishing history's rules; what you may not read is counted as "1 more change" or "N more changes". At the bottom, **Publish now** starts a publish for people who may run one, and a **Publishing** link opens the publishing history for people who have that page. The status asks the server every 30 seconds, more often while something waits or runs, and never from a hidden tab; a publish, unpublish, trash, quick edit or bulk action in the same tab refreshes it at once.
+Choosing the status opens the changes, newest first: what changed, who did it and when, with a link to the entry when you may open it. Titles and names follow the publishing history's rules; what you may not read is counted as "1 more change" or "N more changes". At the bottom, **Publish now** starts a publish for people who may run one, and a **Publishing** link opens the publishing history for people who have that page. The status asks the server every 10 seconds on a static site and every 30 on a live one, more often around a publish, and never from a hidden tab; a publish, unpublish, trash, quick edit, bulk action or publish by hand in the same tab refreshes it at once.
 
 ## Writing brief, outline and focus keyword
 

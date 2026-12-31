@@ -5,6 +5,7 @@ import { CloudUpload } from 'lucide-react';
 import { api, type Profile } from '../api';
 import { invalidatePublishState, publishStateKeys, type PublishStatus } from '../publish-state-query';
 import { can } from '../capabilities';
+import { siteQuery } from '../nav';
 import { publishingAccess, publishingErrorMessage, republishSite } from '../deploys';
 import { formatDateTime } from '../format';
 import { showToast } from '../toast';
@@ -28,10 +29,14 @@ function serverTime(status: PublishStatus, dataUpdatedAt: number, at = Date.now(
   return Date.parse(status.now) + at - dataUpdatedAt;
 }
 
-function activeInterval(status: PublishStatus, dataUpdatedAt: number): number {
+// A static site publishes about 30 seconds after a change, so a calm tab asks
+// often enough to show other people's countdown.
+const CALM_MS = { static: 10_000, live: 30_000 };
+
+function activeInterval(status: PublishStatus, dataUpdatedAt: number, calm: number): number {
   if (status.state === 'publishing') return 3000;
-  if (!status.goes_live_at) return 30_000;
-  return Date.parse(status.goes_live_at) - serverTime(status, dataUpdatedAt) <= 5000 ? 3000 : 30_000;
+  if (!status.goes_live_at) return calm;
+  return Date.parse(status.goes_live_at) - serverTime(status, dataUpdatedAt) <= 5000 ? 3000 : calm;
 }
 
 function countdownText(goesLiveAt: string, serverNow: number): string {
@@ -58,19 +63,50 @@ export function publishStateText(status: PublishStatus, serverNow = Date.parse(s
   return '';
 }
 
-function liveMessage(count: number): string {
-  if (!count) return 'Site is live';
-  return `${updates(count)} ${count === 1 ? 'is' : 'are'} live`;
+// What this tab saw since the status appeared: the most updates outstanding,
+// and the build it saw last: whether it was the only one, and its count unless
+// more waited behind it.
+interface Trail {
+  most: number;
+  run: number | null;
+  onlyRun: boolean;
+  number: number | null;
+}
+
+interface Seen {
+  status?: PublishStatus;
+  trail?: Trail;
+  live?: { text: string; number: number | null };
+}
+
+function see({ trail, live }: Seen, status: PublishStatus): Seen {
+  if (status.state === 'held') return { status, ...(trail && { trail }) };
+  if (status.state === 'idle') {
+    if (!trail) return { status, ...(live && { live }) };
+    if (!trail.most) return { status, live: { text: 'Site is live', number: null } };
+    const certain = trail.onlyRun && trail.number === trail.most && trail.run === status.run_id;
+    if (!certain) return { status, live: { text: 'All updates are live', number: null } };
+    return { status, live: { text: `${updates(trail.most)} ${trail.most === 1 ? 'is' : 'are'} live`, number: trail.most } };
+  }
+  const next = { ...(trail ?? { run: null, onlyRun: true, number: null }), most: Math.max(trail?.most ?? 0, status.count + status.more) };
+  if (status.state === 'publishing') {
+    next.onlyRun &&= next.run === null || next.run === status.run_id;
+    next.run = status.run_id;
+    next.number = status.more ? null : status.count;
+  }
+  return { status, trail: next };
 }
 
 export function PublishState({ user }: { user: Profile }) {
   const queryClient = useQueryClient();
   const visible = useDocumentVisible();
   const [now, setNow] = useState(() => Date.now());
-  const [live, setLive] = useState<{ count: number; until: number } | null>(null);
+  const [seen, setSeen] = useState<Seen>({});
+  const [open, setOpen] = useState(false);
   const [announcement, setAnnouncement] = useState('');
-  const outstanding = useRef<number | null>(null);
   const announcedState = useRef<string | undefined>(undefined);
+  const calm = CALM_MS[useQuery(siteQuery).data?.effective_render_mode === 'static' ? 'static' : 'live'];
+  const live = seen.live;
   const { data, dataUpdatedAt } = useQuery({
     queryKey: publishStateKeys.all,
     queryFn: async ({ signal }) => (await api<{ data: PublishStatus }>('/publish-status', { signal })).data,
@@ -78,12 +114,14 @@ export function PublishState({ user }: { user: Profile }) {
     refetchInterval: (query) => {
       if (!visible) return false;
       const status = query.state.data;
-      if (!status) return 30_000;
+      if (!status) return calm;
       if (live) return 3000;
-      return activeInterval(status, query.state.dataUpdatedAt);
+      return activeInterval(status, query.state.dataUpdatedAt, calm);
     },
   });
-  const [open, setOpen] = useState(false);
+  // During render, not in an effect: a frame without a text would take the
+  // button away, and the focus with it.
+  if (data && data !== seen.status) setSeen(see(seen, data));
   const publishNow = useMutation({
     mutationFn: () => republishSite(),
     onSuccess: () => {
@@ -93,20 +131,12 @@ export function PublishState({ user }: { user: Profile }) {
     onError: (err) => showToast(publishingErrorMessage(err, 'Publish now')),
   });
   useEffect(() => {
-    if (!data) return;
-    if (data.state === 'waiting' || data.state === 'publishing' || data.state === 'failed') {
-      outstanding.current = Math.max(outstanding.current ?? 0, data.count + data.more);
-      setLive(null);
-    } else if (data.state === 'idle' && outstanding.current !== null) {
-      setLive({ count: outstanding.current, until: Date.now() + 6000 });
-      outstanding.current = null;
-    }
-  }, [data]);
-  useEffect(() => {
     if (!live) return;
-    const timer = setTimeout(() => setLive(null), Math.max(0, live.until - Date.now()));
-    return () => clearTimeout(timer);
-  }, [live]);
+    const timer = setInterval(() => {
+      if (!open && !document.activeElement?.closest('.shell-ps')) setSeen(({ live: _, ...rest }) => rest);
+    }, 6000);
+    return () => clearInterval(timer);
+  }, [live, open]);
   useEffect(() => {
     if (!data?.goes_live_at) return;
     const untilLastFive = Date.parse(data.goes_live_at) - serverTime(data, dataUpdatedAt) - 5000;
@@ -119,7 +149,7 @@ export function PublishState({ user }: { user: Profile }) {
     const timer = setInterval(() => setNow(Date.now()), 1000);
     return () => clearInterval(timer);
   }, [data?.state]);
-  const liveText = live ? liveMessage(live.count) : '';
+  const liveText = live?.text ?? '';
   const displayState = data?.state === 'idle' && liveText ? 'live' : data?.state;
   useEffect(() => {
     if (!data || displayState === announcedState.current) return;
@@ -144,7 +174,7 @@ export function PublishState({ user }: { user: Profile }) {
     </div>
   );
   if (!data || !text) return liveRegion;
-  const number = data.state === 'idle' ? live?.count : data.count + data.more;
+  const number = data.state === 'idle' ? live?.number : data.count + data.more;
   const mayPublish = can(user, 'deploys:run') || can(user, 'deploys:manage');
   return (
     <>

@@ -40,6 +40,7 @@ let statusAnswer: PublishStatus = idleStatus();
 let fetches: string[] = [];
 let fakeTimers = false;
 let dynamicNow = false;
+let renderMode = 'static';
 
 function idleStatus(): PublishStatus {
   return { state: 'idle', count: 0, more: 0, goes_live_at: null, now: T0.toISOString(), run_id: null, changes: [], hidden: 0 };
@@ -59,7 +60,7 @@ async function fakeFetch(input: string | URL | Request, init?: RequestInit): Pro
         name: 'Site',
         site_url: 'http://site.test',
         timezone: 'UTC',
-        effective_render_mode: 'static',
+        effective_render_mode: renderMode,
         automatic_publishing: true,
         languages: [{ code: 'en', name: 'English', direction: 'ltr', url_prefix: '', is_default: true }],
       },
@@ -77,6 +78,7 @@ beforeEach(() => {
   fetches = [];
   statusAnswer = idleStatus();
   dynamicNow = false;
+  renderMode = 'static';
   setSystemTime(T0);
   globalThis.fetch = Object.assign(fakeFetch, { preconnect: real.fetch.preconnect });
   Object.defineProperty(globalThis, 'EventSource', { configurable: true, value: class { addEventListener() {} close() {} } });
@@ -90,11 +92,17 @@ afterEach(async () => {
   setSystemTime();
 });
 
+// Fake timers stop the clock, so answers in flight need turns of the promise queue.
+async function answersArrive() {
+  for (let turn = 0; turn < 50; turn++) await Promise.resolve();
+}
+
 async function settle(ms = 20) {
   await act(async () => {
-    if (fakeTimers) jest.advanceTimersByTime(ms);
-    else await new Promise((resolve) => setTimeout(resolve, ms));
-    await Promise.resolve();
+    if (!fakeTimers) return void (await new Promise((resolve) => setTimeout(resolve, ms)));
+    await answersArrive();
+    jest.advanceTimersByTime(ms);
+    await answersArrive();
   });
 }
 
@@ -129,6 +137,16 @@ async function mountShell(who: Profile = user) {
   return { client, host, router };
 }
 
+type Client = Awaited<ReturnType<typeof mountShell>>['client'];
+
+async function answer(client: Client, next: Partial<PublishStatus>) {
+  statusAnswer = { ...idleStatus(), ...next };
+  await act(async () => client.invalidateQueries({ queryKey: publishStateKeys.all }));
+  await settle();
+}
+
+const statusLabel = () => document.querySelector('.shell-ps')?.getAttribute('aria-label') ?? null;
+
 test('a waiting publish says how many updates go live and when', async () => {
   statusAnswer = {
     ...idleStatus(),
@@ -151,19 +169,15 @@ test('the countdown runs in the browser and never below zero', async () => {
     changes: [],
   };
   fakeTimers = true;
+  dynamicNow = true;
   jest.useFakeTimers();
+  setSystemTime(T0);
   try {
     await mountShell();
     expect(document.body.textContent).toContain('1 update goes live in 0:24');
-    await act(async () => {
-      jest.advanceTimersByTime(2000);
-      await Promise.resolve();
-    });
+    await settle(2000);
     expect(document.body.textContent).toContain('1 update goes live in 0:22');
-    await act(async () => {
-      jest.advanceTimersByTime(30_000);
-      await Promise.resolve();
-    });
+    for (let second = 0; second < 30; second++) await settle(1000);
     expect(document.body.textContent).toContain('1 update goes live in 0:00');
     expect(document.body.textContent).not.toContain('-');
   } finally {
@@ -196,42 +210,88 @@ test('nothing waiting shows no status control', async () => {
   expect(document.querySelector('.shell-ps')).toBeNull();
 });
 
-test('a publish this tab saw waiting reads live for six seconds after the answer turns idle', async () => {
-  statusAnswer = { ...idleStatus(), state: 'waiting', count: 2, goes_live_at: new Date(T0.getTime() + 5_000).toISOString(), changes: [] };
+test('a build this tab saw reads live with its number for six seconds after it finishes', async () => {
+  statusAnswer = { ...idleStatus(), state: 'waiting', count: 2, run_id: 6, goes_live_at: new Date(T0.getTime() + 5_000).toISOString() };
   fakeTimers = true;
   jest.useFakeTimers();
   try {
-    const { client } = await mountShell();
-    statusAnswer = idleStatus();
-    await act(async () => {
-      await client.invalidateQueries({ queryKey: publishStateKeys.all });
-    });
-    await settle();
-    expect(document.body.textContent).toContain('2 updates are live');
-    await act(async () => {
-      jest.advanceTimersByTime(5999);
-      await Promise.resolve();
-    });
-    expect(document.body.textContent).toContain('2 updates are live');
-    await act(async () => {
-      jest.advanceTimersByTime(1);
-      await Promise.resolve();
-    });
-    expect(document.body.textContent).not.toContain('2 updates are live');
+    const { client, host } = await mountShell();
+    await answer(client, { state: 'publishing', count: 2, run_id: 7 });
+    await answer(client, { run_id: 7 });
+    expect(statusLabel()).toBe('2 updates are live');
+    expect(host.querySelector('.shell-ps-count')?.textContent).toBe('2');
+    await settle(5900);
+    expect(statusLabel()).toBe('2 updates are live');
+    await settle(100);
+    expect(statusLabel()).toBeNull();
   } finally {
     fakeTimers = false;
     jest.useRealTimers();
   }
 });
 
-test('the number for narrow bars stays while the updates are live', async () => {
-  statusAnswer = { ...idleStatus(), state: 'waiting', count: 2, goes_live_at: new Date(T0.getTime() + 5_000).toISOString() };
+test('a live message names a number only when this tab saw everything that went live', async () => {
+  const cases: [string, Partial<PublishStatus>[], string][] = [
+    ['a build missed between two answers', [{ state: 'waiting', count: 1, run_id: 6 }, { run_id: 7 }], 'All updates are live'],
+    ['more waiting behind the build', [{ state: 'publishing', count: 1, more: 1, run_id: 7 }, { run_id: 7 }], 'All updates are live'],
+    ['a second build finished unseen', [{ state: 'publishing', count: 1, run_id: 7 }, { run_id: 8 }], 'All updates are live'],
+    [
+      'a second build since the status appeared',
+      [{ state: 'publishing', count: 1, run_id: 7 }, { state: 'publishing', count: 1, run_id: 8 }, { state: 'publishing', count: 1, run_id: 8, now: '2026-02-01T12:00:03Z' }, { run_id: 8 }],
+      'All updates are live',
+    ],
+    ['fewer in the build than waited before', [{ state: 'waiting', count: 3, run_id: 6 }, { state: 'publishing', count: 1, run_id: 8 }, { run_id: 8 }], 'All updates are live'],
+    ['one build seen whole', [{ state: 'publishing', count: 1, run_id: 7 }, { run_id: 7 }], '1 update is live'],
+    ['a publish by hand without an update', [{ state: 'publishing', run_id: 7 }, { run_id: 7 }], 'Site is live'],
+  ];
+  for (const [name, answers, want] of cases) {
+    statusAnswer = idleStatus();
+    const { client } = await mountShell();
+    for (const next of answers) await answer(client, next);
+    expect([name, statusLabel()]).toEqual([name, want]);
+    for (const cleanup of cleanups.splice(0)) await cleanup();
+  }
+});
+
+test('the status keeps its button and the focus through live, and goes away once the focus left', async () => {
+  statusAnswer = { ...idleStatus(), state: 'publishing', count: 1, run_id: 7 };
+  fakeTimers = true;
+  jest.useFakeTimers();
+  try {
+    const { client, host } = await mountShell();
+    const button = host.querySelector<HTMLButtonElement>('.shell-ps');
+    button?.focus();
+    await answer(client, { run_id: 7 });
+    expect(statusLabel()).toBe('1 update is live');
+    expect(host.querySelector('.shell-ps')).toBe(button);
+    expect(document.activeElement).toBe(button);
+    await settle(20_000);
+    expect(document.activeElement).toBe(button);
+    button?.blur();
+    await settle(6000);
+    expect(statusLabel()).toBeNull();
+  } finally {
+    fakeTimers = false;
+    jest.useRealTimers();
+  }
+});
+
+test('the open list stays open after live until it is closed', async () => {
+  statusAnswer = { ...idleStatus(), state: 'publishing', count: 1, run_id: 7 };
   const { client, host } = await mountShell();
-  statusAnswer = idleStatus();
-  await act(async () => client.invalidateQueries({ queryKey: publishStateKeys.all }));
+  await act(async () => host.querySelector<HTMLButtonElement>('.shell-ps')?.click());
   await settle();
-  expect(host.querySelector('.shell-ps-text')?.textContent).toBe('2 updates are live');
-  expect(host.querySelector('.shell-ps-count')?.textContent).toBe('2');
+  expect(document.querySelector('.shell-ps-pop')).not.toBeNull();
+  fakeTimers = true;
+  jest.useFakeTimers();
+  try {
+    await answer(client, { run_id: 7 });
+    await settle(20_000);
+    expect(document.querySelector('.shell-ps-h')?.textContent).toBe('1 update is live');
+  } finally {
+    fakeTimers = false;
+    jest.useRealTimers();
+  }
 });
 
 test('a build without counted changes shows no number', async () => {
@@ -293,31 +353,19 @@ test('the shared query asks slowly while calm and quickly around the build', asy
   fakeTimers = true;
   jest.useFakeTimers();
   dynamicNow = true;
-  statusAnswer = { ...idleStatus(), state: 'waiting', count: 2, goes_live_at: new Date(Date.now() + 20_000).toISOString(), changes: [] };
+  statusAnswer = { ...idleStatus(), state: 'waiting', count: 2, goes_live_at: new Date(Date.now() + 12_000).toISOString(), changes: [] };
   const publishCalls = () => fetches.filter((call) => call.includes('/publish-status')).length;
   try {
     await mountShell();
     const initial = publishCalls();
-    await act(async () => {
-      jest.advanceTimersByTime(14_900);
-      await Promise.resolve();
-    });
+    await settle(6900);
     expect(publishCalls()).toBe(initial);
-    await act(async () => {
-      jest.advanceTimersByTime(100);
-      await Promise.resolve();
-    });
+    await settle(100);
     expect(publishCalls()).toBe(initial + 1);
     await settle();
-    await act(async () => {
-      jest.advanceTimersByTime(2880);
-      await Promise.resolve();
-    });
+    await settle(2880);
     expect(publishCalls()).toBe(initial + 1);
-    await act(async () => {
-      jest.advanceTimersByTime(100);
-      await Promise.resolve();
-    });
+    await settle(100);
     expect(publishCalls()).toBe(initial + 2);
   } finally {
     fakeTimers = false;
@@ -348,7 +396,7 @@ test('a failed publish that goes through at its next try says the updates are li
   statusAnswer = idleStatus();
   await act(async () => client.invalidateQueries({ queryKey: publishStateKeys.all }));
   await settle();
-  expect(host.querySelector('.shell-ps')?.getAttribute('aria-label')).toBe('2 updates are live');
+  expect(host.querySelector('.shell-ps')?.getAttribute('aria-label')).toBe('All updates are live');
 });
 
 test('a failed publish asks quickly around its next try', async () => {
@@ -375,28 +423,25 @@ test('a failed publish asks quickly around its next try', async () => {
   }
 });
 
-test('an idle publish state asks again after thirty seconds', async () => {
-  fakeTimers = true;
-  jest.useFakeTimers();
-  const publishCalls = () => fetches.filter((call) => call.includes('/publish-status')).length;
-  try {
-    await mountShell();
-    const initial = publishCalls();
-    await act(async () => {
-      jest.advanceTimersByTime(29_000);
-      await Promise.resolve();
-    });
-    expect(publishCalls()).toBe(initial);
-    await act(async () => {
-      jest.advanceTimersByTime(1000);
-      await Promise.resolve();
-    });
-    expect(publishCalls()).toBe(initial + 1);
-  } finally {
-    fakeTimers = false;
-    jest.useRealTimers();
-  }
-});
+for (const [mode, seconds] of [['static', 10], ['live', 30]] as const) {
+  test(`an idle status asks again after ${seconds} seconds on a ${mode} site`, async () => {
+    renderMode = mode;
+    fakeTimers = true;
+    jest.useFakeTimers();
+    const publishCalls = () => fetches.filter((call) => call.includes('/publish-status')).length;
+    try {
+      await mountShell();
+      const initial = publishCalls();
+      await settle(seconds * 1000 - 500);
+      expect(publishCalls()).toBe(initial);
+      await settle(500);
+      expect(publishCalls()).toBe(initial + 1);
+    } finally {
+      fakeTimers = false;
+      jest.useRealTimers();
+    }
+  });
+}
 
 test('a just-finished publish keeps asking quickly while its live message shows', async () => {
   fakeTimers = true;
@@ -411,17 +456,11 @@ test('a just-finished publish keeps asking quickly while its live message shows'
       await client.invalidateQueries({ queryKey: publishStateKeys.all });
     });
     await settle();
-    expect(document.body.textContent).toContain('2 updates are live');
+    expect(document.body.textContent).toContain('All updates are live');
     const before = publishCalls();
-    await act(async () => {
-      jest.advanceTimersByTime(2900);
-      await Promise.resolve();
-    });
+    await settle(2900);
     expect(publishCalls()).toBe(before);
-    await act(async () => {
-      jest.advanceTimersByTime(100);
-      await Promise.resolve();
-    });
+    await settle(100);
     expect(publishCalls()).toBe(before + 1);
   } finally {
     fakeTimers = false;
@@ -499,10 +538,7 @@ test('one live region announces a changed state and never the countdown', async 
     const region = () => document.querySelector('[data-publish-state-live]');
     expect(region()?.getAttribute('aria-live')).toBe('polite');
     expect(region()?.textContent).toBe('2 updates are waiting to go live');
-    await act(async () => {
-      jest.advanceTimersByTime(2000);
-      await Promise.resolve();
-    });
+    await settle(2000);
     expect(region()?.textContent).toBe('2 updates are waiting to go live');
     expect(region()?.textContent).not.toContain('0:');
     statusAnswer = { ...idleStatus(), state: 'publishing', count: 2, changes: [] };

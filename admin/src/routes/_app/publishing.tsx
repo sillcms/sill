@@ -43,6 +43,7 @@ import {
   runWhat,
   updateDeployHook,
 } from '../../deploys';
+import { invalidatePublishState } from '../../publish-state-query';
 import {
   createSiteZip,
   siteZipAddress,
@@ -109,6 +110,7 @@ function PublishingPage() {
       watch();
       void queryClient.invalidateQueries({ queryKey: deployKeys.all });
       void queryClient.invalidateQueries({ queryKey: homeKeys.live() });
+      invalidatePublishState(queryClient);
     },
   });
 
@@ -431,6 +433,7 @@ function HistoryCard({ who, watchUntil, onQueued }: { who: HasCapabilities; watc
       onQueued();
       void queryClient.invalidateQueries({ queryKey: deployKeys.all });
       void queryClient.invalidateQueries({ queryKey: homeKeys.live() });
+      invalidatePublishState(queryClient);
     },
     onError: (err) => {
       if (err instanceof ApiError && err.status === 409) void queryClient.invalidateQueries({ queryKey: deployKeys.all });

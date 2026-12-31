@@ -42,11 +42,13 @@
   }
 }
 
+/* On a phone the number is a badge on the icon, and the language button keeps
+   only its code, so the page title keeps its room. */
 @media (max-width: 767px) {
   .shell-ps {
-    min-width: 32px;
-    padding: 0 var(--sp-4);
-    gap: var(--sp-4);
+    position: relative;
+    width: 32px;
+    padding: 0;
     justify-content: center;
   }
 
@@ -55,9 +57,24 @@
   }
 
   .shell-ps-count {
-    display: initial;
-    font-size: var(--text-xs);
+    display: block;
+    position: absolute;
+    top: -6px;
+    inset-inline-end: -6px;
+    min-width: 16px;
+    padding: 0 4px;
+    border-radius: 8px;
+    background: var(--pri);
+    color: var(--pri-ink);
+    font-size: 10px;
     font-weight: 600;
+    line-height: 16px;
+    text-align: center;
+    box-sizing: border-box;
+  }
+
+  .shell-top:has(.shell-ps) .shell-lang svg {
+    display: none;
   }
 }
 
