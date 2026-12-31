@@ -9,12 +9,14 @@ import (
 	"net/http/httptest"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"go.opentelemetry.io/otel/metric"
 	collogpb "go.opentelemetry.io/proto/slim/otlp/collector/logs/v1"
 	colmetricpb "go.opentelemetry.io/proto/slim/otlp/collector/metrics/v1"
+	metricspb "go.opentelemetry.io/proto/slim/otlp/metrics/v1"
 	"google.golang.org/protobuf/proto"
 )
 
@@ -350,5 +352,122 @@ func TestSwapWaitsForASlowOldExporterForFiveSecondsAtMost(t *testing.T) {
 		}
 	case <-time.After(6 * time.Second):
 		t.Fatal("swap off did not finish")
+	}
+}
+
+func TestConnectionCheckSendsOneTestLogAndOneEmptyMetricsExport(t *testing.T) {
+	type call struct {
+		path         string
+		key          string
+		logRecords   int
+		metricPoints int
+	}
+	var mu sync.Mutex
+	var calls []call
+	collector := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, err := io.ReadAll(r.Body)
+		if err != nil {
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		got := call{path: r.URL.Path, key: r.Header.Get("x-api-key")}
+		switch r.URL.Path {
+		case "/v1/logs":
+			var export collogpb.ExportLogsServiceRequest
+			if err := proto.Unmarshal(body, &export); err != nil {
+				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
+			for _, resource := range export.ResourceLogs {
+				for _, scope := range resource.ScopeLogs {
+					got.logRecords += len(scope.LogRecords)
+				}
+			}
+		case "/v1/metrics":
+			var export colmetricpb.ExportMetricsServiceRequest
+			if err := proto.Unmarshal(body, &export); err != nil {
+				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
+			for _, resource := range export.ResourceMetrics {
+				for _, scope := range resource.ScopeMetrics {
+					for _, metric := range scope.Metrics {
+						switch data := metric.Data.(type) {
+						case *metricspb.Metric_Sum:
+							got.metricPoints += len(data.Sum.DataPoints)
+						case *metricspb.Metric_Gauge:
+							got.metricPoints += len(data.Gauge.DataPoints)
+						}
+					}
+				}
+			}
+		}
+		mu.Lock()
+		calls = append(calls, got)
+		mu.Unlock()
+		w.Header().Set("Content-Type", "application/x-protobuf")
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer collector.Close()
+	shutdown, monitor := swapTestSetup(t)
+	defer func() { _ = shutdown(context.Background()) }()
+
+	result, err := monitor.TestConnection(context.Background(), &ExporterConfig{
+		Address: collector.URL, HeaderName: "x-api-key", Key: Secret("candidate-key-marker"),
+		Logs: true, Metrics: true, Transport: collector.Client().Transport,
+	})
+	if err != nil {
+		t.Fatalf("test connection: %v", err)
+	}
+	if !result.Accepted || result.Failure != "" {
+		t.Fatalf("result = %+v, want accepted without a failure", result)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(calls) != 2 {
+		t.Fatalf("calls = %+v, want one log and one metrics export", calls)
+	}
+	for _, got := range calls {
+		if got.key != "candidate-key-marker" {
+			t.Errorf("%s key header = %q", got.path, got.key)
+		}
+	}
+	if calls[0].path != "/v1/logs" || calls[0].logRecords != 1 {
+		t.Errorf("first call = %+v, want one test log at /v1/logs", calls[0])
+	}
+	if calls[1].path != "/v1/metrics" || calls[1].metricPoints != 0 {
+		t.Errorf("second call = %+v, want an empty metrics export at /v1/metrics", calls[1])
+	}
+	status := monitor.Status()
+	if status.Logs.On || status.Metrics.On || status.Logs.LastAcceptedAt != nil || status.Metrics.LastAcceptedAt != nil {
+		t.Fatalf("candidate check changed the running status: %+v", status)
+	}
+}
+
+func TestConnectionCheckRefusalKeepsTheFailureCodeAndSendsNoRetry(t *testing.T) {
+	var calls atomic.Int32
+	collector := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		w.WriteHeader(http.StatusForbidden)
+	}))
+	defer collector.Close()
+	shutdown, monitor := swapTestSetup(t)
+	defer func() { _ = shutdown(context.Background()) }()
+
+	result, err := monitor.TestConnection(context.Background(), &ExporterConfig{
+		Address: collector.URL, HeaderName: "x-api-key", Key: Secret("refused-key-marker"),
+		Logs: true, Metrics: false, Transport: collector.Client().Transport,
+	})
+	if err != nil {
+		t.Fatalf("test connection: %v", err)
+	}
+	if result.Accepted || result.Failure != "key_refused" {
+		t.Fatalf("result = %+v, want key_refused", result)
+	}
+	if got := calls.Load(); got != 1 {
+		t.Fatalf("calls = %d, want one try without a retry", got)
+	}
+	if status := monitor.Status(); status.Logs.Failure != "" || status.Logs.LastFailedAt != nil {
+		t.Fatalf("candidate refusal changed the running status: %+v", status)
 	}
 }

@@ -17,8 +17,10 @@ import (
 	"go.opentelemetry.io/otel/exporters/otlp/otlpmetric/otlpmetrichttp"
 	"go.opentelemetry.io/otel/metric"
 	"go.opentelemetry.io/otel/metric/noop"
+	"go.opentelemetry.io/otel/sdk/instrumentation"
 	otellog "go.opentelemetry.io/otel/sdk/log"
 	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
+	"go.opentelemetry.io/otel/sdk/metric/metricdata"
 )
 
 // ExporterConfig is the stored monitoring connection. A nil config turns both
@@ -189,6 +191,101 @@ func (m *Monitor) Swap(ctx context.Context, config *ExporterConfig) error {
 	// fail, and its five seconds are up.
 	_ = errors.Join(shutdownLogState(shutdownCtx, oldLog), shutdownMetricState(shutdownCtx, oldMetric))
 	return followErr
+}
+
+// TestConnection checks a candidate stored connection without installing it.
+// Logs get the same one test record as the monitoring test route; metrics get
+// one export with a resource and no data points. Both share one ten-second
+// context and neither retries. The running exporters and status stay untouched.
+func (m *Monitor) TestConnection(ctx context.Context, config *ExporterConfig) (MonitoringTestResult, error) {
+	if m == nil || config == nil || !config.Logs && !config.Metrics {
+		return MonitoringTestResult{}, ErrMonitoringLogsOff
+	}
+	checkCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	if config.Logs {
+		test, shutdown, err := m.newConnectionTestLogger(checkCtx, config)
+		if err != nil {
+			return MonitoringTestResult{}, err
+		}
+		result, err := emitMonitoringTestLog(checkCtx, test)
+		_ = shutdown(context.WithoutCancel(ctx))
+		if err != nil {
+			return result, err
+		}
+		if !result.Accepted {
+			return result, nil
+		}
+	}
+	if config.Metrics {
+		failure, err := m.testConnectionMetrics(checkCtx, config)
+		if err != nil {
+			return MonitoringTestResult{}, err
+		}
+		if failure != "" {
+			return MonitoringTestResult{Accepted: false, Failure: failure, AnsweredAt: time.Now().UTC()}, nil
+		}
+	}
+	return MonitoringTestResult{Accepted: true, AnsweredAt: time.Now().UTC()}, nil
+}
+
+func (m *Monitor) newConnectionTestLogger(ctx context.Context, config *ExporterConfig) (*monitorTest, func(context.Context) error, error) {
+	client, watcher := newStoredOTLPHTTPClient(config.Transport, logsPartialSuccess)
+	endpoint := strings.TrimSuffix(config.Address, "/") + "/v1/logs"
+	exporter, err := otlploghttp.New(ctx,
+		otlploghttp.WithEndpointURL(endpoint),
+		otlploghttp.WithHeaders(map[string]string{config.HeaderName: string(config.Key)}),
+		otlploghttp.WithHTTPClient(client),
+		otlploghttp.WithTimeout(10*time.Second),
+		otlploghttp.WithRetry(otlploghttp.RetryConfig{Enabled: false}),
+	)
+	if err != nil {
+		return nil, nil, err
+	}
+	status := &signalStatus{name: "logs"}
+	processor := &captureProcessor{exporter: &statusLogExporter{exporter: exporter, status: status, watcher: watcher}}
+	provider := otellog.NewLoggerProvider(
+		otellog.WithProcessor(processor),
+		otellog.WithResource(m.resource),
+	)
+	return &monitorTest{
+		logger:    provider.Logger("gocms/api"),
+		processor: processor,
+		provider:  provider,
+	}, provider.Shutdown, nil
+}
+
+func (m *Monitor) testConnectionMetrics(ctx context.Context, config *ExporterConfig) (string, error) {
+	client, watcher := newStoredOTLPHTTPClient(config.Transport, metricsPartialSuccess)
+	endpoint := strings.TrimSuffix(config.Address, "/") + "/v1/metrics"
+	exporter, err := otlpmetrichttp.New(ctx,
+		otlpmetrichttp.WithEndpointURL(endpoint),
+		otlpmetrichttp.WithHeaders(map[string]string{config.HeaderName: string(config.Key)}),
+		otlpmetrichttp.WithHTTPClient(client),
+		otlpmetrichttp.WithTimeout(10*time.Second),
+		otlpmetrichttp.WithRetry(otlpmetrichttp.RetryConfig{Enabled: false}),
+	)
+	if err != nil {
+		return "", err
+	}
+	status := &signalStatus{name: "metrics"}
+	wrapped := &statusMetricExporter{exporter: exporter, status: status, watcher: watcher}
+	empty := &metricdata.ResourceMetrics{
+		Resource: m.resource,
+		ScopeMetrics: []metricdata.ScopeMetrics{{
+			Scope: instrumentation.Scope{Name: "gocms/api"},
+		}},
+	}
+	_ = wrapped.Export(ctx, empty)
+	snapshot := status.snapshot()
+	_ = exporter.Shutdown(context.WithoutCancel(ctx))
+	if snapshot.LastAcceptedAt != nil {
+		return "", nil
+	}
+	if snapshot.Failure != "" {
+		return snapshot.Failure, nil
+	}
+	return "unreachable", nil
 }
 
 func shutdownLogState(ctx context.Context, state *logExportState) error {

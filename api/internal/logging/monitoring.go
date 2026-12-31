@@ -120,6 +120,10 @@ func (m *Monitor) TestLog(ctx context.Context) (MonitoringTestResult, error) {
 
 	testCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
+	return emitMonitoringTestLog(testCtx, test)
+}
+
+func emitMonitoringTestLog(ctx context.Context, test *monitorTest) (MonitoringTestResult, error) {
 	test.processor.reset()
 	record := apilog.Record{}
 	record.SetTimestamp(time.Now())
@@ -127,7 +131,7 @@ func (m *Monitor) TestLog(ctx context.Context) (MonitoringTestResult, error) {
 	record.SetSeverityText("INFO")
 	record.AddAttributes(attribute.String("event", "monitoring.test"))
 	record.SetBody(attribute.StringValue("Test log from Sill"))
-	test.logger.Emit(testCtx, record)
+	test.logger.Emit(ctx, record)
 	sent, err := test.processor.outcome()
 	if !sent {
 		// After the shutdown, the provider drops the record without an error.
