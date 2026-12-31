@@ -123,7 +123,8 @@ async function mountShell(who: Profile = user) {
   const host = document.body.appendChild(document.createElement('div'));
   const page = createRoot(host);
   cleanups.push(async () => {
-      host.remove();
+    await act(async () => page.unmount());
+    host.remove();
     client.clear();
   });
   await act(async () =>
