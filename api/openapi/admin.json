@@ -10700,7 +10700,7 @@
       "post": {
         "operationId": "sendMonitoringTestLog",
         "summary": "Send a monitoring test log",
-        "description": "Sends one log record with message \"Test log from Sill\" and event monitoring.test through this server's OTLP logs configuration, without retrying and waiting at most ten seconds. The answer is accepted true, or accepted false with the fixed failure code. It also updates this server's logs status. 409 when logs are not being sent or another test is already running on this server. Needs integrations:manage.",
+        "description": "Sends one log record with message \"Test log from Sill\" and event monitoring.test through this server's OTLP logs configuration, without retrying and waiting at most ten seconds. The answer is accepted true, or accepted false with the fixed failure code. It also updates this server's logs status. 409 when logs are not being sent or another test is already running on this server. Ten tests per user in ten minutes. Needs integrations:manage.",
         "tags": [
           "integrations"
         ],
@@ -10731,6 +10731,9 @@
           },
           "409": {
             "$ref": "#/components/responses/Conflict"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
           },
           "500": {
             "$ref": "#/components/responses/InternalError"

@@ -115,7 +115,12 @@ func (m *Monitor) TestLog(ctx context.Context) (MonitoringTestResult, error) {
 	record.AddAttributes(attribute.String("event", "monitoring.test"))
 	record.SetBody(attribute.StringValue("Test log from Sill"))
 	m.test.logger.Emit(testCtx, record)
-	if err := m.test.processor.err(); err != nil {
+	sent, err := m.test.processor.outcome()
+	if !sent {
+		// After the shutdown, the provider drops the record without an error.
+		return MonitoringTestResult{}, ErrMonitoringLogsOff
+	}
+	if err != nil {
 		return MonitoringTestResult{Accepted: false, Failure: m.test.processor.exporter.watcher.failureCode()}, nil
 	}
 	return MonitoringTestResult{Accepted: true}, nil
@@ -131,19 +136,23 @@ type monitorTest struct {
 type captureProcessor struct {
 	exporter *statusLogExporter
 	mu       sync.Mutex
+	sent     bool
 	lastErr  error
 }
 
 func (p *captureProcessor) Enabled(context.Context, otellog.EnabledParameters) bool { return true }
 
+// OnEmit keeps the error for the caller: a returned error reaches the server
+// log, with the service's answer and the whole address in it.
 func (p *captureProcessor) OnEmit(ctx context.Context, record *otellog.Record) error {
 	err := p.exporter.Export(ctx, []otellog.Record{*record})
 	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.sent = true
 	if !p.exporter.watcher.accepted(err) {
 		p.lastErr = err
 	}
-	p.mu.Unlock()
-	return err
+	return nil
 }
 
 func (p *captureProcessor) Shutdown(ctx context.Context) error {
@@ -156,14 +165,14 @@ func (p *captureProcessor) ForceFlush(ctx context.Context) error {
 
 func (p *captureProcessor) reset() {
 	p.mu.Lock()
-	p.lastErr = nil
+	p.sent, p.lastErr = false, nil
 	p.mu.Unlock()
 }
 
-func (p *captureProcessor) err() error {
+func (p *captureProcessor) outcome() (sent bool, err error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	return p.lastErr
+	return p.sent, p.lastErr
 }
 
 type signalStatus struct {
@@ -503,10 +512,12 @@ func newOTLPHTTPClient(signal string, partial func([]byte) (rejected, warned boo
 	return &http.Client{Transport: watcher, CheckRedirect: keepPost}, watcher
 }
 
-// keepPost stops at a redirect that would turn the export into a GET: a sign-in
-// page behind it answers 200 without having received anything.
+// keepPost stops at a redirect that would turn the export into a GET, because a
+// sign-in page behind it answers 200 without having received anything. It also
+// stops at another host or at plain HTTP, which would get the key headers.
 func keepPost(req *http.Request, via []*http.Request) error {
-	if req.Method != http.MethodPost {
+	from := via[0].URL
+	if req.Method != http.MethodPost || req.URL.Hostname() != from.Hostname() || (from.Scheme == "https" && req.URL.Scheme != "https") {
 		return http.ErrUseLastResponse
 	}
 	if len(via) >= 10 {
@@ -517,7 +528,7 @@ func keepPost(req *http.Request, via []*http.Request) error {
 
 func otlTimeout(signal string) time.Duration {
 	for _, key := range []string{"OTEL_EXPORTER_OTLP_" + signal + "_TIMEOUT", "OTEL_EXPORTER_OTLP_TIMEOUT"} {
-		value := os.Getenv(key)
+		value := otlEnv(signal, key)
 		if value == "" {
 			continue
 		}
@@ -544,10 +555,61 @@ func parseOTLTimeout(value string) (time.Duration, error) {
 	return time.Duration(ms) * time.Millisecond, nil
 }
 
+// otlEnv trims for metrics only, as OpenTelemetry's two exporters do.
+func otlEnv(signal, key string) string {
+	if signal == "METRICS" {
+		return strings.TrimSpace(os.Getenv(key))
+	}
+	return os.Getenv(key)
+}
+
 func otlTLSConfig(signal string) *tls.Config {
+	if signal == "METRICS" {
+		return metricsTLSConfig()
+	}
+	return logsTLSConfig()
+}
+
+// metricsTLSConfig skips a file it can't load and keeps the others, as
+// OpenTelemetry's metric exporter does.
+func metricsTLSConfig() *tls.Config {
+	config := &tls.Config{}
+	for _, prefix := range []string{"OTEL_EXPORTER_OTLP_", "OTEL_EXPORTER_OTLP_METRICS_"} {
+		if path := otlEnv("METRICS", prefix+"CERTIFICATE"); path != "" {
+			pem, err := os.ReadFile(path)
+			roots := x509.NewCertPool()
+			switch {
+			case err != nil:
+				otel.Handle(fmt.Errorf("read tls ca cert file: %w", err))
+			case !roots.AppendCertsFromPEM(pem):
+				otel.Handle(errors.New("create tls cert pool: no certificate in the file"))
+			default:
+				config.RootCAs = roots
+			}
+		}
+		certPath, keyPath := otlEnv("METRICS", prefix+"CLIENT_CERTIFICATE"), otlEnv("METRICS", prefix+"CLIENT_KEY")
+		if certPath == "" || keyPath == "" {
+			continue
+		}
+		cert, err := tls.LoadX509KeyPair(certPath, keyPath)
+		if err != nil {
+			otel.Handle(fmt.Errorf("load tls client key pair: %w", err))
+			continue
+		}
+		config.Certificates = []tls.Certificate{cert}
+	}
+	if config.RootCAs == nil && len(config.Certificates) == 0 {
+		return nil
+	}
+	return config
+}
+
+// logsTLSConfig uses no file at all when one can't be loaded, as OpenTelemetry's
+// log exporter does.
+func logsTLSConfig() *tls.Config {
 	var roots *x509.CertPool
 	var certErr error
-	for _, key := range []string{"OTEL_EXPORTER_OTLP_" + signal + "_CERTIFICATE", "OTEL_EXPORTER_OTLP_CERTIFICATE"} {
+	for _, key := range []string{"OTEL_EXPORTER_OTLP_LOGS_CERTIFICATE", "OTEL_EXPORTER_OTLP_CERTIFICATE"} {
 		path := os.Getenv(key)
 		if path == "" {
 			continue
@@ -565,7 +627,7 @@ func otlTLSConfig(signal string) *tls.Config {
 	}
 	var certificates []tls.Certificate
 	for _, pair := range [][2]string{
-		{"OTEL_EXPORTER_OTLP_" + signal + "_CLIENT_CERTIFICATE", "OTEL_EXPORTER_OTLP_" + signal + "_CLIENT_KEY"},
+		{"OTEL_EXPORTER_OTLP_LOGS_CLIENT_CERTIFICATE", "OTEL_EXPORTER_OTLP_LOGS_CLIENT_KEY"},
 		{"OTEL_EXPORTER_OTLP_CLIENT_CERTIFICATE", "OTEL_EXPORTER_OTLP_CLIENT_KEY"},
 	} {
 		certPath := os.Getenv(pair[0])

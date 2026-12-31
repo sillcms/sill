@@ -65,6 +65,7 @@ function fakeApi(start: MonitoringStatus, testAnswer: Answer | undefined = undef
   return {
     calls,
     goDown: () => { down = true; },
+    acceptLogs: (at: string) => { current = { ...current, logs: { ...current.logs, last_accepted_at: at, failure: '' } }; },
     sent: (method: string, path: string) => calls.filter((call) => call.method === method && call.path === `/api/v1/admin${path}`),
   };
 }
@@ -280,11 +281,28 @@ test('a refused test announces the fixed failure sentence', async () => {
   }
 });
 
+test('a refused test goes away once the service accepts logs again', async () => {
+  const api = fakeApi(status(signal({ last_accepted_at: '2026-12-19T09:30:00Z' }), signal()), { accepted: false, failure: 'key_refused' });
+  const page = await mount('administrator');
+  try {
+    await until(() => text().includes('Last accepted'), 'the rows');
+    await click(find('button', 'Send a test log'));
+    await until(() => text().includes('Not accepted'), 'the refusal');
+    expect(text()).toContain('The test log was not accepted.');
+    api.acceptLogs('2026-12-19T10:05:00Z');
+    await act(async () => page.client.invalidateQueries({ queryKey: monitoringKeys.all }));
+    await until(() => document.querySelector('time[datetime="2026-12-19T10:05:00Z"]') !== null, 'the recovery');
+    expect(text()).not.toContain('The test log was not accepted.');
+  } finally {
+    await page.unmount();
+  }
+});
+
 test('the test button is only on a logs row that is on', async () => {
   fakeApi(status(signal({ on: false, host: '' }), signal({ host: 'metrics.example.com:4318' })));
   const page = await mount('administrator');
   try {
-    await until(() => text().includes('metrics.example.com:4318'), 'the rows');
+    await until(() => document.querySelector('bdi') !== null, 'the rows');
     expect([...document.querySelectorAll('button')].some((b) => b.textContent === 'Send a test log')).toBe(false);
   } finally {
     await page.unmount();

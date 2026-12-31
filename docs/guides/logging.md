@@ -92,6 +92,8 @@ For logs and metrics the page shows whether the signal is sent, the host and por
 
 **Send a test log** sends one log record at once through the server's log settings and waits for the service's answer, for ten seconds at most. Search for the message `Test log from Sill`, or for event `monitoring.test`. The record has info level and the same service name and version as the server's other logs, and says nothing about the person who sent it. Its result also changes the logs status on the page.
 
+Sill follows a redirect only when it keeps the request a POST on the same host, and never from HTTPS to HTTP, because the key headers would go along. Set the final address in `OTEL_EXPORTER_OTLP_ENDPOINT`.
+
 A failure on the page is one of these fixed sentences:
 
 | Code | Sentence |

@@ -607,3 +607,102 @@ func TestMonitoringRunsOneTestLogAtATime(t *testing.T) {
 		t.Errorf("first test log = %v", err)
 	}
 }
+
+func TestMonitoringTestLogKeepsTheAnswerOutOfTheServerLog(t *testing.T) {
+	var requests atomic.Int32
+	collector := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		requests.Add(1)
+		w.WriteHeader(http.StatusUnauthorized)
+		_, _ = w.Write([]byte("answer-body-secret"))
+	}))
+	defer collector.Close()
+	t.Setenv("LOG_FORMAT", "json")
+	t.Setenv("OTEL_EXPORTER_OTLP_ENDPOINT", "")
+	t.Setenv("OTEL_EXPORTER_OTLP_METRICS_ENDPOINT", "")
+	t.Setenv("OTEL_EXPORTER_OTLP_LOGS_ENDPOINT", collector.URL+"/hidden-path")
+	var stdout bytes.Buffer
+	shutdown, monitor, err := setup(Config{}, &stdout)
+	if err != nil {
+		t.Fatal(err)
+	}
+	result, err := monitor.TestLog(t.Context())
+	if err != nil || result.Failure != "key_refused" {
+		t.Fatalf("result = %+v, %v, want key_refused", result, err)
+	}
+	if err := shutdown(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if stdout.Len() != 0 {
+		t.Errorf("server log = %s, want nothing", stdout.String())
+	}
+	if got := requests.Load(); got != 1 {
+		t.Errorf("the service got %d requests, want only the test log", got)
+	}
+}
+
+func TestMonitoringTestLogAfterShutdownIsNotAccepted(t *testing.T) {
+	collector := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+	defer collector.Close()
+	shutdown, monitor := monitoringLogsSetup(t, collector.URL)
+	if err := shutdown(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if result, err := monitor.TestLog(t.Context()); !errors.Is(err, ErrMonitoringLogsOff) {
+		t.Fatalf("result = %+v, %v, want %v", result, err, ErrMonitoringLogsOff)
+	}
+}
+
+func TestMonitoringNeverFollowsARedirectToAnotherHost(t *testing.T) {
+	var reached atomic.Int32
+	other := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { reached.Add(1) }))
+	defer other.Close()
+	target := strings.Replace(other.URL, "127.0.0.1", "localhost", 1)
+	collector := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, target, http.StatusTemporaryRedirect)
+	}))
+	defer collector.Close()
+	t.Setenv("OTEL_EXPORTER_OTLP_HEADERS", "api-key=header-secret")
+	shutdown, monitor := monitoringLogsSetup(t, collector.URL)
+	defer func() { _ = shutdown(context.Background()) }()
+
+	result, err := monitor.TestLog(t.Context())
+	if err != nil || result.Failure != "not_found" {
+		t.Errorf("result = %+v, %v, want not_found", result, err)
+	}
+	if got := reached.Load(); got != 0 {
+		t.Errorf("the other host got %d requests with the key", got)
+	}
+}
+
+// OpenTelemetry's metric exporter skips a bad file and keeps the others.
+func TestMonitoringMetricsKeepTheGoodCertificate(t *testing.T) {
+	collector := httptest.NewTLSServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+	defer collector.Close()
+	certFile := filepath.Join(t.TempDir(), "collector.pem")
+	pemCert := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: collector.Certificate().Raw})
+	if err := os.WriteFile(certFile, pemCert, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	missing := filepath.Join(t.TempDir(), "missing.pem")
+	for name, bad := range map[string][]string{
+		"metrics CA missing":  {"OTEL_EXPORTER_OTLP_METRICS_CERTIFICATE"},
+		"client pair missing": {"OTEL_EXPORTER_OTLP_CLIENT_CERTIFICATE", "OTEL_EXPORTER_OTLP_CLIENT_KEY"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Setenv("OTEL_EXPORTER_OTLP_CERTIFICATE", " "+certFile)
+			for _, key := range bad {
+				t.Setenv(key, missing)
+			}
+			client, _ := newOTLPHTTPClient("METRICS", metricsPartialSuccess)
+			resp, err := client.Post(collector.URL, "text/plain", nil)
+			if err != nil {
+				t.Fatalf("the configured CA is lost: %v", err)
+			}
+			_ = resp.Body.Close()
+		})
+	}
+	t.Setenv("OTEL_EXPORTER_OTLP_METRICS_TIMEOUT", " 25")
+	if got := otlTimeout("METRICS"); got != 25*time.Millisecond {
+		t.Errorf("metrics timeout = %v, want 25ms", got)
+	}
+}

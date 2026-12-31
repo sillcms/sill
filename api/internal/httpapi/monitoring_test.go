@@ -81,14 +81,36 @@ func TestMonitoringStatusRoute(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, methodPath := range [][2]string{{http.MethodGet, "/api/v1/admin/monitoring"}, {http.MethodPost, "/api/v1/admin/monitoring/test"}} {
-		status, _ := request(t, app, methodPath[0], methodPath[1], editorToken, "")
-		if status != http.StatusForbidden {
-			t.Fatalf("editor %s %s = %d, want 403", methodPath[0], methodPath[1], status)
+	limitedToken, _, err := auth.NewStore(pool).IssueToken(t.Context(), testdb.User(t, pool, "administrator"), auth.Credential{}, auth.NewToken{Name: "limited", Scopes: []string{"integrations:read"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for who, token := range map[string]string{"editor": editorToken, "token without the scope": limitedToken} {
+		for _, methodPath := range [][2]string{{http.MethodGet, "/api/v1/admin/monitoring"}, {http.MethodPost, "/api/v1/admin/monitoring/test"}} {
+			status, _ := request(t, app, methodPath[0], methodPath[1], token, "")
+			if status != http.StatusForbidden {
+				t.Errorf("%s %s %s = %d, want 403", who, methodPath[0], methodPath[1], status)
+			}
 		}
 	}
 	if monitor.calls.Load() != 0 {
-		t.Fatalf("editor's refused POST called the monitor %d times", monitor.calls.Load())
+		t.Fatalf("a refused POST called the monitor %d times", monitor.calls.Load())
+	}
+}
+
+func TestMonitoringTestLogLimit(t *testing.T) {
+	monitor := &fakeMonitoring{result: logging.MonitoringTestResult{Accepted: true}}
+	app, _ := newApp(t, func(d *httpapi.Deps) {
+		d.Monitoring = monitor
+	})
+	for i := range 10 {
+		if status, body := request(t, app, http.MethodPost, "/api/v1/admin/monitoring/test", adminToken, ""); status != http.StatusOK {
+			t.Fatalf("test log %d = %d %s, want 200", i+1, status, body)
+		}
+	}
+	status, _ := request(t, app, http.MethodPost, "/api/v1/admin/monitoring/test", adminToken, "")
+	if status != http.StatusTooManyRequests || monitor.calls.Load() != 10 {
+		t.Fatalf("test log 11 = %d after %d sent, want 429 after 10", status, monitor.calls.Load())
 	}
 }
 

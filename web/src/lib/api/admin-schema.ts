@@ -2955,7 +2955,7 @@ export interface paths {
         put?: never;
         /**
          * Send a monitoring test log
-         * @description Sends one log record with message "Test log from Sill" and event monitoring.test through this server's OTLP logs configuration, without retrying and waiting at most ten seconds. The answer is accepted true, or accepted false with the fixed failure code. It also updates this server's logs status. 409 when logs are not being sent or another test is already running on this server. Needs integrations:manage.
+         * @description Sends one log record with message "Test log from Sill" and event monitoring.test through this server's OTLP logs configuration, without retrying and waiting at most ten seconds. The answer is accepted true, or accepted false with the fixed failure code. It also updates this server's logs status. 409 when logs are not being sent or another test is already running on this server. Ten tests per user in ten minutes. Needs integrations:manage.
          */
         post: operations["sendMonitoringTestLog"];
         delete?: never;
@@ -15475,6 +15475,7 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             409: components["responses"]["Conflict"];
+            429: components["responses"]["TooManyRequests"];
             500: components["responses"]["InternalError"];
         };
     };
