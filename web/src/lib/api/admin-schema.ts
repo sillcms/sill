@@ -2830,7 +2830,7 @@ export interface paths {
         get?: never;
         /**
          * Connect a publishing host
-         * @description Checks the key, the named existing Cloudflare Pages project and the key's permission to publish to it, seals the token and stores the one publishing host connection. The token is never returned. A scoped or OAuth token is refused, and a browser session needs a fresh second-step proof. Ten key checks per user per minute; a refused key counts double. 409 when a host is already connected or PUBLISHERS lacks static or pages. Needs integrations:manage.
+         * @description Checks the key, the chosen existing Cloudflare Pages project or Netlify site and the key's permission to publish to it, seals the token and stores the one publishing host connection. Cloudflare's project field is a project name and Netlify's is the site id returned by the key check. The token is never returned. A scoped or OAuth token is refused, and a browser session needs a fresh second-step proof. Ten key checks per user per minute; a refused key counts double. 409 when a host is already connected or PUBLISHERS lacks static or pages. Needs integrations:manage.
          */
         put: operations["connectPublishingHost"];
         post?: never;
@@ -2855,7 +2855,7 @@ export interface paths {
         put?: never;
         /**
          * Retest the saved publishing host key
-         * @description Checks the sealed token with the publishing host again without exposing it, including its permission to publish to the connected project. A key the host refuses, or a saved key that can no longer be read, is 422 on key; a project that no longer exists at the host, or whose name another project has taken, is 422 on project. Ten key checks per user per minute, shared with the other key checks; a refused key counts double. A scoped or OAuth token is refused, and a browser session needs a fresh second-step proof. Needs integrations:manage.
+         * @description Checks the sealed token with the publishing host again without exposing it, including its permission to publish to the connected project. A key the host refuses, or a saved key that can no longer be read, is 422 on key; a project or site that no longer exists at the host, or a Cloudflare project whose name another project has taken, is 422 on project. Ten key checks per user per minute, shared with the other key checks; a refused key counts double. A scoped or OAuth token is refused, and a browser session needs a fresh second-step proof. Needs integrations:manage.
          */
         post: operations["retestPublishingHost"];
         delete?: never;
@@ -2874,7 +2874,7 @@ export interface paths {
         get?: never;
         /**
          * Change publishing host settings
-         * @description Replaces auto_publish and enabled. Turning automatic publishing on before the first successful manual publish is 422 on auto_publish. Turning enabled off also turns automatic publishing off. Turning either on needs an unscoped caller and, in a browser session, a fresh second-step proof; turning either off needs neither. Turning publishing on for a connection that is off checks the saved key with the host, including its publishing permission, and clears the restored mark; that check shares the ten key checks per user per minute. A key the host refuses, or a saved key that can no longer be read, is 422 on key; a project that no longer exists at the host, or whose name another project has taken, is 422 on project. Requires If-Match with the shown connection version: 428 when missing, 400 when malformed, and 409 when the connection changed since it was read or is gone. Needs integrations:manage.
+         * @description Replaces auto_publish and enabled. Turning automatic publishing on before the first successful manual publish is 422 on auto_publish. Turning enabled off also turns automatic publishing off. Turning either on needs an unscoped caller and, in a browser session, a fresh second-step proof; turning either off needs neither. Turning publishing on for a connection that is off checks the saved key with the host, including its publishing permission, and clears the restored mark; that check shares the ten key checks per user per minute. A key the host refuses, or a saved key that can no longer be read, is 422 on key; a project or site that no longer exists at the host, or a Cloudflare project whose name another project has taken, is 422 on project. Requires If-Match with the shown connection version: 428 when missing, 400 when malformed, and 409 when the connection changed since it was read or is gone. Needs integrations:manage.
          */
         put: operations["putPublishingHostSettings"];
         post?: never;
@@ -2895,7 +2895,7 @@ export interface paths {
         put?: never;
         /**
          * Replace the saved publishing host key
-         * @description Checks the replacement key with the host, including its permission to publish to the connected project, and only then seals it over the stored token. The old token and the replacement never appear in the response. A refused key is 422 on key; a project that no longer exists at the host, or whose name another project has taken, is 422 on project. A scoped or OAuth token is refused, and a browser session needs a fresh second-step proof. Ten key checks per user per minute; a refused key counts double. Requires If-Match with the shown connection version: 428 when missing, 400 when malformed, and 409 when the connection changed since it was read or is gone. Needs integrations:manage.
+         * @description Checks the replacement key with the host, including its permission to publish to the connected project, and only then seals it over the stored token. The old token and the replacement never appear in the response. A refused key is 422 on key; a project or site that no longer exists at the host, or a Cloudflare project whose name another project has taken, is 422 on project. A scoped or OAuth token is refused, and a browser session needs a fresh second-step proof. Ten key checks per user per minute; a refused key counts double. Requires If-Match with the shown connection version: 428 when missing, 400 when malformed, and 409 when the connection changed since it was read or is gone. Needs integrations:manage.
          */
         post: operations["replacePublishingHostKey"];
         delete?: never;
