@@ -12,6 +12,7 @@ import (
 
 	"gocms/api/internal/deploy"
 	"gocms/api/internal/slug"
+	"gocms/api/internal/testdb"
 )
 
 func writePagesBuild(t *testing.T, outputDir, buildName string, files map[string]string) {
@@ -507,5 +508,37 @@ func TestRemovalRulesStayOutOfTheBuildFolderAndSiteZip(t *testing.T) {
 	filesInZip := readZip(t, zipPath)
 	if string(filesInZip["_redirects"]) != "/old /new 301\n" {
 		t.Fatalf("ZIP _redirects = %q, want only the site's own rule", filesInZip["_redirects"])
+	}
+}
+
+func TestRemovedPageRulesAlsoUseTheAdminSavedConnection(t *testing.T) {
+	pool := testdb.Open(t)
+	connections, err := deploy.NewHostConnectionStore(pool, "test session encryption key")
+	if err != nil {
+		t.Fatal(err)
+	}
+	connectStoredSite(t, connections)
+	outputDir, webDir, logDir := t.TempDir(), t.TempDir(), t.TempDir()
+	files := map[string]string{"index.html": "<h1>home</h1>", "gone/index.html": "<h1>gone</h1>", "_redirects": ""}
+	writePagesBuild(t, outputDir, "build-one", files)
+	redirectsLog := filepath.Join(logDir, "redirects")
+	publisher := pagesTestPublisher(outputDir, webDir, successfulWrangler(t, logDir, redirectsLog))
+	publisher.AccountID, publisher.Token, publisher.Project = "", "", ""
+	publisher.Connections = connections
+	if err := publisher.Publish(t.Context(), manualPublish(t, connections)); err != nil {
+		t.Fatalf("first Publish: %v", err)
+	}
+	delete(files, "gone/index.html")
+	writePagesBuild(t, outputDir, "build-two", files)
+	if err := publisher.Publish(t.Context(), manualPublish(t, connections)); err != nil {
+		t.Fatalf("second Publish: %v", err)
+	}
+
+	body, err := os.ReadFile(redirectsLog)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(body), "/gone/ /removed_page 302\n") {
+		t.Fatalf("the admin-saved connection's upload misses the removed page rule:\n%s", body)
 	}
 }
