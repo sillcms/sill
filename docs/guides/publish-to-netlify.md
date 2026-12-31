@@ -39,6 +39,8 @@ After restoring a backup, publishing remains off until the connection has been c
 
 Netlify permits 3 API deploys a minute and 100 a day. Sill leaves at least 20 seconds between deploy starts. A 429 records a fixed reason and keeps the collected changes for automatic retry. It uses `X-RateLimit-Reset`, clamped to 1 minute through 1 hour, or 15 minutes without a usable header. This does not consume a normal job attempt or prevent publishing by hand.
 
+Netlify also permits 500 requests a minute. A large first publish reaches that limit; Sill then waits for the next minute and goes on with the same deploy, within the five minutes an upload may take.
+
 Temporary GET and file PUT failures are retried a few times. Creating a deploy is not blindly retried, because it may already have succeeded. File content is hashed and streamed; unchanged content is not uploaded again. A build changing beneath the upload fails instead of sending bytes with a different digest. File names containing `#` or `?` are refused before any request.
 
 ## Redirects and headers

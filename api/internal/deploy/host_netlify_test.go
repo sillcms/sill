@@ -22,6 +22,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/riverqueue/river"
+	"github.com/riverqueue/river/rivertype"
 	"gocms/api/internal/deploy"
 	"gocms/api/internal/testdb"
 )
@@ -53,6 +54,8 @@ type netlifyStandIn struct {
 	beforeSite   func()
 	failMethod   string
 	failCount    int
+	limitPuts    int
+	beforePut    func()
 	paginate     bool
 	alwaysFull   bool
 	listRequests int
@@ -257,6 +260,17 @@ func (s *netlifyStandIn) serve(w http.ResponseWriter, r *http.Request) {
 		s.failCount--
 		w.WriteHeader(503)
 		return
+	}
+	if r.Method == http.MethodPut {
+		if s.limitPuts > 0 {
+			s.limitPuts--
+			w.Header().Set("X-RateLimit-Reset", s.reset)
+			w.WriteHeader(http.StatusTooManyRequests)
+			return
+		}
+		if s.beforePut != nil {
+			s.beforePut()
+		}
 	}
 	w.Header().Set("Content-Type", "application/json")
 	switch {
@@ -655,8 +669,8 @@ func TestNetlifyDeferredJobAllowsManualPublish(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if job.ScheduledAt.After(time.Now()) {
-		t.Fatalf("manual publish remains delayed until %s", job.ScheduledAt)
+	if job.State != rivertype.JobStateAvailable {
+		t.Fatalf("manual publish is %s until %s, want available", job.State, job.ScheduledAt)
 	}
 }
 
@@ -713,6 +727,69 @@ func TestNetlifyUploadFailures(t *testing.T) {
 				t.Fatal("invalid path created a deploy")
 			}
 		})
+	}
+}
+
+// Netlify allows 500 requests a minute, fewer than a large first publish needs.
+func TestNetlifyUploadWaitsForTheNextMinute(t *testing.T) {
+	stand := newNetlifyStandIn(t)
+	stand.limitPuts, stand.reset = 1, "1800000030"
+	host := stand.host()
+	var waited atomic.Int64
+	host.Wait = func(_ context.Context, d time.Duration) error {
+		if d >= 30*time.Second {
+			waited.Add(1)
+		}
+		return nil
+	}
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "index.html"), []byte("home"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := host.Upload(t.Context(), deploy.HostCredentials{Token: "fixture-key", ProjectID: netlifyTestSite}, dir); err != nil {
+		t.Fatalf("Upload: %v", err)
+	}
+	if waited.Load() != 1 || stand.uploads != 1 || stand.posts != 1 {
+		t.Fatalf("waits until the reset = %d, uploads = %d, deploys = %d; want 1 of each", waited.Load(), stand.uploads, stand.posts)
+	}
+}
+
+func TestNetlifyUploadStopsAtADistantReset(t *testing.T) {
+	stand := newNetlifyStandIn(t)
+	stand.limitPuts, stand.reset = 1, "1800001800"
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "index.html"), []byte("home"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	err := stand.host().Upload(t.Context(), deploy.HostCredentials{Token: "fixture-key", ProjectID: netlifyTestSite}, dir)
+	var limited *deploy.NetlifyRateLimit
+	if !errors.As(err, &limited) || limited.After != 30*time.Minute {
+		t.Fatalf("Upload error = %v, want a rate limit of 30 minutes", err)
+	}
+}
+
+func TestNetlifyUploadKeepsNoCopyOfTheWholeSite(t *testing.T) {
+	stand := newNetlifyStandIn(t)
+	temp, dir := t.TempDir(), t.TempDir()
+	t.Setenv("TMPDIR", temp)
+	most := 0
+	stand.beforePut = func() {
+		copies, err := filepath.Glob(filepath.Join(temp, "sill-netlify-*", "*"))
+		if err != nil {
+			t.Error(err)
+		}
+		most = max(most, len(copies))
+	}
+	for i := range 12 {
+		if err := os.WriteFile(filepath.Join(dir, fmt.Sprintf("%d.html", i)), fmt.Appendf(nil, "page %d", i), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := stand.host().Upload(t.Context(), deploy.HostCredentials{Token: "fixture-key", ProjectID: netlifyTestSite}, dir); err != nil {
+		t.Fatalf("Upload: %v", err)
+	}
+	if most == 0 || most > 3 {
+		t.Fatalf("temporary copies during the upload = %d, want 1 to 3", most)
 	}
 }
 

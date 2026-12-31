@@ -190,6 +190,7 @@ func (h *NetlifyHost) uploadNetlifyFile(ctx context.Context, c HostCredentials, 
 		_ = source.Close()
 		return errNetlifyFailed
 	}
+	defer func() { _ = os.Remove(snapshot.Name()) }()
 	hash := sha1.New()
 	_, copyErr := io.Copy(io.MultiWriter(snapshot, hash), source)
 	_ = source.Close()

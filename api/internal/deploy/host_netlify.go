@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/url"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -16,6 +17,12 @@ import (
 const (
 	netlifyAPIBase       = "https://api.netlify.com/api/v1"
 	netlifyDeploySpacing = 20 * time.Second
+	// Netlify itself ends a request after 30 seconds.
+	netlifyRequestTimeout = 35 * time.Second
+	// The general limit starts again every minute; the limits on deploys take
+	// longer and end the upload.
+	netlifyLongestPause = 90 * time.Second
+	netlifyMostPauses   = 20
 )
 
 var (
@@ -36,7 +43,7 @@ func NewNetlifyHost(client *http.Client) *NetlifyHost {
 	}
 	c := *client
 	if c.Timeout == 0 {
-		c.Timeout = 20 * time.Second
+		c.Timeout = netlifyRequestTimeout
 	}
 	c.CheckRedirect = func(req *http.Request, via []*http.Request) error {
 		if len(via) >= 10 || len(via) > 0 && (req.URL.Host != via[0].URL.Host || req.URL.Scheme != via[0].URL.Scheme) {
@@ -172,6 +179,7 @@ type NetlifyRateLimit struct{ After time.Duration }
 func (*NetlifyRateLimit) Error() string { return "netlify rate limited" }
 
 func (h *NetlifyHost) request(ctx context.Context, c HostCredentials, method, path string, body io.ReadSeeker, contentType string, out any) error {
+	pauses := 0
 	for attempt := 0; attempt < 3; attempt++ {
 		if body != nil {
 			if _, err := body.Seek(0, io.SeekStart); err != nil {
@@ -194,11 +202,20 @@ func (h *NetlifyHost) request(ctx context.Context, c HostCredentials, method, pa
 		resp, err := h.http.Do(req)
 		if err == nil {
 			if resp.StatusCode == http.StatusTooManyRequests {
+				_ = resp.Body.Close()
 				after := 15 * time.Minute
 				if reset, e := strconv.ParseInt(resp.Header.Get("X-RateLimit-Reset"), 10, 64); e == nil {
-					after = max(time.Minute, min(time.Hour, time.Unix(reset, 0).Sub(h.Now())))
+					left := time.Unix(reset, 0).Sub(h.Now())
+					if strings.HasPrefix(path, "/deploys/") && left <= netlifyLongestPause && pauses < netlifyMostPauses {
+						pauses++
+						attempt--
+						if err := h.Wait(ctx, max(0, left)+time.Second); err != nil {
+							return withReason(ReasonNetlifyTimedOut, errNetlifyTimeout)
+						}
+						continue
+					}
+					after = max(time.Minute, min(time.Hour, left))
 				}
-				_ = resp.Body.Close()
 				return withReason(ReasonNetlifyRateLimited, &NetlifyRateLimit{After: after})
 			}
 			if resp.StatusCode < 500 {
