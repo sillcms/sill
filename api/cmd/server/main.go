@@ -104,9 +104,12 @@ func main() {
 	if err := db.Migrate(ctx, pool); err != nil {
 		fatal("migrate", err)
 	}
-	instruments, err := metrics.New(logging.MeterProvider())
+	instruments, err := metrics.New(nil)
 	if err != nil {
 		fatal("metrics", err)
+	}
+	if err := monitoring.OnMeterProvider(instruments.Rebind); err != nil {
+		fatal("metrics swap registration", err)
 	}
 	if err := instruments.ObserveJobs(pool); err != nil {
 		fatal("job metrics", err)
@@ -433,31 +436,32 @@ func main() {
 	// the door's own requests from direct callers.
 	siteKey := sitecache.NewSiteKey()
 	siteConfig := sitecache.Config{
-		SiteKey:        siteKey,
-		Origin:         cfg.RenderOriginURL,
-		APIOrigin:      cfg.CMSAPIURL,
-		SiteURL:        cfg.SiteURL,
-		MCPPublicURL:   cfg.MCPPublicURL,
-		Cache:          cacheStore,
-		PurgeGate:      purgeGate,
-		Redirects:      redirectLookup,
-		RedirectHits:   redirectHits,
-		BotSeen:        signedBots,
-		NotFound:       redirectStore,
-		PageTTL:        cfg.PageCacheTTL,
-		CDNTagHeader:   cdnTagHeader(cfg),
-		CDNPurgesByURL: slices.Contains(cfg.Publishers, "cdn") && cfg.CDNPurgeMode == "urls",
-		Media:          mediaDriver,
-		Noindex:        cfg.SiteNoindex,
-		PublicAPIRate:  cfg.PublicAPIRate,
-		PublicAPIOff:   cfg.PublicAPIRate == 0,
-		TrustedProxies: cfg.TrustedProxies,
-		LogRequests:    cfg.LogRequests,
-		ReadyCheck:     pool.Ping,
-		MeterProvider:  logging.MeterProvider(),
-		Hits:           cacheHits,
-		BotAuthKey:     signingKey,
-		DevRenderer:    cfg.Environment == "development",
+		SiteKey:             siteKey,
+		Origin:              cfg.RenderOriginURL,
+		APIOrigin:           cfg.CMSAPIURL,
+		SiteURL:             cfg.SiteURL,
+		MCPPublicURL:        cfg.MCPPublicURL,
+		Cache:               cacheStore,
+		PurgeGate:           purgeGate,
+		Redirects:           redirectLookup,
+		RedirectHits:        redirectHits,
+		BotSeen:             signedBots,
+		NotFound:            redirectStore,
+		PageTTL:             cfg.PageCacheTTL,
+		CDNTagHeader:        cdnTagHeader(cfg),
+		CDNPurgesByURL:      slices.Contains(cfg.Publishers, "cdn") && cfg.CDNPurgeMode == "urls",
+		Media:               mediaDriver,
+		Noindex:             cfg.SiteNoindex,
+		PublicAPIRate:       cfg.PublicAPIRate,
+		PublicAPIOff:        cfg.PublicAPIRate == 0,
+		TrustedProxies:      cfg.TrustedProxies,
+		LogRequests:         cfg.LogRequests,
+		ReadyCheck:          pool.Ping,
+		MeterProvider:       logging.MeterProvider(),
+		MeterProviderFollow: monitoring.OnMeterProvider,
+		Hits:                cacheHits,
+		BotAuthKey:          signingKey,
+		DevRenderer:         cfg.Environment == "development",
 
 		PublicInteractiveOrigin: cfg.PublicInteractiveOrigin,
 		SiteBehavior: func(ctx context.Context) (sitecache.SiteBehavior, error) {

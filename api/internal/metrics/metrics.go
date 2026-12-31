@@ -16,7 +16,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-// Instruments is nil only when no provider ever existed. Its instruments
+// Instruments always exists. Its instruments
 // follow monitoring exporter swaps; with the no-op provider recording is a
 // cheap atomic read and a no-op instrument call.
 type Instruments struct {
@@ -37,7 +37,7 @@ type instrumentSet struct {
 
 func New(provider metric.MeterProvider) (*Instruments, error) {
 	if provider == nil {
-		return nil, nil
+		provider = noop.NewMeterProvider()
 	}
 	m := &Instruments{}
 	if err := m.Rebind(provider); err != nil {
