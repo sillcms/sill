@@ -304,3 +304,44 @@ func TestUnknownOrUnreadableUploadHistoryAddsNoRemovalRules(t *testing.T) {
 		})
 	}
 }
+
+func TestASiteRedirectWinsOverARemovalRule(t *testing.T) {
+	outputDir, webDir, logDir := t.TempDir(), t.TempDir(), t.TempDir()
+	own := "/gone/ /replacement 301\n/news/:year/ /archive/:year/ 301\n"
+	files := map[string]string{
+		"index.html":            "<h1>home</h1>",
+		"gone/index.html":       "<h1>gone</h1>",
+		"news/2026/index.html":  "<h1>news</h1>",
+		"unanswered/index.html": "<h1>unanswered</h1>",
+		"_redirects":            own,
+	}
+	writePagesBuild(t, outputDir, "build-one", files)
+	redirectsLog := filepath.Join(logDir, "redirects")
+	publisher := pagesTestPublisher(outputDir, webDir, successfulWrangler(t, logDir, redirectsLog))
+	if err := publisher.Publish(t.Context(), deploy.PublishEvent{Reason: "manual"}); err != nil {
+		t.Fatalf("first Publish: %v", err)
+	}
+	delete(files, "gone/index.html")
+	delete(files, "news/2026/index.html")
+	delete(files, "unanswered/index.html")
+	writePagesBuild(t, outputDir, "build-two", files)
+	if err := publisher.Publish(t.Context(), deploy.PublishEvent{Reason: "manual"}); err != nil {
+		t.Fatalf("second Publish: %v", err)
+	}
+
+	body, err := os.ReadFile(redirectsLog)
+	if err != nil {
+		t.Fatal(err)
+	}
+	uploads := strings.Split(string(body), own)
+	if len(uploads) != 3 {
+		t.Fatalf("uploaded _redirects copies = %d, want 2; body:\n%s", len(uploads)-1, body)
+	}
+	second := uploads[2]
+	if strings.Contains(second, "/gone/ /removed_page 302") || strings.Contains(second, "/news/2026/ /removed_page 302") {
+		t.Fatalf("removal rules overrode the site's own redirects:\n%s", second)
+	}
+	if !strings.Contains(second, "/unanswered/ /removed_page 302") {
+		t.Fatalf("second upload misses the address no site rule answers:\n%s", second)
+	}
+}
