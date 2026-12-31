@@ -39,11 +39,13 @@ function status(logs: MonitoringStatus['logs'], metrics: MonitoringStatus['metri
 function fakeApi(start: MonitoringStatus, testAnswer: Answer | undefined = undefined) {
   let current = start;
   let down = false;
+  let stalled: Promise<void> | undefined;
   const calls: Call[] = [];
   const fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = new URL(String(input), 'http://localhost');
     const method = init?.method ?? 'GET';
     calls.push({ method, path: url.pathname });
+    if (url.pathname === '/api/v1/admin/monitoring') await stalled;
     if (url.pathname === '/api/v1/admin/monitoring') return down ? Response.json({ detail: 'internal error' }, { status: 500 }) : Response.json({ data: current });
     if (url.pathname === '/api/v1/admin/monitoring/test' && method === 'POST') {
       // Late like the service: the button is already busy when the answer arrives.
@@ -54,7 +56,7 @@ function fakeApi(start: MonitoringStatus, testAnswer: Answer | undefined = undef
       } else {
         current = { ...current, logs: { ...current.logs, last_failed_at: '2026-12-19T10:00:01Z', failure: answer.failure } };
       }
-      return Response.json({ data: answer });
+      return Response.json({ data: { ...answer, answered_at: '2026-12-19T10:00:01.1231Z' } });
     }
     if (url.pathname === '/api/v1/admin/integrations') {
       return Response.json({ data: { items: [], counts: { total: 0, connected: 0, attention: 0, not_connected: 0 }, webhooks: { endpoints: 0, off: 0 } } });
@@ -65,6 +67,11 @@ function fakeApi(start: MonitoringStatus, testAnswer: Answer | undefined = undef
   return {
     calls,
     goDown: () => { down = true; },
+    stallStatus: () => {
+      const { promise, resolve } = Promise.withResolvers<void>();
+      stalled = promise;
+      return resolve;
+    },
     refuseLogs: () => { current = { ...current, logs: { ...current.logs, last_failed_at: '2026-12-19T10:06:00Z', failure: 'timeout' } }; },
     acceptLogs: (at: string) => { current = { ...current, logs: { ...current.logs, last_accepted_at: at, failure: '' } }; },
     sent: (method: string, path: string) => calls.filter((call) => call.method === method && call.path === `/api/v1/admin${path}`),
@@ -297,6 +304,24 @@ test('a refused test goes away once the service accepts logs again', async () =>
     api.refuseLogs();
     await act(async () => page.client.invalidateQueries({ queryKey: monitoringKeys.all }));
     await until(() => text().includes("The service didn't answer in time."), 'a later failure');
+    expect(text()).not.toContain('The test log was not accepted.');
+  } finally {
+    await page.unmount();
+  }
+});
+
+test('the answer does not wait for the status, and a recovery meanwhile counts', async () => {
+  const api = fakeApi(status(signal({ last_accepted_at: '2026-12-19T09:30:00Z' }), signal()), { accepted: false, failure: 'key_refused' });
+  const page = await mount('administrator');
+  try {
+    await until(() => text().includes('Last accepted'), 'the rows');
+    const release = api.stallStatus();
+    await click(find('button', 'Send a test log'));
+    await until(() => text().includes('The test log was not accepted.'), 'the answer');
+    expect(find('button', 'Send a test log').getAttribute('aria-disabled')).not.toBe('true');
+    api.acceptLogs('2026-12-19T10:00:01.1239Z');
+    release();
+    await until(() => document.querySelector('time[datetime="2026-12-19T10:00:01.1239Z"]') !== null, 'the recovery');
     expect(text()).not.toContain('The test log was not accepted.');
   } finally {
     await page.unmount();

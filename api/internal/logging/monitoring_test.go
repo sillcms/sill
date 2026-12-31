@@ -165,6 +165,9 @@ func TestMonitoringTestLogSuccessAfterFailure(t *testing.T) {
 	if !accepted.Accepted || accepted.Failure != "" {
 		t.Fatalf("second result = %+v, want accepted", accepted)
 	}
+	if at := accepted.AnsweredAt; !at.After(failed.AnsweredAt) || time.Since(at) > time.Minute {
+		t.Fatalf("answered at %v, then %v", failed.AnsweredAt, at)
+	}
 	status := monitor.Status().Logs
 	if status.Failure != "" || status.LastAcceptedAt == nil || status.LastFailedAt == nil {
 		t.Fatalf("status after success = %+v, want accepted and failed times without a code", status)
@@ -571,7 +574,7 @@ func TestMonitoringRedirects(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			want := MonitoringTestResult{Accepted: tc.accepted}
+			want := MonitoringTestResult{Accepted: tc.accepted, AnsweredAt: result.AnsweredAt}
 			if !tc.accepted {
 				want.Failure = "not_found"
 			}

@@ -8143,6 +8143,11 @@ export interface components {
              * @enum {string}
              */
             failure?: "key_refused" | "not_found" | "rejected" | "rate_limited" | "service_error" | "unreachable" | "certificate" | "timeout";
+            /**
+             * Format: date-time
+             * @description When the test ended on the server
+             */
+            answered_at: string;
         };
         Webhook: {
             /** Format: uuid */
