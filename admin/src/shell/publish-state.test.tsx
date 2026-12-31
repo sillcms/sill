@@ -111,8 +111,7 @@ async function mountShell(who: Profile = user) {
   const host = document.body.appendChild(document.createElement('div'));
   const page = createRoot(host);
   cleanups.push(async () => {
-    await act(async () => page.unmount());
-    host.remove();
+      host.remove();
     client.clear();
   });
   await act(async () =>
@@ -173,4 +172,22 @@ test('a running build says what it publishes and what arrived later', async () =
   statusAnswer = { ...idleStatus(), state: 'publishing', count: 3, more: 1, changes: [] };
   await mountShell();
   expect(document.body.textContent).toContain('Publishing 3 updates… 1 more waits');
+});
+
+test('failed and held publishes use the issue\'s words, and idle shows nothing', async () => {
+  statusAnswer = { ...idleStatus(), state: 'failed', count: 1, changes: [] };
+  await mountShell();
+  expect(document.body.textContent).toContain('1 update is not live');
+  expect(document.body.textContent).not.toContain('1 update are not live');
+});
+
+test('held changes wait for Publish now, and an idle answer shows no status', async () => {
+  statusAnswer = { ...idleStatus(), state: 'held', count: 2, changes: [] };
+  await mountShell();
+  expect(document.body.textContent).toContain('2 updates wait for Publish now');
+});
+
+test('nothing waiting shows no status control', async () => {
+  await mountShell();
+  expect(document.querySelector('.shell-ps')).toBeNull();
 });

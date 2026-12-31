@@ -32,6 +32,8 @@ export function publishStateText(status: PublishStatus, serverNow = Date.parse(s
     const more = status.more === 1 ? '1 more waits' : `${status.more} more wait`;
     return `Publishing ${updates(status.count)}…${status.more ? ` ${more}` : ''}`;
   }
+  if (status.state === 'failed') return `${updates(status.count)} ${status.count === 1 ? 'is' : 'are'} not live`;
+  if (status.state === 'held') return `${updates(status.count)} wait${status.count === 1 ? 's' : ''} for Publish now`;
   return '';
 }
 
