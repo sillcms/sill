@@ -24,6 +24,7 @@ type monitoringConnectionStore interface {
 	Credentials(context.Context) (monitoring.Credentials, error)
 	Connect(context.Context, monitoring.Input, uuid.UUID) (monitoring.Connection, error)
 	Replace(context.Context, uuid.UUID, uuid.UUID, monitoring.Input) (monitoring.Connection, error)
+	Update(context.Context, uuid.UUID, uuid.UUID, monitoring.Settings) (monitoring.Connection, error)
 	ValidateDetails(monitoring.Input) (monitoring.Input, error)
 }
 
@@ -47,6 +48,44 @@ type monitoringConnectionInput struct {
 	Logs       bool           `json:"logs"`
 	Metrics    bool           `json:"metrics"`
 	Version    *uuid.UUID     `json:"version"`
+}
+
+type monitoringSettingsInput struct {
+	Label   *string `json:"label"`
+	Logs    *bool   `json:"logs"`
+	Metrics *bool   `json:"metrics"`
+	Enabled *bool   `json:"enabled"`
+}
+
+func ifMatchMonitoringVersion(c fiber.Ctx) (uuid.UUID, error) {
+	ifMatch := c.Get(fiber.HeaderIfMatch)
+	example := `"7f1f6f18-7d6a-4f7d-a8fb-c89f1d9a0001"`
+	if ifMatch == "" {
+		return uuid.Nil, fiber.NewError(fiber.StatusPreconditionRequired, `If-Match header with the monitoring connection version is required, e.g. If-Match: `+example)
+	}
+	if len(ifMatch) < 3 || ifMatch[0] != '"' || ifMatch[len(ifMatch)-1] != '"' {
+		return uuid.Nil, fiber.NewError(fiber.StatusBadRequest, `If-Match must be one quoted monitoring connection version, e.g. If-Match: `+example)
+	}
+	version, err := uuid.Parse(ifMatch[1 : len(ifMatch)-1])
+	if err != nil {
+		return uuid.Nil, fiber.NewError(fiber.StatusBadRequest, `If-Match must be one quoted monitoring connection version, e.g. If-Match: `+example)
+	}
+	return version, nil
+}
+
+func shownMonitoringConnection(c fiber.Ctx, store monitoringConnectionStore) (monitoring.Connection, error) {
+	version, err := ifMatchMonitoringVersion(c)
+	if err != nil {
+		return monitoring.Connection{}, err
+	}
+	connection, err := store.Connection(c.Context())
+	if errors.Is(err, monitoring.ErrNoConnection) || err == nil && connection.Version != version {
+		return monitoring.Connection{}, monitoring.ErrConnectionChanged
+	}
+	if err != nil {
+		return monitoring.Connection{}, err
+	}
+	return connection, nil
 }
 
 func monitoringTransport(d Deps) http.RoundTripper {
@@ -169,6 +208,69 @@ func registerMonitoringRoutes(adm fiber.Router, d Deps) {
 		} else {
 			connection, err = d.MonitoringConnections.Connect(c.Context(), in, u.ID)
 		}
+		if err != nil {
+			return err
+		}
+		noteAudit(c, auditNote{ObjectID: connection.ID.String(), ObjectName: connection.Label})
+		return sendData(c, fiber.StatusOK, connection)
+	})
+
+	adm.Patch("/monitoring/connection", auth.Require(auth.CapIntegrationsManage), refuseScopedToken, requireSecondStep(d), func(c fiber.Ctx) error {
+		if d.MonitoringConnections == nil {
+			return fiber.NewError(fiber.StatusServiceUnavailable, "monitoring connections are not configured")
+		}
+		current, err := shownMonitoringConnection(c, d.MonitoringConnections)
+		if err != nil {
+			return err
+		}
+		body, err := bindBody[monitoringSettingsInput](c)
+		if err != nil {
+			return err
+		}
+		label, logs, metrics, enabled := current.Label, current.Logs, current.Metrics, current.Enabled
+		if body.Label != nil {
+			label = *body.Label
+		}
+		if body.Logs != nil {
+			logs = *body.Logs
+		}
+		if body.Metrics != nil {
+			metrics = *body.Metrics
+		}
+		if body.Enabled != nil {
+			enabled = *body.Enabled
+		}
+		candidate, err := d.MonitoringConnections.ValidateDetails(monitoring.Input{
+			Label: label, Address: current.Address, HeaderName: current.HeaderName,
+			Logs: logs, Metrics: metrics,
+		})
+		if err != nil {
+			return err
+		}
+		turnsOn := enabled && (!current.Enabled || logs && !current.Logs || metrics && !current.Metrics)
+		if turnsOn {
+			credentials, err := d.MonitoringConnections.Credentials(c.Context())
+			switch {
+			case errors.Is(err, monitoring.ErrNoConnection):
+				return monitoring.ErrConnectionChanged
+			case errors.Is(err, monitoring.ErrKeyUnreadable):
+				return monitoring.ValidationError{Msg: "the saved key cannot be read; replace the connection", Field: "enabled"}
+			case err != nil:
+				return err
+			}
+			if credentials.Connection.Version != current.Version {
+				return monitoring.ErrConnectionChanged
+			}
+			if err := tryMonitoringConnection(c, d, tries, monitoring.Input{
+				Label: candidate.Label, Address: current.Address, HeaderName: current.HeaderName, Key: credentials.Key,
+				Logs: logs, Metrics: metrics,
+			}); err != nil {
+				return err
+			}
+		}
+		connection, err := d.MonitoringConnections.Update(c.Context(), current.ID, current.Version, monitoring.Settings{
+			Label: body.Label, Logs: body.Logs, Metrics: body.Metrics, Enabled: body.Enabled,
+		})
 		if err != nil {
 			return err
 		}

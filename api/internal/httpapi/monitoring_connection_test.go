@@ -354,3 +354,111 @@ func TestEnvironmentMonitoringWinsOverConnecting(t *testing.T) {
 		t.Fatalf("environment connect reached the service %d times", len(calls))
 	}
 }
+
+func TestPatchingAMonitoringConnectionChangesSettingsAndRetestsWhatTurnsOn(t *testing.T) {
+	tester := &fakeMonitoringConnectionTester{}
+	app, pool := newApp(t, func(d *httpapi.Deps) {
+		monitoringConnectionDeps(t, d)
+		d.MonitoringConnectionTester = tester
+	})
+	connect := `{"label":"Operations","address":"http://127.0.0.1:4318","header_name":"x-api-key","key":"patch-key-marker","logs":true,"metrics":false}`
+	status, raw := request(t, app, http.MethodPut, "/api/v1/admin/monitoring/connection", adminToken, connect)
+	if status != http.StatusOK {
+		t.Fatalf("connect = %d %s", status, raw)
+	}
+	first := dataOf[monitoring.Connection](t, raw)
+	if _, err := pool.Exec(t.Context(), `UPDATE monitoring_connections SET restored = true`); err != nil {
+		t.Fatal(err)
+	}
+
+	change := `{"label":"Operations changed","logs":true,"metrics":true,"enabled":false}`
+	status, raw = request(t, app, http.MethodPatch, "/api/v1/admin/monitoring/connection", adminToken, change)
+	if status != http.StatusPreconditionRequired {
+		t.Fatalf("PATCH without If-Match = %d %s, want 428", status, raw)
+	}
+	status, raw = requestIfMatch(t, app, http.MethodPatch, "/api/v1/admin/monitoring/connection", adminToken, change, "not-a-version")
+	if status != http.StatusBadRequest {
+		t.Fatalf("PATCH with malformed If-Match = %d %s, want 400", status, raw)
+	}
+	stale := `"00000000-0000-0000-0000-000000000001"`
+	status, raw = requestIfMatch(t, app, http.MethodPatch, "/api/v1/admin/monitoring/connection", adminToken, change, stale)
+	if status != http.StatusConflict {
+		t.Fatalf("PATCH with a stale version = %d %s, want 409", status, raw)
+	}
+	beforeCalls := len(tester.calls())
+	status, raw = requestIfMatch(t, app, http.MethodPatch, "/api/v1/admin/monitoring/connection", adminToken, change, quotedHostVersion(first.Version))
+	if status != http.StatusOK {
+		t.Fatalf("PATCH off and rename = %d %s", status, raw)
+	}
+	off := dataOf[monitoring.Connection](t, raw)
+	if off.Label != "Operations changed" || !off.Logs || !off.Metrics || off.Enabled || off.Version == first.Version {
+		t.Fatalf("patched off connection = %+v", off)
+	}
+	if got := len(tester.calls()); got != beforeCalls {
+		t.Fatalf("turning monitoring off caused %d connection checks", got-beforeCalls)
+	}
+
+	status, raw = requestIfMatch(t, app, http.MethodPatch, "/api/v1/admin/monitoring/connection", adminToken, `{"enabled":true}`, quotedHostVersion(off.Version))
+	if status != http.StatusOK {
+		t.Fatalf("PATCH on = %d %s", status, raw)
+	}
+	on := dataOf[monitoring.Connection](t, raw)
+	if !on.Enabled || on.Restored || on.Version == off.Version {
+		t.Fatalf("patched on connection = %+v, want enabled with restored cleared and a new version", on)
+	}
+	calls := tester.calls()
+	if len(calls) != beforeCalls+1 {
+		t.Fatalf("turning monitoring on checks = %d, want one more than %d", len(calls), beforeCalls)
+	}
+	last := calls[len(calls)-1]
+	if string(last.Key) != "patch-key-marker" || !last.Logs || !last.Metrics || last.Address != "http://127.0.0.1:4318" {
+		t.Fatalf("enable check = %+v, want the stored key and both signals", last)
+	}
+
+	rows := auditRows(t, pool)
+	if len(rows) != 3 || rows[0].Action != "monitoring.connection_change" || rows[0].ObjectName != "Operations changed" {
+		t.Fatalf("audit rows = %+v, want the PATCHes recorded as monitoring connection changes", rows)
+	}
+	for _, row := range rows {
+		text := row.Action + row.ObjectID + row.ObjectName
+		if strings.Contains(text, "patch-key-marker") || strings.Contains(text, "127.0.0.1") || strings.Contains(text, "x-api-key") {
+			t.Fatalf("audit row holds connection details: %+v", row)
+		}
+	}
+}
+
+func TestARefusedMonitoringEnableTrySavesNoPatch(t *testing.T) {
+	tester := &fakeMonitoringConnectionTester{}
+	app, pool := newApp(t, func(d *httpapi.Deps) {
+		monitoringConnectionDeps(t, d)
+		d.MonitoringConnectionTester = tester
+	})
+	connect := `{"label":"Operations","address":"http://127.0.0.1:4318","header_name":"x-api-key","key":"enable-refused-key-marker","logs":true,"metrics":false}`
+	status, raw := request(t, app, http.MethodPut, "/api/v1/admin/monitoring/connection", adminToken, connect)
+	if status != http.StatusOK {
+		t.Fatalf("connect = %d %s", status, raw)
+	}
+	first := dataOf[monitoring.Connection](t, raw)
+	status, raw = requestIfMatch(t, app, http.MethodPatch, "/api/v1/admin/monitoring/connection", adminToken, `{"enabled":false}`, quotedHostVersion(first.Version))
+	if status != http.StatusOK {
+		t.Fatalf("disable = %d %s", status, raw)
+	}
+	off := dataOf[monitoring.Connection](t, raw)
+
+	tester.result = logging.MonitoringTestResult{Accepted: false, Failure: "timeout"}
+	status, raw = requestIfMatch(t, app, http.MethodPatch, "/api/v1/admin/monitoring/connection", adminToken, `{"enabled":true}`, quotedHostVersion(off.Version))
+	if status != http.StatusUnprocessableEntity || !strings.Contains(string(raw), `"failure":"timeout"`) {
+		t.Fatalf("refused enable = %d %s, want 422 with failure timeout", status, raw)
+	}
+	var enabled bool
+	var version string
+	if err := pool.QueryRow(t.Context(), `SELECT enabled, version::text FROM monitoring_connections`).Scan(&enabled, &version); err != nil {
+		t.Fatal(err)
+	}
+	if enabled || version != off.Version.String() {
+		t.Fatalf("stored connection after refused enable = enabled %v version %s, want off at %s", enabled, version, off.Version)
+	}
+	if strings.Contains(string(raw), "enable-refused-key-marker") {
+		t.Fatalf("refused enable leaks the key: %s", raw)
+	}
+}
