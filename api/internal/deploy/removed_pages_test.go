@@ -474,3 +474,38 @@ func TestRemovalSourcesTheRedirectsFormatCannotExpressAreLeftOutAndCounted(t *te
 		t.Fatalf("log misses the number left out (4):\n%s", logs.String())
 	}
 }
+
+func TestRemovalRulesStayOutOfTheBuildFolderAndSiteZip(t *testing.T) {
+	outputDir, webDir, logDir := t.TempDir(), t.TempDir(), t.TempDir()
+	files := map[string]string{
+		"index.html":      "<h1>home</h1>",
+		"gone/index.html": "<h1>gone</h1>",
+		"_redirects":      "/old /new 301\n",
+	}
+	writePagesBuild(t, outputDir, "build-one", files)
+	publisher := pagesTestPublisher(outputDir, webDir, successfulWrangler(t, logDir, filepath.Join(logDir, "redirects")))
+	if err := publisher.Publish(t.Context(), deploy.PublishEvent{Reason: "manual"}); err != nil {
+		t.Fatalf("first Publish: %v", err)
+	}
+	delete(files, "gone/index.html")
+	writePagesBuild(t, outputDir, "build-two", files)
+	if err := publisher.Publish(t.Context(), deploy.PublishEvent{Reason: "manual"}); err != nil {
+		t.Fatalf("second Publish: %v", err)
+	}
+
+	buildRedirects, err := os.ReadFile(filepath.Join(outputDir, "current", "_redirects"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(buildRedirects) != "/old /new 301\n" {
+		t.Fatalf("build _redirects = %q, want only the site's own rule", buildRedirects)
+	}
+	zipPath := filepath.Join(logDir, "site.zip")
+	if err := deploy.WriteSiteZip(t.Context(), filepath.Join(outputDir, "current"), zipPath); err != nil {
+		t.Fatalf("WriteSiteZip: %v", err)
+	}
+	filesInZip := readZip(t, zipPath)
+	if string(filesInZip["_redirects"]) != "/old /new 301\n" {
+		t.Fatalf("ZIP _redirects = %q, want only the site's own rule", filesInZip["_redirects"])
+	}
+}
