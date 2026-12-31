@@ -63,9 +63,14 @@ func monitoringCandidate(in monitoring.Input, transport http.RoundTripper) *logg
 	}
 }
 
-func tryMonitoringConnection(c fiber.Ctx, d Deps, in monitoring.Input) error {
+func tryMonitoringConnection(c fiber.Ctx, d Deps, tries *auth.RateLimiter, in monitoring.Input) error {
 	if d.MonitoringConnectionTester == nil {
 		return fiber.NewError(fiber.StatusServiceUnavailable, "monitoring connection checks are not configured")
+	}
+	decision := tries.Decide(byUser(c))
+	setRateLimitHeaders(c, tries.Max, decision)
+	if !decision.Allowed {
+		return refuseRateLimited(c, decision.RetryAfter, "too many monitoring connection tries")
 	}
 	result, err := d.MonitoringConnectionTester.TestConnection(c.Context(), monitoringCandidate(in, monitoringTransport(d)))
 	if err != nil {
@@ -110,8 +115,7 @@ func registerMonitoringRoutes(adm fiber.Router, d Deps) {
 	})
 
 	tries := auth.NewRateLimiter(10, 10*time.Minute)
-	limitedTries := limitBy(tries, byUser, "too many monitoring connection tries")
-	adm.Put("/monitoring/connection", auth.Require(auth.CapIntegrationsManage), refuseScopedToken, requireSecondStep(d), limitedTries, func(c fiber.Ctx) error {
+	adm.Put("/monitoring/connection", auth.Require(auth.CapIntegrationsManage), refuseScopedToken, requireSecondStep(d), func(c fiber.Ctx) error {
 		if d.MonitoringEnvironment {
 			return fiber.NewError(fiber.StatusConflict, "The server's environment sets the monitoring service.")
 		}
@@ -155,7 +159,7 @@ func registerMonitoringRoutes(adm fiber.Router, d Deps) {
 		if err := monitoring.ValidateKey(in.Key); err != nil {
 			return err
 		}
-		if err := tryMonitoringConnection(c, d, in); err != nil {
+		if err := tryMonitoringConnection(c, d, tries, in); err != nil {
 			return err
 		}
 		u, _ := auth.UserFromContext(c)

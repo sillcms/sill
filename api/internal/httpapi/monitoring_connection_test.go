@@ -229,3 +229,128 @@ func TestReplacingAMonitoringConnectionVersionsAndReusesOnlyAnUnchangedKey(t *te
 		t.Fatalf("replacement answer contains the key: %s", raw)
 	}
 }
+
+func TestARefusedMonitoringConnectionTrySavesNothing(t *testing.T) {
+	tester := &fakeMonitoringConnectionTester{result: logging.MonitoringTestResult{Accepted: false, Failure: "key_refused"}}
+	app, pool := newApp(t, func(d *httpapi.Deps) {
+		monitoringConnectionDeps(t, d)
+		d.MonitoringConnectionTester = tester
+	})
+	body := `{"label":"Operations","address":"http://127.0.0.1:4318","header_name":"x-api-key","key":"refused-unique-key-marker","logs":true,"metrics":false}`
+	status, raw := request(t, app, http.MethodPut, "/api/v1/admin/monitoring/connection", adminToken, body)
+	if status != http.StatusUnprocessableEntity {
+		t.Fatalf("refused try = %d %s, want 422", status, raw)
+	}
+	var problem struct {
+		Failure string `json:"failure"`
+	}
+	if err := json.Unmarshal(raw, &problem); err != nil {
+		t.Fatalf("decode refusal: %v", err)
+	}
+	if problem.Failure != "key_refused" {
+		t.Fatalf("failure field = %q in %s, want key_refused", problem.Failure, raw)
+	}
+	if strings.Contains(string(raw), "refused-unique-key-marker") || strings.Contains(string(raw), "service answer secret") {
+		t.Fatalf("refusal leaks details: %s", raw)
+	}
+	var rows int
+	if err := pool.QueryRow(t.Context(), `SELECT count(*) FROM monitoring_connections`).Scan(&rows); err != nil {
+		t.Fatal(err)
+	}
+	if rows != 0 {
+		t.Fatalf("refused try saved %d connections", rows)
+	}
+	if audits := auditRows(t, pool); len(audits) != 0 {
+		t.Fatalf("refused try wrote audit rows: %+v", audits)
+	}
+}
+
+func TestMonitoringConnectionInputRulesAreRefusedBeforeTheTry(t *testing.T) {
+	tester := &fakeMonitoringConnectionTester{}
+	var publicStore *monitoring.Store
+	app, _ := newApp(t, func(d *httpapi.Deps) {
+		var err error
+		publicStore, err = monitoring.NewStore(d.Pool, "test session encryption key", false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		d.MonitoringConnections = publicStore
+		d.MonitoringConnectionTester = tester
+	})
+	valid := map[string]any{
+		"label": "Operations", "address": "https://otel.example.test", "header_name": "x-api-key",
+		"key": "validation-key-marker", "logs": true, "metrics": false,
+	}
+	cases := []struct {
+		name   string
+		change func(map[string]any)
+		field  string
+	}{
+		{"empty label", func(in map[string]any) { in["label"] = " " }, "label"},
+		{"long label", func(in map[string]any) { in["label"] = strings.Repeat("l", 121) }, "label"},
+		{"relative address", func(in map[string]any) { in["address"] = "/otlp" }, "address"},
+		{"plain http", func(in map[string]any) { in["address"] = "http://otel.example.test" }, "address"},
+		{"user in address", func(in map[string]any) { in["address"] = "https://user@otel.example.test" }, "address"},
+		{"query in address", func(in map[string]any) { in["address"] = "https://otel.example.test/?x=1" }, "address"},
+		{"fragment in address", func(in map[string]any) { in["address"] = "https://otel.example.test/#x" }, "address"},
+		{"long address", func(in map[string]any) { in["address"] = "https://" + strings.Repeat("a", 490) + ".test" }, "address"},
+		{"loopback address", func(in map[string]any) { in["address"] = "https://127.0.0.1" }, "address"},
+		{"private address", func(in map[string]any) { in["address"] = "https://10.1.2.3" }, "address"},
+		{"metadata address", func(in map[string]any) { in["address"] = "https://169.254.169.254" }, "address"},
+		{"localhost name", func(in map[string]any) { in["address"] = "https://localhost" }, "address"},
+		{"numeric loopback name", func(in map[string]any) { in["address"] = "https://2130706433" }, "address"},
+		{"empty header", func(in map[string]any) { in["header_name"] = "" }, "header_name"},
+		{"space in header", func(in map[string]any) { in["header_name"] = "x api key" }, "header_name"},
+		{"host header", func(in map[string]any) { in["header_name"] = "Host" }, "header_name"},
+		{"content type header", func(in map[string]any) { in["header_name"] = "content-type" }, "header_name"},
+		{"content length header", func(in map[string]any) { in["header_name"] = "Content-Length" }, "header_name"},
+		{"content encoding header", func(in map[string]any) { in["header_name"] = "content-encoding" }, "header_name"},
+		{"transfer encoding header", func(in map[string]any) { in["header_name"] = "TRANSFER-ENCODING" }, "header_name"},
+		{"connection header", func(in map[string]any) { in["header_name"] = "connection" }, "header_name"},
+		{"user agent header", func(in map[string]any) { in["header_name"] = "USER-AGENT" }, "header_name"},
+		{"long header", func(in map[string]any) { in["header_name"] = strings.Repeat("h", 121) }, "header_name"},
+		{"long key", func(in map[string]any) { in["key"] = strings.Repeat("k", 4097) }, "key"},
+		{"control in key", func(in map[string]any) { in["key"] = "one\ntwo" }, "key"},
+		{"no signal", func(in map[string]any) { in["logs"], in["metrics"] = false, false }, "logs"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			in := make(map[string]any, len(valid))
+			for key, value := range valid {
+				in[key] = value
+			}
+			tc.change(in)
+			encoded, err := json.Marshal(in)
+			if err != nil {
+				t.Fatal(err)
+			}
+			status, raw := request(t, app, http.MethodPut, "/api/v1/admin/monitoring/connection", adminToken, string(encoded))
+			if status != http.StatusUnprocessableEntity || !strings.Contains(string(raw), `"field":"`+tc.field+`"`) {
+				t.Fatalf("%s = %d %s, want 422 on %s", tc.name, status, raw, tc.field)
+			}
+			if strings.Contains(string(raw), "validation-key-marker") {
+				t.Fatalf("%s leaks the key: %s", tc.name, raw)
+			}
+		})
+	}
+	if calls := tester.calls(); len(calls) != 0 {
+		t.Fatalf("invalid input reached the service %d times", len(calls))
+	}
+}
+
+func TestEnvironmentMonitoringWinsOverConnecting(t *testing.T) {
+	tester := &fakeMonitoringConnectionTester{}
+	app, _ := newApp(t, func(d *httpapi.Deps) {
+		monitoringConnectionDeps(t, d)
+		d.MonitoringConnectionTester = tester
+		d.MonitoringEnvironment = true
+	})
+	body := `{"label":"Operations","address":"http://127.0.0.1:4318","header_name":"x-api-key","key":"environment-key-marker","logs":true,"metrics":false}`
+	status, raw := request(t, app, http.MethodPut, "/api/v1/admin/monitoring/connection", adminToken, body)
+	if status != http.StatusConflict || !strings.Contains(string(raw), "The server's environment sets the monitoring service.") {
+		t.Fatalf("environment connect = %d %s, want the fixed 409", status, raw)
+	}
+	if calls := tester.calls(); len(calls) != 0 {
+		t.Fatalf("environment connect reached the service %d times", len(calls))
+	}
+}
