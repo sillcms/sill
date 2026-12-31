@@ -14,6 +14,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -28,8 +29,6 @@ func (h *NetlifyHost) Upload(ctx context.Context, c HostCredentials, dir string)
 }
 
 func (h *NetlifyHost) upload(ctx context.Context, c HostCredentials, dir string, recheck func() (HostCredentials, error)) error {
-	h.uploadMu.Lock()
-	defer h.uploadMu.Unlock()
 	root, err := os.OpenRoot(dir)
 	if err != nil {
 		return errors.New(ReasonNetlifyFailed)
@@ -59,31 +58,10 @@ func (h *NetlifyHost) upload(ctx context.Context, c HostCredentials, dir string,
 		if !entry.Type().IsRegular() {
 			return errors.New("Netlify uploads require regular files.")
 		}
-		f, e := root.Open(rel)
+		sum, e := hashNetlifyFile(root, staging, rel)
 		if e != nil {
 			return e
 		}
-		defer func() { _ = f.Close() }()
-		var reader io.Reader = f
-		if rel == "_redirects" {
-			transformed, e := os.Create(filepath.Join(staging, "redirects"))
-			if e != nil {
-				return e
-			}
-			defer func() { _ = transformed.Close() }()
-			if e := netlifyRedirects(f, transformed); e != nil {
-				return e
-			}
-			if _, e := transformed.Seek(0, io.SeekStart); e != nil {
-				return e
-			}
-			reader = transformed
-		}
-		digest := sha1.New()
-		if _, e := io.Copy(digest, reader); e != nil {
-			return e
-		}
-		sum := fmt.Sprintf("%x", digest.Sum(nil))
 		files["/"+filepath.ToSlash(rel)] = sum
 		if _, ok := paths[sum]; !ok {
 			paths[sum] = rel
@@ -92,17 +70,6 @@ func (h *NetlifyHost) upload(ctx context.Context, c HostCredentials, dir string,
 	})
 	if err != nil {
 		return withReason(ReasonNetlifyFailed, err)
-	}
-	if delay := h.lastStart.Add(20 * time.Second).Sub(h.Now()); delay > 0 {
-		if err := h.Wait(ctx, delay); err != nil {
-			return withReason(ReasonNetlifyTimedOut, errors.New(ReasonNetlifyTimedOut))
-		}
-	}
-	if recheck != nil {
-		c, err = recheck()
-		if err != nil {
-			return err
-		}
 	}
 	if err := h.TestPublish(ctx, c); err != nil {
 		return err
@@ -114,7 +81,12 @@ func (h *NetlifyHost) upload(ctx context.Context, c HostCredentials, dir string,
 	if err != nil {
 		return err
 	}
-	h.lastStart = h.Now()
+	if recheck != nil {
+		c, err = recheck()
+		if err != nil {
+			return err
+		}
+	}
 	var d netlifyDeploy
 	if err := h.request(ctx, c, http.MethodPost, "/sites/"+url.PathEscape(netlifySiteID(c))+"/deploys", bytes.NewReader(body), "application/json", &d); err != nil {
 		return err
@@ -126,47 +98,37 @@ func (h *NetlifyHost) upload(ctx context.Context, c HostCredentials, dir string,
 	if err := h.poll(ctx, c, deployPath, &d, false); err != nil {
 		return err
 	}
+	for _, sum := range d.Required {
+		if _, ok := paths[sum]; !ok {
+			return errors.New(ReasonNetlifyFailed)
+		}
+	}
+	unique := make([]string, 0, len(d.Required))
 	seen := map[string]bool{}
 	for _, sum := range d.Required {
-		if seen[sum] {
-			continue
+		if !seen[sum] {
+			seen[sum] = true
+			unique = append(unique, sum)
 		}
-		seen[sum] = true
-		rel, ok := paths[sum]
-		if !ok {
-			return errors.New(ReasonNetlifyFailed)
+	}
+	for start := 0; start < len(unique); start += 3 {
+		end := min(start+3, len(unique))
+		errs := make(chan error, end-start)
+		var uploads sync.WaitGroup
+		for _, sum := range unique[start:end] {
+			rel := paths[sum]
+			uploads.Add(1)
+			go func() {
+				defer uploads.Done()
+				errs <- h.uploadNetlifyFile(ctx, c, root, staging, deployPath, rel, sum)
+			}()
 		}
-		var source *os.File
-		if rel == "_redirects" {
-			source, err = os.Open(filepath.Join(staging, "redirects"))
-		} else {
-			source, err = root.Open(rel)
-		}
-		if err != nil {
-			return errors.New(ReasonNetlifyFailed)
-		}
-		// Snapshot a required file on disk before sending: the bytes sent must match
-		// the manifest even if a build file changes during a network request.
-		snapshot, err := os.Create(filepath.Join(staging, "upload"))
-		if err != nil {
-			_ = source.Close()
-			return errors.New(ReasonNetlifyFailed)
-		}
-		hash := sha1.New()
-		_, copyErr := io.Copy(io.MultiWriter(snapshot, hash), source)
-		_ = source.Close()
-		if copyErr != nil || fmt.Sprintf("%x", hash.Sum(nil)) != sum {
-			_ = snapshot.Close()
-			return errors.New("The Netlify build changed during upload.")
-		}
-		segments := strings.Split(filepath.ToSlash(rel), "/")
-		for i := range segments {
-			segments[i] = url.PathEscape(segments[i])
-		}
-		err = h.request(ctx, c, http.MethodPut, deployPath+"/files/"+strings.Join(segments, "/"), snapshot, "application/octet-stream", nil)
-		_ = snapshot.Close()
-		if err != nil {
-			return err
+		uploads.Wait()
+		close(errs)
+		for err := range errs {
+			if err != nil {
+				return err
+			}
 		}
 	}
 	if err := h.poll(ctx, c, deployPath, &d, true); err != nil {
@@ -181,6 +143,69 @@ func (h *NetlifyHost) upload(ctx context.Context, c HostCredentials, dir string,
 	}
 	return nil
 }
+
+func hashNetlifyFile(root *os.Root, staging, rel string) (string, error) {
+	f, err := root.Open(rel)
+	if err != nil {
+		return "", err
+	}
+	defer func() { _ = f.Close() }()
+	var reader io.Reader = f
+	if rel == "_redirects" {
+		transformed, err := os.Create(filepath.Join(staging, "redirects"))
+		if err != nil {
+			return "", err
+		}
+		defer func() { _ = transformed.Close() }()
+		if err := netlifyRedirects(f, transformed); err != nil {
+			return "", err
+		}
+		if _, err := transformed.Seek(0, io.SeekStart); err != nil {
+			return "", err
+		}
+		reader = transformed
+	}
+	digest := sha1.New()
+	if _, err := io.Copy(digest, reader); err != nil {
+		return "", err
+	}
+	return fmt.Sprintf("%x", digest.Sum(nil)), nil
+}
+
+func (h *NetlifyHost) uploadNetlifyFile(ctx context.Context, c HostCredentials, root *os.Root, staging, deployPath, rel, sum string) error {
+	var err error
+	var source *os.File
+	if rel == "_redirects" {
+		source, err = os.Open(filepath.Join(staging, "redirects"))
+	} else {
+		source, err = root.Open(rel)
+	}
+	if err != nil {
+		return errors.New(ReasonNetlifyFailed)
+	}
+	// The bytes sent must match the manifest even when a build file changes
+	// during a network request.
+	snapshot, err := os.Create(filepath.Join(staging, sum))
+	if err != nil {
+		_ = source.Close()
+		return errors.New(ReasonNetlifyFailed)
+	}
+	hash := sha1.New()
+	_, copyErr := io.Copy(io.MultiWriter(snapshot, hash), source)
+	_ = source.Close()
+	if copyErr != nil || fmt.Sprintf("%x", hash.Sum(nil)) != sum {
+		_ = snapshot.Close()
+		return errors.New("The Netlify build changed during upload.")
+	}
+	segments := strings.Split(filepath.ToSlash(rel), "/")
+	for i := range segments {
+		segments[i] = url.PathEscape(segments[i])
+	}
+	err = h.request(ctx, c, http.MethodPut, deployPath+"/files/"+strings.Join(segments, "/"), snapshot, "application/octet-stream", nil)
+	_ = snapshot.Close()
+	return err
+}
+
 func (h *NetlifyHost) poll(ctx context.Context, c HostCredentials, path string, d *netlifyDeploy, ready bool) error {
 	for {
 		if err := h.request(ctx, c, http.MethodGet, path, nil, "", d); err != nil {

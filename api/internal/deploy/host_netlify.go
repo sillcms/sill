@@ -4,26 +4,25 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
 	"net/http"
 	"net/url"
 	"strconv"
-	"sync"
 	"time"
 
 	"github.com/google/uuid"
 )
 
-const netlifyAPIBase = "https://api.netlify.com/api/v1"
+const (
+	netlifyAPIBase       = "https://api.netlify.com/api/v1"
+	netlifyDeploySpacing = 20 * time.Second
+)
 
 // NetlifyHost uses site ids for every operation, even when a site is renamed.
 type NetlifyHost struct {
-	uploadMu  sync.Mutex
-	lastStart time.Time
-	http      *http.Client
-	Now       func() time.Time
-	Wait      func(context.Context, time.Duration) error
+	http *http.Client
+	Now  func() time.Time
+	Wait func(context.Context, time.Duration) error
 }
 
 func NewNetlifyHost(client *http.Client) *NetlifyHost {
@@ -88,12 +87,14 @@ func (h *NetlifyHost) Projects(ctx context.Context, c HostCredentials) ([]HostPr
 	}
 	return projects, nil
 }
+
 func netlifySiteID(c HostCredentials) string {
 	if c.ProjectID != "" {
 		return c.ProjectID
 	}
 	return c.Project
 }
+
 func (h *NetlifyHost) site(ctx context.Context, c HostCredentials) (netlifySite, error) {
 	var s netlifySite
 	if err := ValidateHostProject("netlify", c.AccountID, netlifySiteID(c), false); err != nil {
@@ -102,10 +103,12 @@ func (h *NetlifyHost) site(ctx context.Context, c HostCredentials) (netlifySite,
 	err := h.request(ctx, c, http.MethodGet, "/sites/"+url.PathEscape(netlifySiteID(c)), nil, "", &s)
 	return s, err
 }
+
 func (h *NetlifyHost) Project(ctx context.Context, c HostCredentials) (HostProject, error) {
 	s, err := h.site(ctx, c)
 	return s.project(), err
 }
+
 func (h *NetlifyHost) Test(ctx context.Context, c HostCredentials) (HostTestResult, error) {
 	if netlifySiteID(c) == "" {
 		_, err := h.Projects(ctx, c)
@@ -114,6 +117,7 @@ func (h *NetlifyHost) Test(ctx context.Context, c HostCredentials) (HostTestResu
 	_, err := h.site(ctx, c)
 	return HostTestResult{ProjectReachable: err == nil}, err
 }
+
 func (h *NetlifyHost) TestPublish(ctx context.Context, c HostCredentials) error {
 	s, err := h.site(ctx, c)
 	if err != nil {
@@ -165,7 +169,11 @@ func (h *NetlifyHost) request(ctx context.Context, c HostCredentials, method, pa
 				return errors.New(ReasonNetlifyFailed)
 			}
 		}
-		req, err := http.NewRequestWithContext(ctx, method, netlifyAPIBase+path, body)
+		var requestBody io.Reader
+		if body != nil {
+			requestBody = io.NopCloser(body)
+		}
+		req, err := http.NewRequestWithContext(ctx, method, netlifyAPIBase+path, requestBody)
 		if err != nil {
 			return errors.New(ReasonNetlifyFailed)
 		}
@@ -212,5 +220,5 @@ func (h *NetlifyHost) request(ctx context.Context, c HostCredentials, method, pa
 			return withReason(ReasonNetlifyTimedOut, errors.New(ReasonNetlifyTimedOut))
 		}
 	}
-	return withReason(ReasonNetlifyFailed, fmt.Errorf("%s", ReasonNetlifyFailed))
+	return withReason(ReasonNetlifyFailed, errors.New(ReasonNetlifyFailed))
 }

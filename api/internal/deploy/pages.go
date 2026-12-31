@@ -13,6 +13,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -39,6 +40,9 @@ type PagesPublisher struct {
 	Hosts map[string]Host
 	// Active reports whether the site is in static mode.
 	Active ModeReader
+
+	netlifyPaceMu    sync.Mutex
+	netlifyLastStart time.Time
 }
 
 func (p *PagesPublisher) uploadTimeout() time.Duration {
@@ -118,6 +122,23 @@ func storedProjectFailure(err error) string {
 	}
 }
 
+// waitForNetlifyDeploy owns the time of the last Netlify deploy start for the
+// life of this publisher, so a fresh host client cannot reset the spacing.
+func (p *PagesPublisher) waitForNetlifyDeploy(ctx context.Context, host *NetlifyHost) error {
+	p.netlifyPaceMu.Lock()
+	defer p.netlifyPaceMu.Unlock()
+	now := host.Now()
+	if !p.netlifyLastStart.IsZero() {
+		if remaining := netlifyDeploySpacing - now.Sub(p.netlifyLastStart); remaining > 0 {
+			if err := host.Wait(ctx, remaining); err != nil {
+				return withReason(ReasonNetlifyTimedOut, errors.New(ReasonNetlifyTimedOut))
+			}
+		}
+	}
+	p.netlifyLastStart = host.Now()
+	return nil
+}
+
 func (p *PagesPublisher) Publish(ctx context.Context, event PublishEvent) error {
 	if event.PathsOnly() {
 		return nil
@@ -186,6 +207,13 @@ func (p *PagesPublisher) Publish(ctx context.Context, event PublishEvent) error 
 		}
 		uploadCtx, cancel := context.WithTimeout(ctx, p.uploadTimeout())
 		defer cancel()
+		if err := p.waitForNetlifyDeploy(uploadCtx, netlify); err != nil {
+			reason := NetlifyFailureReason(err)
+			if reason == "" {
+				reason = ReasonNetlifyFailed
+			}
+			return recordFailure(reason, withReason(reason, err))
+		}
 		err := netlify.upload(uploadCtx, creds.hostCredentials(), buildDir, func() (HostCredentials, error) {
 			latest, err := p.recheckConnection(uploadCtx, creds, event.HostConnectionID)
 			if err != nil {
@@ -195,6 +223,9 @@ func (p *PagesPublisher) Publish(ctx context.Context, event PublishEvent) error 
 			return creds.hostCredentials(), nil
 		})
 		if err != nil {
+			if errors.Is(err, ErrNoHostConnection) {
+				return nil
+			}
 			if errors.Is(err, ErrHostConnectionChanged) {
 				return withReason(ReasonPagesConnectionChanged, err)
 			}
@@ -656,9 +687,6 @@ func (p *PagesPublisher) recheckConnection(ctx context.Context, creds pagesCrede
 		return latest, err
 	}
 	if !ok || latest.connectionID != creds.connectionID {
-		if queuedFor != nil {
-			return latest, ErrHostConnectionChanged
-		}
 		return latest, ErrNoHostConnection
 	}
 	return latest, nil

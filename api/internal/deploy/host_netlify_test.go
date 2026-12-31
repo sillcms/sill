@@ -15,6 +15,8 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -33,7 +35,25 @@ func TestNetlifyHostAvailable(t *testing.T) {
 
 const netlifyTestSite = "c687c18f-5689-4564-b909-48e7fd5dc409"
 
+func netlifyConnectionInput() deploy.HostConnectionInput {
+	return deploy.HostConnectionInput{Kind: "netlify", Project: "site", ProjectID: netlifyTestSite}
+}
+
+func connectNetlifyTestSite(t *testing.T, connections *deploy.HostConnectionStore) deploy.HostConnection {
+	t.Helper()
+	connection, err := connections.Connect(t.Context(), netlifyConnectionInput(), "fixture-key")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return connection
+}
+
 type netlifyStandIn struct {
+	mu         sync.Mutex
+	beforeSite func()
+	failMethod string
+	failCount  int
+	paginate   bool
 	t          *testing.T
 	server     *httptest.Server
 	contract   map[string]any
@@ -63,6 +83,7 @@ func newNetlifyStandIn(t *testing.T) *netlifyStandIn {
 	t.Cleanup(s.server.Close)
 	return s
 }
+
 func (s *netlifyStandIn) host() *deploy.NetlifyHost {
 	target, err := url.Parse(s.server.URL)
 	if err != nil {
@@ -73,6 +94,7 @@ func (s *netlifyStandIn) host() *deploy.NetlifyHost {
 	h.Now = func() time.Time { return time.Unix(1800000000, 0) }
 	return h
 }
+
 func (s *netlifyStandIn) resolve(schema map[string]any) map[string]any {
 	if ref, ok := schema["$ref"].(string); ok {
 		var value any = s.contract
@@ -83,6 +105,7 @@ func (s *netlifyStandIn) resolve(schema map[string]any) map[string]any {
 	}
 	return schema
 }
+
 func (s *netlifyStandIn) value(value any, schema map[string]any) error {
 	schema = s.resolve(schema)
 	switch schema["type"] {
@@ -126,6 +149,7 @@ func (s *netlifyStandIn) value(value any, schema map[string]any) error {
 	}
 	return nil
 }
+
 func (s *netlifyStandIn) check(r *http.Request, body []byte) error {
 	prefix := s.contract["basePath"].(string)
 	if !strings.HasPrefix(r.URL.Path, prefix+"/") {
@@ -195,7 +219,10 @@ func (s *netlifyStandIn) check(r *http.Request, body []byte) error {
 	}
 	return fmt.Errorf("undocumented method or path %s %s", r.Method, r.URL.Path)
 }
+
 func (s *netlifyStandIn) serve(w http.ResponseWriter, r *http.Request) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	body, err := io.ReadAll(r.Body)
 	if err != nil {
 		s.t.Error(err)
@@ -223,11 +250,27 @@ func (s *netlifyStandIn) serve(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(s.status)
 		return
 	}
+	if r.Method == s.failMethod && s.failCount > 0 {
+		s.failCount--
+		w.WriteHeader(503)
+		return
+	}
 	w.Header().Set("Content-Type", "application/json")
 	switch {
 	case r.URL.Path == "/api/v1/sites":
+		if s.paginate && r.URL.Query().Get("page") == "1" {
+			_, _ = fmt.Fprint(w, `[{"id":"`+netlifyTestSite+`","name":"example","ssl_url":"https://example.netlify.app"}`)
+			for range 99 {
+				_, _ = fmt.Fprint(w, `,{"id":"`+netlifyTestSite+`","name":"example","ssl_url":"https://example.netlify.app"}`)
+			}
+			_, _ = fmt.Fprint(w, `]`)
+			return
+		}
 		_, _ = fmt.Fprintf(w, `[{"id":%q,"name":"example","ssl_url":"https://example.netlify.app"}]`, netlifyTestSite)
 	case r.URL.Path == "/api/v1/sites/"+netlifyTestSite:
+		if s.beforeSite != nil {
+			s.beforeSite()
+		}
 		id := "deploy-1"
 		if s.locked {
 			id = "old-deploy"
@@ -309,11 +352,78 @@ func TestNetlifyHostConnection(t *testing.T) {
 	}
 }
 
+func TestNetlifyProjectsFollowsPages(t *testing.T) {
+	s := newNetlifyStandIn(t)
+	s.paginate = true
+	projects, err := s.host().Projects(t.Context(), deploy.HostCredentials{Token: "fixture-key"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(projects) != 101 {
+		t.Fatalf("projects = %d, want 101 from a full page and a short page", len(projects))
+	}
+}
+
+func TestNetlifyFailuresHideKeyAndAddress(t *testing.T) {
+	s := newNetlifyStandIn(t)
+	h := s.host()
+	secret := "secret-netlify-key"
+	_, err := h.Project(t.Context(), deploy.HostCredentials{Token: secret, ProjectID: netlifyTestSite})
+	if err == nil || strings.Contains(err.Error(), secret) || strings.Contains(err.Error(), s.server.URL) {
+		t.Fatalf("refused key error = %v", err)
+	}
+
+	s.status = 500
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "index.html"), []byte("home"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	err = h.Upload(t.Context(), deploy.HostCredentials{Token: "fixture-key", ProjectID: netlifyTestSite}, dir)
+	if err == nil || strings.Contains(err.Error(), "fixture-key") || strings.Contains(err.Error(), s.server.URL) || strings.Contains(err.Error(), netlifyTestSite) {
+		t.Fatalf("upload error = %v", err)
+	}
+}
+
+func TestNetlifyRedirectDoesNotCarryKey(t *testing.T) {
+	var hits atomic.Int32
+	other := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { hits.Add(1) }))
+	defer other.Close()
+	redirector := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer secret-netlify-key" {
+			t.Error("redirect test did not start with the key")
+		}
+		http.Redirect(w, r, other.URL+"/landing", http.StatusTemporaryRedirect)
+	}))
+	defer redirector.Close()
+	target, err := url.Parse(redirector.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := deploy.NewNetlifyHost(&http.Client{Transport: cloudflareRewrite{target: target, base: http.DefaultTransport}})
+	h.Wait = func(context.Context, time.Duration) error { return nil }
+	_, err = h.Projects(t.Context(), deploy.HostCredentials{Token: "secret-netlify-key"})
+	if err == nil || hits.Load() != 0 || strings.Contains(err.Error(), "secret-netlify-key") || strings.Contains(err.Error(), other.URL) {
+		t.Fatalf("redirect = %v, hits %d", err, hits.Load())
+	}
+}
+
 func TestNetlifyUpload(t *testing.T) {
 	s := newNetlifyStandIn(t)
 	h := s.host()
 	dir := t.TempDir()
-	input := map[string]string{"index.html": "home", "page.html": "page", "same.html": "page", "_headers": "/*\n  X-Test: yes\n", "_redirects": "# managed\n/old /new 307\n/x /x/ 301\n/x/* /x/:splat/ 301\n/עברית /חדש 301\n# Import fallbacks: only where this build has no page or file at the source.\n/missing /page 301\n"}
+	input := map[string]string{
+		"index.html": "home",
+		"page.html":  "page",
+		"same.html":  "page",
+		"_headers":   "/*\n  X-Test: yes\n",
+		"_redirects": "# managed\n" +
+			"/old /new 307\n" +
+			"/x /x/ 301\n" +
+			"/x/* /x/:splat/ 301\n" +
+			"/עברית /חדש 301\n" +
+			"# Import fallbacks: only where this build has no page or file at the source.\n" +
+			"/missing /page 301\n",
+	}
 	for path, body := range input {
 		if err := os.WriteFile(filepath.Join(dir, path), []byte(body), 0600); err != nil {
 			t.Fatal(err)
@@ -323,7 +433,17 @@ func TestNetlifyUpload(t *testing.T) {
 	if err := h.Upload(t.Context(), creds, dir); err != nil {
 		t.Fatal(err)
 	}
-	expected := map[string]string{"/index.html": "home", "/page.html": "page", "/same.html": "page", "/_headers": "/*\n  X-Test: yes\n", "/_redirects": "# managed\n/old /new 302!\n/%D7%A2%D7%91%D7%A8%D7%99%D7%AA /%D7%97%D7%93%D7%A9 301!\n# Import fallbacks: only where this build has no page or file at the source.\n/missing /page 301\n"}
+	expected := map[string]string{
+		"/index.html": "home",
+		"/page.html":  "page",
+		"/same.html":  "page",
+		"/_headers":   "/*\n  X-Test: yes\n",
+		"/_redirects": "# managed\n" +
+			"/old /new 302!\n" +
+			"/%D7%A2%D7%91%D7%A8%D7%99%D7%AA /%D7%97%D7%93%D7%A9 301!\n" +
+			"# Import fallbacks: only where this build has no page or file at the source.\n" +
+			"/missing /page 301\n",
+	}
 	for path, want := range expected {
 		if got := s.blobs[s.files[path]]; got != want {
 			t.Errorf("uploaded %s = %q, want %q", path, got, want)
@@ -360,10 +480,7 @@ func TestNetlifyPagesPublisher(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, err = connections.Connect(t.Context(), deploy.HostConnectionInput{Kind: "netlify", Project: "site", ProjectID: netlifyTestSite}, "fixture-key")
-	if err != nil {
-		t.Fatal(err)
-	}
+	connectNetlifyTestSite(t, connections)
 	output := t.TempDir()
 	writeCurrentBuild(t, output, map[string]string{"index.html": "home"})
 	p := &deploy.PagesPublisher{OutputDir: output, Connections: connections, Host: s.host()}
@@ -389,10 +506,7 @@ func TestNetlifyWorkerRateLimit(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	c, err := connections.Connect(t.Context(), deploy.HostConnectionInput{Kind: "netlify", Project: "site", ProjectID: netlifyTestSite}, "fixture-key")
-	if err != nil {
-		t.Fatal(err)
-	}
+	c := connectNetlifyTestSite(t, connections)
 	if err := connections.RecordPublishSuccess(t.Context(), c.ID, false, true); err != nil {
 		t.Fatal(err)
 	}
@@ -519,7 +633,7 @@ func TestNetlifyConnectionChangesDuringWait(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			in := deploy.HostConnectionInput{Kind: "netlify", Project: "site", ProjectID: netlifyTestSite}
+			in := netlifyConnectionInput()
 			if _, err := connections.Connect(t.Context(), in, "fixture-key"); err != nil {
 				t.Fatal(err)
 			}
@@ -571,5 +685,157 @@ func TestNetlifyBuildMutation(t *testing.T) {
 	err := s.host().Upload(t.Context(), deploy.HostCredentials{Token: "fixture-key", ProjectID: netlifyTestSite}, dir)
 	if err == nil || err.Error() != "The Netlify build changed during upload." || s.uploads != 0 {
 		t.Fatalf("mutated build = %v, uploads=%d", err, s.uploads)
+	}
+}
+
+func TestNetlifyTransientRequests(t *testing.T) {
+	for _, method := range []string{"GET", "PUT", "POST"} {
+		t.Run(method, func(t *testing.T) {
+			s := newNetlifyStandIn(t)
+			s.failMethod = method
+			s.failCount = 1
+			dir := t.TempDir()
+			if err := os.WriteFile(filepath.Join(dir, "index.html"), []byte("home"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			err := s.host().Upload(t.Context(), deploy.HostCredentials{Token: "fixture-key", ProjectID: netlifyTestSite}, dir)
+			if method == "POST" {
+				if err == nil || s.posts != 0 {
+					t.Fatalf("POST was retried: %v", err)
+				}
+				return
+			}
+			if err != nil || s.blobs[s.files["/index.html"]] != "home" {
+				t.Fatalf("%s retry = %v", method, err)
+			}
+		})
+	}
+}
+
+func TestNetlifyConnectionChangeDuringSiteRead(t *testing.T) {
+	pool := testdb.Open(t)
+	s := newNetlifyStandIn(t)
+	connections, err := deploy.NewHostConnectionStore(pool, "fixture sealing key")
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := connectNetlifyTestSite(t, connections)
+	output := t.TempDir()
+	writeCurrentBuild(t, output, map[string]string{"index.html": "home"})
+	event := manualPublish(t, connections)
+	s.beforeSite = func() {
+		if err := connections.Disconnect(t.Context(), c.ID, c.Version, false); err != nil {
+			t.Error(err)
+		}
+	}
+	p := &deploy.PagesPublisher{OutputDir: output, Connections: connections, Host: s.host()}
+	if err := p.Publish(t.Context(), event); !errors.Is(err, deploy.ErrHostConnectionChanged) {
+		t.Fatalf("site-read disconnect = %v", err)
+	}
+	if s.posts != 0 {
+		t.Fatal("created deploy after disconnect")
+	}
+}
+
+func TestNetlifyAutomaticPublishStopsWhenConnectionIsRemoved(t *testing.T) {
+	pool := testdb.Open(t)
+	s := newNetlifyStandIn(t)
+	connections, err := deploy.NewHostConnectionStore(pool, "fixture sealing key")
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := connectNetlifyTestSite(t, connections)
+	if err := connections.RecordPublishSuccess(t.Context(), c.ID, false, true); err != nil {
+		t.Fatal(err)
+	}
+	c, err = connections.Connection(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	output := t.TempDir()
+	writeCurrentBuild(t, output, map[string]string{"index.html": "home"})
+	s.beforeSite = func() {
+		if err := connections.Disconnect(t.Context(), c.ID, c.Version, false); err != nil {
+			t.Error(err)
+		}
+	}
+	p := &deploy.PagesPublisher{OutputDir: output, Connections: connections, Host: s.host()}
+	event := manualPublish(t, connections)
+	event.Reason, event.HostConnectionID = "content_changed", nil
+	if err := p.Publish(t.Context(), event); err != nil {
+		t.Fatalf("automatic publish after disconnect = %v", err)
+	}
+	if s.posts != 0 {
+		t.Fatal("created deploy after disconnect")
+	}
+}
+
+func TestNetlifyPacingTimeoutIsRecorded(t *testing.T) {
+	pool := testdb.Open(t)
+	s := newNetlifyStandIn(t)
+	connections, err := deploy.NewHostConnectionStore(pool, "fixture sealing key")
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := connectNetlifyTestSite(t, connections)
+	output := t.TempDir()
+	writeCurrentBuild(t, output, map[string]string{"index.html": "home"})
+
+	start := time.Unix(1800000000, 0)
+	first := s.host()
+	first.Now = func() time.Time { return start }
+	publisher := &deploy.PagesPublisher{OutputDir: output, Connections: connections, Host: first}
+	if err := publisher.Publish(t.Context(), manualPublish(t, connections)); err != nil {
+		t.Fatal(err)
+	}
+
+	second := s.host()
+	second.Now = func() time.Time { return start.Add(5 * time.Second) }
+	second.Wait = func(context.Context, time.Duration) error { return context.DeadlineExceeded }
+	publisher.Host = second
+	if err := publisher.Publish(t.Context(), manualPublish(t, connections)); err == nil {
+		t.Fatal("paced publish succeeded after its wait failed")
+	}
+	c, err = connections.Connection(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.LastFailureReason != "The Netlify upload timed out." {
+		t.Fatalf("failure reason = %q, want the Netlify timeout", c.LastFailureReason)
+	}
+}
+
+func TestNetlifyPacingSurvivesNewClient(t *testing.T) {
+	pool := testdb.Open(t)
+	s := newNetlifyStandIn(t)
+	connections, err := deploy.NewHostConnectionStore(pool, "fixture sealing key")
+	if err != nil {
+		t.Fatal(err)
+	}
+	connectNetlifyTestSite(t, connections)
+	output := t.TempDir()
+	writeCurrentBuild(t, output, map[string]string{"index.html": "home"})
+
+	start := time.Unix(1800000000, 0)
+	first := s.host()
+	first.Now = func() time.Time { return start }
+	publisher := &deploy.PagesPublisher{OutputDir: output, Connections: connections, Host: first}
+	if err := publisher.Publish(t.Context(), manualPublish(t, connections)); err != nil {
+		t.Fatal(err)
+	}
+
+	second := s.host()
+	second.Now = func() time.Time { return start.Add(5 * time.Second) }
+	var waited time.Duration
+	second.Wait = func(_ context.Context, d time.Duration) error {
+		waited += d
+		return nil
+	}
+	publisher.Host = second
+	if err := publisher.Publish(t.Context(), manualPublish(t, connections)); err != nil {
+		t.Fatal(err)
+	}
+	if waited != 15*time.Second {
+		t.Fatalf("fresh client pacing = %s, want 15s", waited)
 	}
 }
