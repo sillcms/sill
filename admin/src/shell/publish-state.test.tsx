@@ -387,3 +387,31 @@ test('a writer without deploy rights gets the list without the publish actions',
   expect([...document.querySelectorAll('button')].some((b) => b.textContent?.trim() === 'Publish now')).toBe(false);
   expect([...document.querySelectorAll<HTMLAnchorElement>('a')].some((a) => a.textContent?.trim() === 'Publishing' && a.getAttribute('href') === '/publishing')).toBe(false);
 });
+
+test('one live region announces a changed state and never the countdown', async () => {
+  statusAnswer = { ...idleStatus(), state: 'waiting', count: 2, goes_live_at: new Date(T0.getTime() + 24_000).toISOString(), changes: [] };
+  fakeTimers = true;
+  jest.useFakeTimers();
+  dynamicNow = true;
+  try {
+    const { client } = await mountShell();
+    const region = () => document.querySelector('[data-publish-state-live]');
+    expect(region()?.getAttribute('aria-live')).toBe('polite');
+    expect(region()?.textContent).toBe('2 updates are waiting to go live');
+    await act(async () => {
+      jest.advanceTimersByTime(2000);
+      await Promise.resolve();
+    });
+    expect(region()?.textContent).toBe('2 updates are waiting to go live');
+    expect(region()?.textContent).not.toContain('0:');
+    statusAnswer = { ...idleStatus(), state: 'publishing', count: 2, changes: [] };
+    await act(async () => {
+      await client.invalidateQueries({ queryKey: publishStateKeys.all });
+    });
+    await settle();
+    expect(region()?.textContent).toBe('Publishing 2 updates');
+  } finally {
+    fakeTimers = false;
+    jest.useRealTimers();
+  }
+});

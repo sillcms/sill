@@ -70,7 +70,9 @@ export function PublishState({ user }: { user: Profile }) {
   const visible = useDocumentVisible();
   const [now, setNow] = useState(() => Date.now());
   const [live, setLive] = useState<{ count: number; until: number } | null>(null);
+  const [announcement, setAnnouncement] = useState('');
   const outstanding = useRef(0);
+  const announcedState = useRef<string | undefined>(undefined);
   const { data, dataUpdatedAt } = useQuery({
     queryKey: publishStateKeys.all,
     queryFn: async ({ signal }) => (await api<{ data: PublishStatus }>('/publish-status', { signal })).data,
@@ -120,13 +122,35 @@ export function PublishState({ user }: { user: Profile }) {
     return () => clearInterval(timer);
   }, [data?.state]);
   const liveText = live ? `${updates(live.count)} ${live.count === 1 ? 'is' : 'are'} live` : '';
-  if (!data || (data.state === 'idle' && !liveText)) return null;
-  const serverNow = serverTime(data, dataUpdatedAt, now);
-  const text = data.state === 'idle' ? liveText : publishStateText(data, serverNow);
-  if (!text) return null;
+  const displayState = data?.state === 'idle' && liveText ? 'live' : data?.state;
+  useEffect(() => {
+    if (!data || displayState === announcedState.current) return;
+    announcedState.current = displayState;
+    if (displayState === 'waiting') {
+      setAnnouncement(`${updates(data.count)} ${data.count === 1 ? 'is' : 'are'} waiting to go live`);
+    } else if (displayState === 'publishing') {
+      setAnnouncement(`Publishing ${updates(data.count)}`);
+    } else if (displayState === 'failed' || displayState === 'held') {
+      setAnnouncement(publishStateText(data));
+    } else if (displayState === 'live') {
+      setAnnouncement(liveText);
+    } else if (displayState === 'idle') {
+      setAnnouncement('');
+    }
+  }, [data, displayState, liveText]);
+  const serverNow = data ? serverTime(data, dataUpdatedAt, now) : 0;
+  const text = data && data.state !== 'idle' ? publishStateText(data, serverNow) : liveText;
+  const liveRegion = (
+    <div className="visually-hidden" data-publish-state-live aria-live="polite" aria-atomic="true">
+      {announcement}
+    </div>
+  );
+  if (!data || !text) return liveRegion;
   const mayPublish = can(user, 'deploys:run') || can(user, 'deploys:manage');
   return (
-    <Popover
+    <>
+      {liveRegion}
+      <Popover
       label="Publish state"
       open={open}
       onOpenChange={setOpen}
@@ -176,6 +200,7 @@ export function PublishState({ user }: { user: Profile }) {
           )}
         </div>
       </div>
-    </Popover>
+      </Popover>
+    </>
   );
 }
