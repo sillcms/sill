@@ -1,8 +1,11 @@
 package httpapi
 
 import (
+	"bytes"
+	"encoding/json"
 	"errors"
 	"io"
+	"log/slog"
 	"net/http/httptest"
 	"reflect"
 	"strconv"
@@ -109,5 +112,67 @@ func TestRequestMetrics(t *testing.T) {
 				t.Errorf("count = %d, want %d", count, want)
 			}
 		})
+	}
+}
+
+func TestMetricsPreserveRequestLogs(t *testing.T) {
+	run := func(enabled bool) []map[string]any {
+		t.Helper()
+		var logs bytes.Buffer
+		previous := slog.Default()
+		slog.SetDefault(slog.New(slog.NewJSONHandler(&logs, nil)))
+		defer slog.SetDefault(previous)
+		var instruments *metrics.Instruments
+		if enabled {
+			provider := sdkmetric.NewMeterProvider()
+			defer func() {
+				if err := provider.Shutdown(t.Context()); err != nil {
+					t.Error(err)
+				}
+			}()
+			var err error
+			instruments, err = metrics.New(provider)
+			if err != nil {
+				t.Fatal(err)
+			}
+		}
+		app := New(Deps{Metrics: instruments, LogRequests: true})
+		app.Get("/metric-items/:id", func(c fiber.Ctx) error { return c.SendString("ok") })
+		app.Get("/metric-client", func(c fiber.Ctx) error { return fiber.NewError(422) })
+		app.Get("/metric-server", func(c fiber.Ctx) error { return errors.New("secret cause") })
+		for _, request := range []struct{ method, path, body string }{
+			{"GET", "/metric-items/123", ""}, {"GET", "/not-a-route", ""}, {"BREW", "/metric-items/123", ""},
+			{"GET", "/metric-client", ""}, {"GET", "/metric-server", ""},
+			{"POST", "/metric-items/123", strings.Repeat("x", MaxRequestBody+1)}, {"GET", "/healthz", ""},
+		} {
+			req := httptest.NewRequest(request.method, request.path, strings.NewReader(request.body))
+			req.Header.Set("X-Request-Id", "metrics-log-test")
+			resp, err := app.Test(req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := resp.Body.Close(); err != nil {
+				t.Fatal(err)
+			}
+		}
+		var records []map[string]any
+		decoder := json.NewDecoder(&logs)
+		for decoder.More() {
+			var record map[string]any
+			if err := decoder.Decode(&record); err != nil {
+				t.Fatal(err)
+			}
+			delete(record, "time")
+			delete(record, "duration_ms")
+			records = append(records, record)
+		}
+		return records
+	}
+	before, after := run(false), run(true)
+	if len(before) != 5 {
+		t.Fatalf("baseline records = %d, want four request logs and one server error", len(before))
+	}
+	if !reflect.DeepEqual(before, after) {
+		t.Fatalf("logs changed: before %v, after %v", before, after)
 	}
 }
