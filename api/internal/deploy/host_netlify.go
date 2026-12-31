@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/url"
 	"strconv"
+	"sync"
 	"time"
 
 	"github.com/google/uuid"
@@ -18,9 +19,11 @@ const netlifyAPIBase = "https://api.netlify.com/api/v1"
 
 // NetlifyHost uses site ids for every operation, even when a site is renamed.
 type NetlifyHost struct {
-	http *http.Client
-	Now  func() time.Time
-	Wait func(context.Context, time.Duration) error
+	uploadMu  sync.Mutex
+	lastStart time.Time
+	http      *http.Client
+	Now       func() time.Time
+	Wait      func(context.Context, time.Duration) error
 }
 
 func NewNetlifyHost(client *http.Client) *NetlifyHost {

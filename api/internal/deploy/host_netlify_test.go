@@ -11,6 +11,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
@@ -96,6 +97,9 @@ func (s *netlifyStandIn) value(value any, schema map[string]any) error {
 			return fmt.Errorf("expected object")
 		}
 		props, _ := schema["properties"].(map[string]any)
+		if props == nil && schema["additionalProperties"] == nil {
+			return nil
+		}
 		for key, v := range object {
 			field, ok := props[key].(map[string]any)
 			if !ok {
@@ -299,5 +303,49 @@ func TestNetlifyHostConnection(t *testing.T) {
 	}
 	if s.posts != 0 {
 		t.Fatal("connection test created a deploy")
+	}
+}
+
+func TestNetlifyUpload(t *testing.T) {
+	s := newNetlifyStandIn(t)
+	h := s.host()
+	dir := t.TempDir()
+	input := map[string]string{"index.html": "home", "page.html": "page", "same.html": "page", "_headers": "/*\n  X-Test: yes\n", "_redirects": "# managed\n/old /new 307\n/x /x/ 301\n/x/* /x/:splat/ 301\n/עברית /חדש 301\n# Import fallbacks: only where this build has no page or file at the source.\n/missing /page 301\n"}
+	for path, body := range input {
+		if err := os.WriteFile(filepath.Join(dir, path), []byte(body), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	creds := deploy.HostCredentials{Token: "fixture-key", ProjectID: netlifyTestSite}
+	if err := h.Upload(t.Context(), creds, dir); err != nil {
+		t.Fatal(err)
+	}
+	expected := map[string]string{"/index.html": "home", "/page.html": "page", "/same.html": "page", "/_headers": "/*\n  X-Test: yes\n", "/_redirects": "# managed\n/old /new 302!\n/%D7%A2%D7%91%D7%A8%D7%99%D7%AA /%D7%97%D7%93%D7%A9 301!\n# Import fallbacks: only where this build has no page or file at the source.\n/missing /page 301\n"}
+	for path, want := range expected {
+		if got := s.blobs[s.files[path]]; got != want {
+			t.Errorf("uploaded %s = %q, want %q", path, got, want)
+		}
+	}
+	if s.uploads != 4 {
+		t.Fatalf("uploads=%d, want four distinct digests", s.uploads)
+	}
+	raw, err := os.ReadFile(filepath.Join(dir, "_redirects"))
+	if err != nil || string(raw) != input["_redirects"] {
+		t.Fatal("build redirects changed")
+	}
+	if err := os.WriteFile(filepath.Join(dir, "index.html"), []byte("updated"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(filepath.Join(dir, "page.html")); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.Upload(t.Context(), creds, dir); err != nil {
+		t.Fatal(err)
+	}
+	if s.uploads != 5 || s.blobs[s.files["/index.html"]] != "updated" {
+		t.Fatalf("changed page uploads=%d", s.uploads)
+	}
+	if _, ok := s.files["/page.html"]; ok {
+		t.Fatal("deleted page remains online")
 	}
 }
