@@ -1,12 +1,15 @@
 package httpapi_test
 
 import (
+	"context"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"strings"
 	"testing"
+	"time"
 
 	"gocms/api/internal/deploy"
 	"gocms/api/internal/httpapi"
@@ -114,5 +117,65 @@ func TestPublishingNetlifyPermissionFailureNamesNetlify(t *testing.T) {
 	}
 	if strings.Contains(string(answer), "Cloudflare Pages") {
 		t.Fatal("Netlify publishing refusal names Cloudflare")
+	}
+}
+
+func TestPublishingNetlifyCheckThatGetsNoAnswerNamesNoUpload(t *testing.T) {
+	const siteID = "c687c18f-5689-4564-b909-48e7fd5dc409"
+	answerSite := func(w http.ResponseWriter) {
+		_, _ = fmt.Fprintf(w, `{"id":%q,"name":"site","ssl_url":"https://site.netlify.app"}`, siteID)
+	}
+	const unreachable = "Netlify can't be reached right now or gave an answer that Sill can't use. Try again in a few minutes."
+	for _, tc := range []struct {
+		name   string
+		answer func(http.ResponseWriter)
+		want   string
+	}{
+		{"server error", func(w http.ResponseWriter) { w.WriteHeader(http.StatusBadGateway) }, unreachable},
+		{"not JSON", func(w http.ResponseWriter) { _, _ = fmt.Fprint(w, "<html>") }, unreachable},
+		{"rate limit", func(w http.ResponseWriter) { w.WriteHeader(http.StatusTooManyRequests) }, "Netlify allows no more requests right now. Try again in a few minutes."},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			answer := answerSite
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { answer(w) }))
+			defer server.Close()
+			target, err := url.Parse(server.URL)
+			if err != nil {
+				t.Fatal(err)
+			}
+			host := deploy.NewNetlifyHost(&http.Client{Transport: netlifyTransport{target}})
+			host.Wait = func(context.Context, time.Duration) error { return nil }
+			app, _ := newApp(t, func(d *httpapi.Deps) { d.PublishingHosts = map[string]deploy.Host{"netlify": host} })
+			status, body := request(t, app, http.MethodPut, "/api/v1/admin/integrations/publishing/connection", adminToken, fmt.Sprintf(`{"kind":"netlify","key":"fixture-key","project":%q}`, siteID))
+			if status != 200 {
+				t.Fatalf("connect = %d %s", status, body)
+			}
+			version := quotedHostVersion(dataOf[deploy.HostConnection](t, body).Version)
+			answer = tc.answer
+
+			for path, call := range map[string]func() (int, []byte){
+				"/test": func() (int, []byte) {
+					return request(t, app, http.MethodPost, "/api/v1/admin/integrations/publishing/test", adminToken, `{"kind":"netlify","key":"fixture-key"}`)
+				},
+				"/connection/test": func() (int, []byte) {
+					return request(t, app, http.MethodPost, "/api/v1/admin/integrations/publishing/connection/test", adminToken, "")
+				},
+				"/connection/replace-key": func() (int, []byte) {
+					return requestIfMatch(t, app, http.MethodPost, "/api/v1/admin/integrations/publishing/connection/replace-key", adminToken, `{"key":"replacement"}`, version)
+				},
+			} {
+				status, body := call()
+				var problem struct {
+					Detail string `json:"detail"`
+					Field  string `json:"field"`
+				}
+				if err := json.Unmarshal(body, &problem); err != nil {
+					t.Fatal(err)
+				}
+				if status != 422 || problem.Detail != tc.want || problem.Field != "" {
+					t.Errorf("POST %s = %d %s, want 422 %q without a field", path, status, body, tc.want)
+				}
+			}
+		})
 	}
 }

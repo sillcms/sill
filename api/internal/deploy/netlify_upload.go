@@ -29,6 +29,9 @@ func (h *NetlifyHost) Upload(ctx context.Context, c HostCredentials, dir string)
 }
 
 func (h *NetlifyHost) upload(ctx context.Context, c HostCredentials, dir string, recheck func() (HostCredentials, error)) error {
+	uploading := *h
+	uploading.uploading = true
+	h = &uploading
 	root, err := os.OpenRoot(dir)
 	if err != nil {
 		return errNetlifyFailed
@@ -244,6 +247,21 @@ func escapeNetlifyRedirectToken(token string) string {
 	return encoded.String()
 }
 
+// sameNetlifyPath reports whether two escaped paths differ at most by the last
+// slash and the case of their escapes, which Netlify takes for one address.
+func sameNetlifyPath(a, b string) bool {
+	upper := func(path string) string {
+		out := []byte(strings.TrimSuffix(path, "/"))
+		for i := 0; i+2 < len(out); i++ {
+			if out[i] == '%' {
+				copy(out[i+1:i+3], bytes.ToUpper(out[i+1:i+3]))
+			}
+		}
+		return string(out)
+	}
+	return upper(a) == upper(b)
+}
+
 func isHexDigit(b byte) bool {
 	return b >= '0' && b <= '9' || b >= 'a' && b <= 'f' || b >= 'A' && b <= 'F'
 }
@@ -259,12 +277,12 @@ func netlifyRedirects(in io.Reader, out io.Writer) error {
 		}
 		fields := strings.Fields(line)
 		if len(fields) >= 3 && !strings.HasPrefix(strings.TrimSpace(line), "#") {
-			source := strings.ReplaceAll(fields[0], "*", ":splat")
-			if strings.TrimSuffix(source, "/") == strings.TrimSuffix(fields[1], "/") {
-				continue
-			}
 			for i := 0; i < 2; i++ {
 				fields[i] = escapeNetlifyRedirectToken(fields[i])
+			}
+			source := strings.ReplaceAll(fields[0], "*", ":splat")
+			if sameNetlifyPath(source, fields[1]) {
+				continue
 			}
 			if fields[2] == "307" {
 				fields[2] = "302"

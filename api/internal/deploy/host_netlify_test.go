@@ -55,6 +55,7 @@ type netlifyStandIn struct {
 	failMethod   string
 	failCount    int
 	limitPuts    int
+	limitSites   func() bool
 	beforePut    func()
 	paginate     bool
 	alwaysFull   bool
@@ -286,6 +287,11 @@ func (s *netlifyStandIn) serve(w http.ResponseWriter, r *http.Request) {
 		}
 		_, _ = fmt.Fprintf(w, `[{"id":%q,"name":"example","ssl_url":"https://example.netlify.app"}]`, netlifyTestSite)
 	case r.URL.Path == "/api/v1/sites/"+netlifyTestSite:
+		if s.limitSites != nil && s.limitSites() {
+			w.Header().Set("X-RateLimit-Reset", s.reset)
+			w.WriteHeader(http.StatusTooManyRequests)
+			return
+		}
 		if s.beforeSite != nil {
 			s.beforeSite()
 		}
@@ -485,6 +491,8 @@ func TestNetlifyUpload(t *testing.T) {
 			"/x/* /x/:splat/ 301\n" +
 			"/x/* /x/:splat 301\n" +
 			"/עברית /חדש 301\n" +
+			"/חדש /%D7%97%D7%93%D7%A9/ 301\n" +
+			"/%d7%97/ /%D7%97 301\n" +
 			"/100%2/ /target%/ 301\n" +
 			"# Import fallbacks: only where this build has no page or file at the source.\n" +
 			"/missing /page 301\n",
@@ -751,6 +759,36 @@ func TestNetlifyUploadWaitsForTheNextMinute(t *testing.T) {
 	}
 	if waited.Load() != 1 || stand.uploads != 1 || stand.posts != 1 {
 		t.Fatalf("waits until the reset = %d, uploads = %d, deploys = %d; want 1 of each", waited.Load(), stand.uploads, stand.posts)
+	}
+}
+
+func TestNetlifyUploadWaitsForTheNextMinuteWhenItReadsTheSite(t *testing.T) {
+	for name, limited := range map[string]func(uploads int) bool{
+		"before the deploy": func(uploads int) bool { return uploads == 0 },
+		"after the deploy":  func(uploads int) bool { return uploads > 0 },
+	} {
+		t.Run(name, func(t *testing.T) {
+			stand := newNetlifyStandIn(t)
+			stand.reset = "1800000030"
+			answered := false
+			stand.limitSites = func() bool {
+				if answered || !limited(stand.uploads) {
+					return false
+				}
+				answered = true
+				return true
+			}
+			dir := t.TempDir()
+			if err := os.WriteFile(filepath.Join(dir, "index.html"), []byte("home"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if err := stand.host().Upload(t.Context(), deploy.HostCredentials{Token: "fixture-key", ProjectID: netlifyTestSite}, dir); err != nil {
+				t.Fatalf("Upload: %v", err)
+			}
+			if !answered || stand.posts != 1 {
+				t.Fatalf("limit answered = %v, deploys = %d; want the limit once and one deploy", answered, stand.posts)
+			}
+		})
 	}
 }
 
@@ -1049,5 +1087,42 @@ printf 'home' > "$ASTRO_OUT_DIR/index.html"`)
 	}
 	if s.posts != 0 || len(runs) != 1 || runs[0].Status != "succeeded" || !runs[0].UploadSkipped {
 		t.Fatalf("deploys created = %d, runs = %+v, want none and one run that skipped the upload", s.posts, runs)
+	}
+}
+
+func TestNetlifyPacingCountsFromTheDeploy(t *testing.T) {
+	pool := testdb.Open(t)
+	s := newNetlifyStandIn(t)
+	connections, err := deploy.NewHostConnectionStore(pool, "fixture sealing key")
+	if err != nil {
+		t.Fatal(err)
+	}
+	connectNetlifyTestSite(t, connections)
+	output := t.TempDir()
+	writeCurrentBuild(t, output, map[string]string{"index.html": "home"})
+
+	start := time.Unix(1800000000, 0)
+	clock := start
+	host := s.host()
+	host.Now = func() time.Time { return clock }
+	host.Wait = func(_ context.Context, d time.Duration) error {
+		clock = clock.Add(d)
+		return nil
+	}
+	// The site is read 15 seconds before the first deploy starts.
+	s.beforeSite = func() {
+		clock = clock.Add(15 * time.Second)
+		s.beforeSite = nil
+	}
+	var deploys []time.Duration
+	s.beforePost = func() { deploys = append(deploys, clock.Sub(start)) }
+	publisher := &deploy.PagesPublisher{OutputDir: output, Connections: connections, Host: host}
+	for range 2 {
+		if err := publisher.Publish(t.Context(), manualPublish(t, connections)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(deploys) != 2 || deploys[1]-deploys[0] < 20*time.Second {
+		t.Fatalf("deploys started at %v, want 20 seconds between them", deploys)
 	}
 }

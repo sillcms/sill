@@ -8,7 +8,6 @@ import (
 	"net/http"
 	"net/url"
 	"strconv"
-	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -35,6 +34,9 @@ type NetlifyHost struct {
 	http *http.Client
 	Now  func() time.Time
 	Wait func(context.Context, time.Duration) error
+	// uploading requests wait out the general rate limit; a person who checks a
+	// key gets the answer at once.
+	uploading bool
 }
 
 func NewNetlifyHost(client *http.Client) *NetlifyHost {
@@ -206,7 +208,7 @@ func (h *NetlifyHost) request(ctx context.Context, c HostCredentials, method, pa
 				after := 15 * time.Minute
 				if reset, e := strconv.ParseInt(resp.Header.Get("X-RateLimit-Reset"), 10, 64); e == nil {
 					left := time.Unix(reset, 0).Sub(h.Now())
-					if strings.HasPrefix(path, "/deploys/") && left <= netlifyLongestPause && pauses < netlifyMostPauses {
+					if h.uploading && method != http.MethodPost && left <= netlifyLongestPause && pauses < netlifyMostPauses {
 						pauses++
 						attempt--
 						if err := h.Wait(ctx, max(0, left)+time.Second); err != nil {
@@ -230,7 +232,7 @@ func (h *NetlifyHost) request(ctx context.Context, c HostCredentials, method, pa
 					return withReason(ReasonNetlifyFailed, errNetlifyFailed)
 				}
 				if out != nil && json.NewDecoder(io.LimitReader(resp.Body, 8<<20)).Decode(out) != nil {
-					return errNetlifyFailed
+					return withReason(ReasonNetlifyFailed, errNetlifyFailed)
 				}
 				return nil
 			}

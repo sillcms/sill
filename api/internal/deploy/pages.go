@@ -221,14 +221,12 @@ func (p *PagesPublisher) Publish(ctx context.Context, event PublishEvent) error 
 		}
 		uploadCtx, cancel := context.WithTimeout(ctx, p.uploadTimeout())
 		defer cancel()
-		if err := p.waitForNetlifyDeploy(uploadCtx, netlify); err != nil {
-			reason := NetlifyFailureReason(err)
-			if reason == "" {
-				reason = ReasonNetlifyFailed
-			}
-			return recordFailure(reason, withReason(reason, err))
-		}
+		// Right before the deploy starts, so that the spacing counts from it and
+		// the connection is read after the wait.
 		err := netlify.upload(uploadCtx, creds.hostCredentials(), buildDir, func() (HostCredentials, error) {
+			if err := p.waitForNetlifyDeploy(uploadCtx, netlify); err != nil {
+				return HostCredentials{}, err
+			}
 			latest, err := p.recheckConnection(uploadCtx, creds, event.HostConnectionID)
 			if err != nil {
 				return HostCredentials{}, err

@@ -385,11 +385,16 @@ func storedPublishingHostError(err error) error {
 // without copying a host response body into the answer.
 func publishingHostError(err error) error {
 	if reason := deploy.NetlifyFailureReason(err); reason != "" {
-		field := "project"
-		if errors.Is(err, deploy.ErrHostKeyRefused) {
-			field = "key"
+		switch reason {
+		case deploy.ReasonNetlifyKeyRefused:
+			return deploy.ValidationError{Msg: reason, Field: "key"}
+		case deploy.ReasonNetlifyRateLimited:
+			return deploy.ValidationError{Msg: "Netlify allows no more requests right now. Try again in a few minutes."}
+		case deploy.ReasonNetlifyFailed, deploy.ReasonNetlifyTimedOut:
+			return deploy.ValidationError{Msg: "Netlify can't be reached right now or gave an answer that Sill can't use. Try again in a few minutes."}
+		default:
+			return deploy.ValidationError{Msg: reason, Field: "project"}
 		}
-		return deploy.ValidationError{Msg: reason, Field: field}
 	}
 	switch {
 	case errors.Is(err, deploy.ErrHostKeyUnreadable):
