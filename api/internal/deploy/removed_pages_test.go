@@ -264,3 +264,43 @@ printf '%s\n' '{"type":"pages-deploy","version":1,"pages_project":"site-one","de
 		t.Fatalf("the failed upload wrote a removal for a page that is back:\n%s", third)
 	}
 }
+
+func publishOnceWithBuild(t *testing.T, publisher *deploy.PagesPublisher, outputDir, buildName string, files map[string]string) {
+	t.Helper()
+	writePagesBuild(t, outputDir, buildName, files)
+	if err := publisher.Publish(t.Context(), deploy.PublishEvent{Reason: "manual"}); err != nil {
+		t.Fatalf("Publish %s: %v", buildName, err)
+	}
+}
+
+func TestUnknownOrUnreadableUploadHistoryAddsNoRemovalRules(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		state string
+	}{
+		{"another project", `{"project":"site-two","url":"https://site-two.pages.dev","uploaded_at":"2026-12-31T11:00:00Z","uploaded":["/gone/"]}`},
+		{"an unreadable state file", `{"project":`},
+		{"an old state file", `{"project":"site-one","url":"https://site-one.pages.dev","uploaded_at":"2026-12-31T11:00:00Z"}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			outputDir, webDir, logDir := t.TempDir(), t.TempDir(), t.TempDir()
+			if err := os.WriteFile(filepath.Join(outputDir, "pages-upload.json"), []byte(tc.state), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			redirectsLog := filepath.Join(logDir, "redirects")
+			publisher := pagesTestPublisher(outputDir, webDir, successfulWrangler(t, logDir, redirectsLog))
+			publishOnceWithBuild(t, publisher, outputDir, "build-one", map[string]string{
+				"index.html": "<h1>home</h1>",
+				"_redirects": "",
+			})
+
+			body, err := os.ReadFile(redirectsLog)
+			if err != nil {
+				t.Fatalf("read uploaded redirects: %v", err)
+			}
+			if strings.Contains(string(body), "/removed_page 302") {
+				t.Fatalf("unknown upload history added removal rules:\n%s", body)
+			}
+		})
+	}
+}
