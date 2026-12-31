@@ -28,6 +28,10 @@ export function publishStateText(status: PublishStatus, serverNow = Date.parse(s
     const verb = status.count === 1 ? 'goes' : 'go';
     return `${updates(status.count)} ${verb} live in ${countdownText(status, serverNow)}`;
   }
+  if (status.state === 'publishing') {
+    const more = status.more === 1 ? '1 more waits' : `${status.more} more wait`;
+    return `Publishing ${updates(status.count)}…${status.more ? ` ${more}` : ''}`;
+  }
   return '';
 }
 

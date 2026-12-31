@@ -168,3 +168,9 @@ test('the countdown runs in the browser and never below zero', async () => {
     jest.useRealTimers();
   }
 });
+
+test('a running build says what it publishes and what arrived later', async () => {
+  statusAnswer = { ...idleStatus(), state: 'publishing', count: 3, more: 1, changes: [] };
+  await mountShell();
+  expect(document.body.textContent).toContain('Publishing 3 updates… 1 more waits');
+});
