@@ -409,3 +409,23 @@ func TestPublishStatusDoesNotCountAsSessionActivity(t *testing.T) {
 		t.Fatalf("last_seen_at moved from %v to %v on a passive poll", before, after)
 	}
 }
+
+func TestPublishStatusWaitingNamesTheLastRun(t *testing.T) {
+	app, pool := staticStatusApp(t)
+	var actor uuid.UUID
+	if err := pool.QueryRow(t.Context(), `SELECT id FROM users LIMIT 1`).Scan(&actor); err != nil {
+		t.Fatalf("read actor: %v", err)
+	}
+	last := insertFinishedPublish(t, pool, actor, "Published 'Before'", `{}`, false)
+	insertStatusChange(t, pool, deploy.Change{Kind: deploy.KindPublish, ActorID: &actor, Summary: "Published 'Next'"})
+	queueStaticPublish(t, pool, time.Now().Add(30*time.Second))
+
+	status, body := request(t, app, http.MethodGet, "/api/v1/admin/publish-status", adminToken, "")
+	if status != http.StatusOK {
+		t.Fatalf("status = %d body %s, want 200", status, body)
+	}
+	got := decodePublishStatus(t, body)
+	if got.State != "waiting" || got.RunID == nil || *got.RunID != last {
+		t.Fatalf("status = %+v, want waiting with last run %d", got, last)
+	}
+}

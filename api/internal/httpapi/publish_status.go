@@ -125,6 +125,9 @@ func registerPublishStatusRoute(app *fiber.App, d Deps, secureCookie bool) {
 				return err
 			}
 		}
+		if out.RunID == nil {
+			out.RunID = latestFinishedID
+		}
 		return sendData(c, fiber.StatusOK, out)
 	})
 }
