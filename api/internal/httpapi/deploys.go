@@ -110,13 +110,33 @@ func runFor(u *auth.User, r deploy.Run) deploy.Run {
 	if lacks(auth.CapDeploysManage) {
 		r.HookName = ""
 	}
-	if lacks(auth.CapEntriesRead) {
-		r.EntryIDs = []uuid.UUID{}
-	}
 	if lacks(auth.CapUsersManage) && lacks(auth.CapEntriesRead) {
 		r.Actor, r.Impersonator = nil, nil
 	}
 	return r
+}
+
+// entryRuns answers ?entry=<id>&since=<time> for a caller who may open the entry.
+func entryRuns(c fiber.Ctx, d Deps, u *auth.User, limit, offset int) ([]deploy.Run, error) {
+	id, err := uuid.Parse(c.Query("entry"))
+	if err != nil {
+		return nil, fiber.NewError(fiber.StatusBadRequest, "entry must be an entry id")
+	}
+	since, err := time.Parse(time.RFC3339, c.Query("since"))
+	if err != nil {
+		return nil, fiber.NewError(fiber.StatusBadRequest, "since must be an RFC 3339 time such as 2026-01-31T00:00:00Z")
+	}
+	if !u.Has(auth.CapEntriesRead) {
+		return nil, fiber.NewError(fiber.StatusForbidden, "forbidden")
+	}
+	e, err := d.Store.GetForEdit(c.Context(), id)
+	if err != nil {
+		return nil, err
+	}
+	if !auth.CanAccessEntry(u, e.AuthorID) {
+		return nil, fiber.NewError(fiber.StatusForbidden, "forbidden")
+	}
+	return deploy.ListEntryRuns(c.Context(), d.Pool, id, since, limit, offset)
 }
 
 func registerDeployRoutes(adm fiber.Router, d Deps) {
@@ -126,11 +146,16 @@ func registerDeployRoutes(adm fiber.Router, d Deps) {
 		if err != nil {
 			return err
 		}
-		list, err := deploy.ListRuns(c.Context(), d.Pool, limit, offset)
+		u, _ := auth.UserFromContext(c)
+		var list []deploy.Run
+		if c.Query("entry") == "" && c.Query("since") == "" {
+			list, err = deploy.ListRuns(c.Context(), d.Pool, limit, offset)
+		} else {
+			list, err = entryRuns(c, d, u, limit, offset)
+		}
 		if err != nil {
 			return err
 		}
-		u, _ := auth.UserFromContext(c)
 		for i := range list {
 			list[i] = runFor(u, list[i])
 		}

@@ -765,17 +765,6 @@ func entryIDsFromPayloadTags(tags []payloadTag) []uuid.UUID {
 	return ids
 }
 
-func entryIDsFromStoredPayload(raw []byte) ([]uuid.UUID, error) {
-	var payload runPayload
-	if err := json.Unmarshal(raw, &payload); err != nil {
-		return nil, fmt.Errorf("read deploy payload entries: %w", err)
-	}
-	if len(payload.EntryIDs) != 0 {
-		return payload.EntryIDs, nil
-	}
-	return entryIDsFromPayloadTags(payload.Tags), nil
-}
-
 // finishedRunPayload keeps only the entry ids of a settled run. The drained
 // work itself must not stay in the history: a failure has put it back, and a
 // success does not need it again.

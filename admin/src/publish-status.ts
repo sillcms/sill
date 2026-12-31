@@ -1,67 +1,61 @@
-import { ApiError, api } from './api';
+import { ApiError, api, storedIdSegment } from './api';
 import type { DeployRun } from './deploys';
+import type { Entry } from './entries';
+import type { AdminSite } from './nav';
 
 const POLL_MS = 3000;
 const WATCH_MS = 5 * 60_000;
 
-export type EntryPublishState = 'waiting' | 'succeeded' | 'failed' | 'unavailable';
+export type SettledPublish = 'done' | 'failed' | 'overtaken' | 'held';
+type EntryPublishState = SettledPublish | 'waiting' | 'unavailable';
 
-export async function fetchDeployRuns(limit = 100, signal?: AbortSignal): Promise<DeployRun[]> {
-  const params = new URLSearchParams({ limit: String(limit) });
-  return (await api<{ data: DeployRun[] }>(`/deploys?${params}`, signal ? { signal } : {})).data;
+// The newest run that started with or after the write and holds a change of the
+// entry. A run already going when the write was committed can't hold it.
+async function runHoldingChange(entry: string, since: string, signal: AbortSignal): Promise<DeployRun | undefined> {
+  const params = new URLSearchParams({ entry, since, limit: '1' });
+  return (await api<{ data: DeployRun[] }>(`/deploys?${params}`, { signal })).data[0];
 }
 
-// The runs are newest first, so the first one that started with the write and
-// names the entry is the write's own publish. A run already going when the
-// write committed cannot hold it.
-export function runHoldingEntryPublish(runs: readonly DeployRun[], entryId: string, since: string): DeployRun | undefined {
-  const writtenAt = Date.parse(since);
-  return runs.find((run) => run.entry_ids.includes(entryId) && Date.parse(run.started_at) >= writtenAt);
-}
-
-export async function entryPublishState(entryId: string, since: string, signal?: AbortSignal): Promise<EntryPublishState> {
-  let runs: DeployRun[];
+// One run can hold several people's changes to the same entry, so a finished
+// run counts as this change only while the entry is still live, or still off
+// the site, as the change left it. A run also succeeds when the upload to the
+// host was switched off after the editor loaded, so that is read again.
+async function entryPublishState(entryId: string, since: string, live: boolean, signal: AbortSignal): Promise<EntryPublishState> {
   try {
-    runs = await fetchDeployRuns(100, signal);
+    const run = await runHoldingChange(entryId, since, signal);
+    if (!run || run.status === 'running') return 'waiting';
+    if (run.status !== 'succeeded') return 'failed';
+    const [entry, site] = await Promise.all([
+      api<{ data: Entry }>(`/entries/${storedIdSegment(entryId)}`, { signal }),
+      api<{ data: AdminSite }>('/site', { signal }),
+    ]);
+    if (site.data.automatic_publishing === false) return 'held';
+    return (entry.data.status === 'published') === live ? 'done' : 'overtaken';
   } catch (err) {
-    if (err instanceof ApiError && (err.status === 401 || err.status === 403)) return 'unavailable';
-    return 'waiting';
+    return err instanceof ApiError && [401, 403, 404].includes(err.status) ? 'unavailable' : 'waiting';
   }
-  const run = runHoldingEntryPublish(runs, entryId, since);
-  if (!run || run.status === 'running') return 'waiting';
-  return run.status === 'succeeded' ? 'succeeded' : 'failed';
 }
 
-// Polls until the publish settles, the reader may not see deploy runs, or five
+// Polls until the publish settles, the reader may not see its state, or five
 // minutes pass. The first read is immediate; later ones wait three seconds.
-export function watchEntryPublish(entryId: string, since: string, onSettled: (state: 'succeeded' | 'failed') => void): () => void {
+export function watchEntryPublish(entryId: string, since: string, live: boolean, onSettled: (state: SettledPublish) => void): () => void {
   const controller = new AbortController();
-  const started = Date.now();
-  let stopped = false;
   let timer: ReturnType<typeof setTimeout> | undefined;
   const stop = () => {
-    stopped = true;
     controller.abort();
-    if (timer !== undefined) clearTimeout(timer);
+    clearTimeout(timer);
+    clearTimeout(deadline);
   };
+  const deadline = setTimeout(stop, WATCH_MS);
   const check = async () => {
-    if (stopped) return;
-    if (Date.now() - started >= WATCH_MS) {
-      stop();
+    const state = await entryPublishState(entryId, since, live, controller.signal);
+    if (controller.signal.aborted) return;
+    if (state === 'waiting') {
+      timer = setTimeout(() => void check(), POLL_MS);
       return;
     }
-    const state = await entryPublishState(entryId, since, controller.signal);
-    if (stopped) return;
-    if (state === 'unavailable') {
-      stop();
-      return;
-    }
-    if (state !== 'waiting') {
-      stop();
-      onSettled(state);
-      return;
-    }
-    timer = setTimeout(() => void check(), POLL_MS);
+    stop();
+    if (state !== 'unavailable') onSettled(state);
   };
   void check();
   return stop;

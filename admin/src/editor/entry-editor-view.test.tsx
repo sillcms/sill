@@ -89,7 +89,14 @@ let typists: (string | null)[] = [];
 let signedInAs = 'u1';
 let revisionDetailRequests: string[] = [];
 let deploysRequests = 0;
-let deployRunResponses: DeployRun[][] = [];
+let deploysQuery = '';
+// What GET /site says about automatic publishing when the run has finished.
+let automaticNow = true;
+let deployRunResponses: (DeployRun[] | Promise<DeployRun[]>)[] = [];
+// The status GET /entries/e1 answers: what the last write left, unless a test changes it.
+let storedStatus: Entry['status'] = 'draft';
+// Holds back the answer of a publish until a test lets it go.
+let publishAnswer: Promise<void> | null = null;
 const defaultRevisionRows = () => [
   { id: 'r1', title: 'Old', slug: 'start', status: 'draft', created_at: '2026-12-01T09:00:00Z' },
   { id: 'r2', title: 'First', slug: 'start', status: 'draft', created_at: '2026-12-01T08:00:00Z' },
@@ -105,7 +112,10 @@ beforeEach(() => {
   signedInAs = 'u1';
   revisionDetailRequests = [];
   deploysRequests = 0;
+  automaticNow = true;
   deployRunResponses = [];
+  storedStatus = 'draft';
+  publishAnswer = null;
   revisionRows = defaultRevisionRows();
   told = [];
   localStorage.clear();
@@ -132,15 +142,25 @@ beforeEach(() => {
         return Response.json({ data: [{ id: 't1', taxonomy: 'tag', name: 'News', slug: 'news', lang: 'en' }], version: 'v1' });
       }
       if (init?.method === 'POST' && url.pathname.endsWith('/entries/e1/draft/publish')) {
+        await publishAnswer;
+        storedStatus = 'published';
         return Response.json({ data: { ...entry, status: 'published', has_draft: false, version: 3, updated_at: new Date().toISOString() } });
       }
       if (init?.method === 'POST' && url.pathname.endsWith('/entries/e1/status')) {
         const sent: { status: Entry['status'] } = JSON.parse(String(init.body));
+        storedStatus = sent.status;
         return Response.json({ data: { ...entry, status: sent.status, version: 3, updated_at: new Date().toISOString() } });
       }
       if (url.pathname.endsWith('/deploys')) {
         deploysRequests++;
-        return Response.json({ data: deployRunResponses.shift() ?? [] });
+        deploysQuery = url.search;
+        return Response.json({ data: (await deployRunResponses.shift()) ?? [] });
+      }
+      if (url.pathname.endsWith('/entries/e1')) {
+        return Response.json({ data: { ...entry, status: storedStatus } });
+      }
+      if (url.pathname.endsWith('/admin/site')) {
+        return Response.json({ data: { automatic_publishing: automaticNow } });
       }
       if (url.pathname.endsWith('/entries/e1/revisions')) {
         return Response.json({ data: revisionRows });
@@ -197,7 +217,6 @@ function deployRun(status: DeployRun['status'], started: string): DeployRun {
     status,
     actor: null,
     impersonator: null,
-    entry_ids: ['e1'],
     summary: 'Published “Home”',
     started_at: started,
     finished_at: status === 'running' ? null : started,
@@ -340,33 +359,126 @@ test('a static publish says when the change is online', async () => {
   }
 });
 
-test('a second static publish replaces the first publish message and watch', async () => {
+const STATIC_SITE: Partial<AdminSite> = {
+  effective_render_mode: 'static',
+  languages: [{ code: 'en', name: 'English', direction: 'ltr', url_prefix: '', is_default: true }],
+};
+const publishChanges = () => {
+  const found = [...document.querySelectorAll<HTMLButtonElement>('button')].reverse().find((b) => b.textContent?.trim() === 'Publish changes');
+  if (!found) throw new Error('no Publish changes button');
+  return found;
+};
+const answerLater = () => {
+  let answer: (runs: DeployRun[]) => void = () => {};
+  const runs = new Promise<DeployRun[]>((resolve) => {
+    answer = resolve;
+  });
+  return { runs, answer: (list: DeployRun[]) => act(async () => answer(list)) };
+};
+
+for (const [write, was, now] of [
+  ['publish', 'Published. The change is going online.', 'draft'],
+  ['unpublish', 'The page is being taken offline.', 'published'],
+] as const) {
+  test(`a static ${write} that someone else undid before the run is not reported as done`, async () => {
+    phone(false);
+    const live = { ...entry, author_id: 'u1', status: 'published' as const, has_draft: write === 'publish', version: 2 };
+    const page = await mount('form', live, me, {}, false, STATIC_SITE);
+    const started = new Date(Date.now() + 1000).toISOString();
+    deployRunResponses = [[], [deployRun('succeeded', started)]];
+    if (write === 'unpublish') await click(need('More publish options'));
+    jest.useFakeTimers();
+    try {
+      await press(write === 'publish' ? publishChanges() : need('Unpublish'));
+      expect(document.body.textContent).toContain(was);
+      storedStatus = now;
+      await advancePublishClock(3000);
+      await flushMicrotasks(30);
+      expect([...document.querySelectorAll('.ui-toast-text')].map((t) => t.textContent)).toEqual(['This page was changed again after your change.']);
+      expect(document.querySelector('.ui-toast-act')?.textContent).toBe('Open Publishing');
+    } finally {
+      await page.unmount();
+    }
+  });
+}
+
+test('a change whose upload was switched off meanwhile is saved for the next publish', async () => {
+  phone(false);
+  const live = { ...entry, author_id: 'u1', status: 'published' as const, version: 2 };
+  const page = await mount('form', live, me, {}, false, STATIC_SITE);
+  const started = new Date(Date.now() + 1000).toISOString();
+  deployRunResponses = [[], [deployRun('succeeded', started)]];
+  await click(need('More publish options'));
+  jest.useFakeTimers();
+  try {
+    await press(need('Unpublish'));
+    expect(new URLSearchParams(deploysQuery).get('entry')).toBe('e1');
+    expect(Date.parse(new URLSearchParams(deploysQuery).get('since') ?? '')).toBeGreaterThan(0);
+    automaticNow = false;
+    await advancePublishClock(3000);
+    await flushMicrotasks(30);
+    expect([...document.querySelectorAll('.ui-toast-text')].map((t) => t.textContent)).toEqual(['Saved for the next publish.']);
+    expect(document.querySelector('.ui-toast-act')?.textContent).toBe('Open Publishing');
+  } finally {
+    await page.unmount();
+  }
+});
+
+test('a static publish answered after the editor was left starts no watch', async () => {
   phone(false);
   const live = { ...entry, author_id: 'u1', status: 'published' as const, has_draft: true, version: 2 };
-  const page = await mount('form', live, me, {}, false, {
-    effective_render_mode: 'static',
-    languages: [{ code: 'en', name: 'English', direction: 'ltr', url_prefix: '', is_default: true }],
+  const page = await mount('form', live, me, {}, false, STATIC_SITE);
+  let release = () => {};
+  publishAnswer = new Promise((resolve) => {
+    release = resolve;
   });
-  const started = new Date(Date.now() + 1000).toISOString();
-  deployRunResponses = [[deployRun('succeeded', started)], []];
-  try {
-    const publish = () => {
-      const found = [...document.querySelectorAll<HTMLButtonElement>('button')].reverse().find((b) => b.textContent?.trim() === 'Publish changes');
-      if (!found) throw new Error('no Publish changes button');
-      return found;
-    };
-    await press(publish());
-    expect(document.body.textContent).toContain('The change is online.');
-    expect(document.querySelector('.ui-toast-act')?.textContent).toBe('View page');
-    expect(deploysRequests).toBe(1);
+  await press(publishChanges());
+  await page.unmount();
+  release();
+  await settle();
+  await settle();
+  expect(storedStatus).toBe('published');
+  expect(deploysRequests).toBe(0);
+});
 
-    jest.useFakeTimers();
-    await press(publish());
+test('a run answer that arrives after five minutes is dropped', async () => {
+  phone(false);
+  const live = { ...entry, author_id: 'u1', status: 'published' as const, has_draft: true, version: 2 };
+  const page = await mount('form', live, me, {}, false, STATIC_SITE);
+  const started = new Date(Date.now() + 1000).toISOString();
+  const late = answerLater();
+  deployRunResponses = [late.runs];
+  jest.useFakeTimers();
+  try {
+    await press(publishChanges());
+    expect(deploysRequests).toBe(1);
+    await advancePublishClock(5 * 60_000);
+    await late.answer([deployRun('succeeded', started)]);
     await flushMicrotasks(30);
     expect(document.body.textContent).toContain('Published. The change is going online.');
     expect(document.body.textContent).not.toContain('The change is online.');
-    expect(document.querySelector('.ui-toast-act')).toBeNull();
+  } finally {
+    await page.unmount();
+  }
+});
+
+test('a second static publish replaces the first watch while it still waits', async () => {
+  phone(false);
+  const live = { ...entry, author_id: 'u1', status: 'published' as const, has_draft: true, version: 2 };
+  const page = await mount('form', live, me, {}, false, STATIC_SITE);
+  const started = new Date(Date.now() + 1000).toISOString();
+  const first = answerLater();
+  deployRunResponses = [first.runs, []];
+  try {
+    await press(publishChanges());
+    expect(deploysRequests).toBe(1);
+    await press(publishChanges());
+    await flushMicrotasks(30);
     expect(deploysRequests).toBe(2);
+
+    await first.answer([deployRun('succeeded', started)]);
+    await settle();
+    expect([...document.querySelectorAll('.ui-toast-text')].map((t) => t.textContent)).toEqual(['Published. The change is going online.']);
   } finally {
     await page.unmount();
   }

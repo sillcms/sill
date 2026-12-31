@@ -157,12 +157,15 @@ export function EntryEditor({
   // could hand it the new state, so the saver writes this ref too.
   const conflictRef = useRef(false);
   const stopPublishWatch = useRef<(() => void) | null>(null);
-  useEffect(
-    () => () => {
+  // A publish can be answered after the editor was left.
+  const mounted = useRef(false);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
       stopPublishWatch.current?.();
-    },
-    [],
-  );
+    };
+  }, []);
   const [status, setStatusLine] = useState('');
   const [focusMode, setFocusMode] = useState(preferences.data.editor_focus_mode === true);
   const [focusBar, setFocusBar] = useState(false);
@@ -532,10 +535,17 @@ export function EntryEditor({
       stopPublishWatch.current = null;
       return true;
     }
+    if (!mounted.current) return true;
     const pageAddress = publicAddress(site.data, contentType, saved.type, saved.lang, saved.slug);
-    stopPublishWatch.current = watchEntryPublish(saved.id, saved.updated_at, (state) => {
-      const text = state === 'failed' ? 'The change is not online yet: publishing failed.' : offline ? 'The page is offline.' : 'The change is online.';
-      const action = state === 'failed' ? publishing : state === 'succeeded' && !offline && pageAddress ? { label: 'View page', href: pageAddress } : undefined;
+    stopPublishWatch.current = watchEntryPublish(saved.id, saved.updated_at, !offline, (state) => {
+      const text = {
+        done: offline ? 'The page is offline.' : 'The change is online.',
+        failed: 'The change is not online yet: publishing failed.',
+        overtaken: 'This page was changed again after your change.',
+        held: 'Saved for the next publish.',
+      }[state];
+      const view = !offline && pageAddress ? { label: 'View page', href: pageAddress } : undefined;
+      const action = state === 'done' ? view : publishing;
       setAnnouncement(text);
       showToast(text, action, { id: ENTRY_WRITE_TOAST });
     });

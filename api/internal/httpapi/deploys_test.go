@@ -79,36 +79,64 @@ func TestPublishEntryRecordsActorAndSummary(t *testing.T) {
 	if len(runs) != 1 || runs[0].Actor == nil || runs[0].Actor.Name != "Ed Editor" || runs[0].Summary != "Published 'Hello'" {
 		t.Fatalf("deploy runs = %+v, want Ed Editor's Published 'Hello' run", runs)
 	}
-	var listed struct {
-		Data []struct {
-			EntryIDs []string `json:"entry_ids"`
-		} `json:"data"`
-	}
-	if err := json.Unmarshal(raw, &listed); err != nil {
-		t.Fatalf("decode deploys: %v", err)
-	}
-	if len(listed.Data) != 1 || len(listed.Data[0].EntryIDs) != 1 || listed.Data[0].EntryIDs[0] != entry.ID.String() {
-		t.Fatalf("entry_ids = %+v, want only %s", listed.Data, entry.ID)
+	if strings.Contains(string(raw), entry.ID.String()) {
+		t.Fatalf("GET /deploys names the run's entries: %s", raw)
 	}
 
+	contributor, err := authStore.CreateUser(ctx, uuid.NewString()+"@example.test", "Cora Contributor", auth.RoleContributor)
+	if err != nil {
+		t.Fatalf("create contributor: %v", err)
+	}
+	contributorTok, _, err := authStore.CreateToken(ctx, contributor.ID, "test", nil)
+	if err != nil {
+		t.Fatalf("create contributor token: %v", err)
+	}
 	scopedTok, _, err := authStore.IssueToken(ctx, admin.ID, auth.Credential{}, auth.NewToken{Name: "scoped", Scopes: []string{string(auth.CapDeploysRun)}})
 	if err != nil {
 		t.Fatalf("issue scoped token: %v", err)
 	}
-	status, raw = apiRequest(t, app, http.MethodGet, "/api/v1/admin/deploys", scopedTok, nil)
-	if status != fiber.StatusOK {
-		t.Fatalf("scoped GET /deploys = %d %s, want 200", status, raw)
+	before, after := "2000-01-01T00:00:00Z", "2100-01-01T00:00:00Z"
+	for _, tc := range []struct {
+		name, tok, query string
+		status, runs     int
+	}{
+		{"the entry's run", editorTok, "entry=" + entry.ID.String() + "&since=" + before, fiber.StatusOK, 1},
+		{"runs started later only", editorTok, "entry=" + entry.ID.String() + "&since=" + after, fiber.StatusOK, 0},
+		{"unknown entry", editorTok, "entry=" + uuid.NewString() + "&since=" + before, fiber.StatusNotFound, 0},
+		{"no since", editorTok, "entry=" + entry.ID.String(), fiber.StatusBadRequest, 0},
+		{"no entry", editorTok, "since=" + before, fiber.StatusBadRequest, 0},
+		{"not an id", editorTok, "entry=hello&since=" + before, fiber.StatusBadRequest, 0},
+		{"without entries:read", scopedTok, "entry=" + entry.ID.String() + "&since=" + before, fiber.StatusForbidden, 0},
+		{"without a deploy capability", contributorTok, "entry=" + entry.ID.String() + "&since=" + before, fiber.StatusForbidden, 0},
+	} {
+		status, raw := apiRequest(t, app, http.MethodGet, "/api/v1/admin/deploys?"+tc.query, tc.tok, nil)
+		if status != tc.status {
+			t.Fatalf("%s: GET /deploys = %d %s, want %d", tc.name, status, raw, tc.status)
+		}
+		if status == fiber.StatusOK {
+			if got := decodeData[[]deploy.Run](t, raw); len(got) != tc.runs {
+				t.Fatalf("%s: runs = %+v, want %d", tc.name, got, tc.runs)
+			}
+		}
 	}
-	listed = struct {
-		Data []struct {
-			EntryIDs []string `json:"entry_ids"`
-		} `json:"data"`
-	}{}
-	if err := json.Unmarshal(raw, &listed); err != nil {
-		t.Fatalf("decode scoped deploys: %v", err)
+
+	role, err := authStore.CreateRole(ctx, &admin, auth.RoleInput{Label: "Publisher " + uuid.NewString()[:8], Capabilities: []auth.Capability{auth.CapDeploysRun}}, "")
+	if err != nil {
+		t.Fatalf("create role: %v", err)
 	}
-	if len(listed.Data) != 1 || len(listed.Data[0].EntryIDs) != 0 {
-		t.Fatalf("scoped entry_ids = %+v, want none without entries:read", listed.Data)
+	publisher, err := authStore.CreateUser(ctx, uuid.NewString()+"@example.test", "Pia Publisher", role.Key)
+	if err != nil {
+		t.Fatalf("create publisher: %v", err)
+	}
+	publisherTok, _, err := authStore.CreateToken(ctx, publisher.ID, "test", nil)
+	if err != nil {
+		t.Fatalf("create publisher token: %v", err)
+	}
+	if status, raw := apiRequest(t, app, http.MethodGet, "/api/v1/admin/deploys", publisherTok, nil); status != fiber.StatusOK {
+		t.Fatalf("GET /deploys as publisher = %d %s, want 200", status, raw)
+	}
+	if status, raw := apiRequest(t, app, http.MethodGet, "/api/v1/admin/deploys?entry="+entry.ID.String()+"&since="+before, publisherTok, nil); status != fiber.StatusForbidden {
+		t.Fatalf("GET /deploys for someone else's entry = %d %s, want 403", status, raw)
 	}
 }
 
