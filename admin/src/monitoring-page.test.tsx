@@ -257,7 +257,8 @@ test('a refused test announces the fixed failure sentence', async () => {
     await until(() => [...document.querySelectorAll('button')].some((b) => b.textContent === 'Send a test log'), 'the test button');
     await click(find('button', 'Send a test log'));
     await until(() => text().includes('The test log was not accepted.'), 'the refusal');
-    expect(text()).toContain('The service refused the key. Check the key in OTEL_EXPORTER_OTLP_HEADERS.');
+    await until(() => text().includes('Not accepted'), 'the refreshed status');
+    expect(text().match(/The service refused the key\./g)).toHaveLength(1);
     const region = [...document.querySelectorAll('[role="status"]')].find((el) => el.textContent?.includes('The test log was not accepted.'));
     expect(region).toBeDefined();
   } finally {

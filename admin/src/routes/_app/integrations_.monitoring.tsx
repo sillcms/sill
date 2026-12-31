@@ -44,6 +44,7 @@ function MonitoringContent({ status, testAnswer, testing, onTest }: { status: Us
     <ul>
       <SignalRow name="Logs" signal={status.data.logs}
         action={status.data.logs.on && <Button busy={testing} onClick={onTest}>Send a test log</Button>}
+        resultFailure={testAnswer?.failure}
         result={<div role="status" aria-live="polite">{testAnswer && <p>{testAnswerText(testAnswer)}</p>}</div>} />
       <SignalRow name="Metrics" signal={status.data.metrics} />
     </ul>
@@ -55,14 +56,14 @@ function testAnswerText(answer: MonitoringTestResult): string {
   return `The test log was not accepted. ${answer.failure ? MONITORING_FAILURE_TEXT[answer.failure] : ''}`;
 }
 
-function SignalRow({ name, signal, action, result }: { name: string; signal: MonitoringSignalStatus; action?: ReactNode; result?: ReactNode }) {
+function SignalRow({ name, signal, action, result, resultFailure }: { name: string; signal: MonitoringSignalStatus; action?: ReactNode; result?: ReactNode; resultFailure?: MonitoringTestResult['failure'] }) {
   const state = signalState(signal);
   return <li className="integration-row">
     <div className="integration-copy">
       <h3>{name}</h3>
       {signal.on && <p>{signal.host ? <bdi>{signal.host}</bdi> : 'The address on the server is not valid.'}</p>}
       {signal.on && <p>{signal.last_accepted_at ? <>Last accepted <time dateTime={signal.last_accepted_at}>{formatDateTime(signal.last_accepted_at)}</time></> : 'Nothing was accepted yet.'}</p>}
-      {signal.failure !== '' && <p>{MONITORING_FAILURE_TEXT[signal.failure]}</p>}
+      {signal.failure !== '' && signal.failure !== resultFailure && <p>{MONITORING_FAILURE_TEXT[signal.failure]}</p>}
       {result}
     </div>
     <div className="integration-status">
