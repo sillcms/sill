@@ -30,7 +30,7 @@ function serverTime(status: PublishStatus, dataUpdatedAt: number, at = Date.now(
 
 function activeInterval(status: PublishStatus, dataUpdatedAt: number): number {
   if (status.state === 'publishing') return 3000;
-  if (status.state !== 'waiting' || !status.goes_live_at) return 30_000;
+  if (!status.goes_live_at) return 30_000;
   return Date.parse(status.goes_live_at) - serverTime(status, dataUpdatedAt) <= 5000 ? 3000 : 30_000;
 }
 
@@ -40,6 +40,9 @@ function countdownText(goesLiveAt: string, serverNow: number): string {
 }
 
 export function publishStateText(status: PublishStatus, serverNow = Date.parse(status.now)): string {
+  if (status.state === 'waiting' && !status.count) {
+    return status.goes_live_at ? `Site publishes in ${countdownText(status.goes_live_at, serverNow)}` : 'Site waits to publish';
+  }
   if (status.state === 'waiting') {
     if (!status.goes_live_at) return `${updates(status.count)} ${status.count === 1 ? 'waits' : 'wait'} to go live`;
     const verb = status.count === 1 ? 'goes' : 'go';
@@ -49,9 +52,15 @@ export function publishStateText(status: PublishStatus, serverNow = Date.parse(s
     const more = status.more === 1 ? '1 more waits' : `${status.more} more wait`;
     return `Publishing${status.count ? ` ${updates(status.count)}` : ''}…${status.more ? ` ${more}` : ''}`;
   }
+  if (status.state === 'failed' && !status.count) return 'Publish failed';
   if (status.state === 'failed') return `${updates(status.count)} ${status.count === 1 ? 'is' : 'are'} not live`;
   if (status.state === 'held') return `${updates(status.count)} wait${status.count === 1 ? 's' : ''} for Publish now`;
   return '';
+}
+
+function liveMessage(count: number): string {
+  if (!count) return 'Site is live';
+  return `${updates(count)} ${count === 1 ? 'is' : 'are'} live`;
 }
 
 export function PublishState({ user }: { user: Profile }) {
@@ -60,7 +69,7 @@ export function PublishState({ user }: { user: Profile }) {
   const [now, setNow] = useState(() => Date.now());
   const [live, setLive] = useState<{ count: number; until: number } | null>(null);
   const [announcement, setAnnouncement] = useState('');
-  const outstanding = useRef(0);
+  const outstanding = useRef<number | null>(null);
   const announcedState = useRef<string | undefined>(undefined);
   const { data, dataUpdatedAt } = useQuery({
     queryKey: publishStateKeys.all,
@@ -85,12 +94,12 @@ export function PublishState({ user }: { user: Profile }) {
   });
   useEffect(() => {
     if (!data) return;
-    if (data.state === 'waiting' || data.state === 'publishing') {
-      outstanding.current = Math.max(outstanding.current, data.count + data.more);
+    if (data.state === 'waiting' || data.state === 'publishing' || data.state === 'failed') {
+      outstanding.current = Math.max(outstanding.current ?? 0, data.count + data.more);
       setLive(null);
-    } else if (data.state === 'idle' && outstanding.current > 0) {
+    } else if (data.state === 'idle' && outstanding.current !== null) {
       setLive({ count: outstanding.current, until: Date.now() + 6000 });
-      outstanding.current = 0;
+      outstanding.current = null;
     }
   }, [data]);
   useEffect(() => {
@@ -99,7 +108,7 @@ export function PublishState({ user }: { user: Profile }) {
     return () => clearTimeout(timer);
   }, [live]);
   useEffect(() => {
-    if (!data || data.state !== 'waiting' || !data.goes_live_at) return;
+    if (!data?.goes_live_at) return;
     const untilLastFive = Date.parse(data.goes_live_at) - serverTime(data, dataUpdatedAt) - 5000;
     if (untilLastFive <= 0) return;
     const timer = setTimeout(() => void queryClient.invalidateQueries({ queryKey: publishStateKeys.all }), untilLastFive);
@@ -110,13 +119,13 @@ export function PublishState({ user }: { user: Profile }) {
     const timer = setInterval(() => setNow(Date.now()), 1000);
     return () => clearInterval(timer);
   }, [data?.state]);
-  const liveText = live ? `${updates(live.count)} ${live.count === 1 ? 'is' : 'are'} live` : '';
+  const liveText = live ? liveMessage(live.count) : '';
   const displayState = data?.state === 'idle' && liveText ? 'live' : data?.state;
   useEffect(() => {
     if (!data || displayState === announcedState.current) return;
     announcedState.current = displayState;
     if (displayState === 'waiting') {
-      setAnnouncement(`${updates(data.count)} ${data.count === 1 ? 'is' : 'are'} waiting to go live`);
+      setAnnouncement(data.count ? `${updates(data.count)} ${data.count === 1 ? 'is' : 'are'} waiting to go live` : 'The site is waiting to publish');
     } else if (displayState === 'publishing') {
       setAnnouncement(data.count ? `Publishing ${updates(data.count)}` : 'Publishing');
     } else if (displayState === 'failed' || displayState === 'held') {
@@ -155,6 +164,11 @@ export function PublishState({ user }: { user: Profile }) {
       >
         <div className="shell-ps-pop">
           <div className="shell-ps-h">{text}</div>
+          {data.state === 'failed' && data.goes_live_at && (
+            <p className="shell-ps-next">
+              Sill tries again by itself: <time dateTime={new Date(data.goes_live_at).toISOString()}>{formatDateTime(data.goes_live_at)}</time>
+            </p>
+          )}
           {data.changes.length > 0 && (
             <ul className="shell-ps-list">
               {data.changes.map((change, index) => {

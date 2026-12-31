@@ -248,6 +248,37 @@ test('changes without a queued publish get no countdown', async () => {
   expect(host.querySelector('.shell-ps-text')?.textContent).toBe('2 updates wait to go live');
 });
 
+test('Publish now without an update says when the site publishes, then that it is live', async () => {
+  statusAnswer = { ...idleStatus(), state: 'waiting', goes_live_at: new Date(T0.getTime() + 24_000).toISOString() };
+  const { client, host } = await mountShell();
+  const status = () => host.querySelector('.shell-ps');
+  expect(status()?.getAttribute('aria-label')).toBe('Site publishes in 0:24');
+  expect(status()?.querySelector('.shell-ps-count')).toBeNull();
+  expect(host.querySelector('[data-publish-state-live]')?.textContent).toBe('The site is waiting to publish');
+
+  statusAnswer = { ...statusAnswer, goes_live_at: null };
+  await act(async () => client.invalidateQueries({ queryKey: publishStateKeys.all }));
+  await settle();
+  expect(status()?.getAttribute('aria-label')).toBe('Site waits to publish');
+
+  statusAnswer = idleStatus();
+  await act(async () => client.invalidateQueries({ queryKey: publishStateKeys.all }));
+  await settle();
+  expect(status()?.getAttribute('aria-label')).toBe('Site is live');
+});
+
+test('a failed publish says so without an update, and the list names the next try', async () => {
+  statusAnswer = { ...idleStatus(), state: 'failed', run_id: 4, goes_live_at: new Date(T0.getTime() + 60_000).toISOString() };
+  const { host } = await mountShell();
+  const status = host.querySelector<HTMLButtonElement>('.shell-ps');
+  expect(status?.getAttribute('aria-label')).toBe('Publish failed');
+  await act(async () => status?.click());
+  await settle();
+  const next = document.querySelector('.shell-ps-next');
+  expect(next?.textContent).toStartWith('Sill tries again by itself: ');
+  expect(next?.querySelector('time')?.dateTime).toBe('2026-02-01T12:01:00.000Z');
+});
+
 test('a hidden tab never asks for the publish state', async () => {
   Object.defineProperty(document, 'hidden', { configurable: true, value: true });
   try {
@@ -287,6 +318,39 @@ test('the shared query asks slowly while calm and quickly around the build', asy
       jest.advanceTimersByTime(100);
       await Promise.resolve();
     });
+    expect(publishCalls()).toBe(initial + 2);
+  } finally {
+    fakeTimers = false;
+    jest.useRealTimers();
+  }
+});
+
+test('a failed publish that goes through at its next try says the updates are live', async () => {
+  statusAnswer = { ...idleStatus(), state: 'failed', count: 2, run_id: 4 };
+  const { client, host } = await mountShell();
+  statusAnswer = idleStatus();
+  await act(async () => client.invalidateQueries({ queryKey: publishStateKeys.all }));
+  await settle();
+  expect(host.querySelector('.shell-ps')?.getAttribute('aria-label')).toBe('2 updates are live');
+});
+
+test('a failed publish asks quickly around its next try', async () => {
+  fakeTimers = true;
+  jest.useFakeTimers();
+  dynamicNow = true;
+  statusAnswer = { ...idleStatus(), state: 'failed', count: 2, run_id: 4, goes_live_at: new Date(Date.now() + 10_000).toISOString() };
+  const publishCalls = () => fetches.filter((call) => call.includes('/publish-status')).length;
+  const advance = (ms: number) => act(async () => {
+    jest.advanceTimersByTime(ms);
+    await Promise.resolve();
+  });
+  try {
+    await mountShell();
+    const initial = publishCalls();
+    await advance(5000);
+    await settle();
+    expect(publishCalls()).toBe(initial + 1);
+    await advance(3000);
     expect(publishCalls()).toBe(initial + 2);
   } finally {
     fakeTimers = false;
