@@ -582,3 +582,25 @@ func TestRemovedUploadAddressesFollowThePagesFileMapping(t *testing.T) {
 		}
 	}
 }
+
+func TestARemovalRuleAtTheCharacterLimitIsWritten(t *testing.T) {
+	outputDir, webDir, logDir := t.TempDir(), t.TempDir(), t.TempDir()
+	now := time.Date(2026, 12, 31, 12, 0, 0, 0, time.UTC)
+	address := "/" + strings.Repeat("é", 981)
+	writeRemovalHistory(t, outputDir, map[string]time.Time{address: now})
+	writePagesBuild(t, outputDir, "build-one", map[string]string{"index.html": "<h1>home</h1>", "_redirects": ""})
+	redirectsLog := filepath.Join(logDir, "redirects")
+	publisher := pagesTestPublisher(outputDir, webDir, successfulWrangler(t, logDir, redirectsLog))
+	publisher.Now = func() time.Time { return now }
+	if err := publisher.Publish(t.Context(), deploy.PublishEvent{Reason: "manual"}); err != nil {
+		t.Fatalf("Publish: %v", err)
+	}
+
+	body, err := os.ReadFile(redirectsLog)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(body), address+" /removed_page 302\n") {
+		t.Fatalf("a 1,000-character rule was left out; redirects:\n%s", body)
+	}
+}
