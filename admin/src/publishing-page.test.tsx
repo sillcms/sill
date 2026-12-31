@@ -404,7 +404,7 @@ test('the Cloudflare Pages address is a link only for https', async () => {
 });
 
 
-test('with nothing connected, the host card offers only Cloudflare Pages', async () => {
+test('with nothing connected, the host card offers Cloudflare Pages and Netlify', async () => {
   const calls = fakeApi((url) => {
     if (url.pathname.endsWith('/integrations/publishing')) return json({ upload_available: true, upload_unavailable_reason: '', connected: false, environment: null, connection: null });
     if (url.pathname.endsWith('/deploys/live')) return json({ live: null, latest_failed: null });
@@ -419,7 +419,7 @@ test('with nothing connected, the host card offers only Cloudflare Pages', async
   expect(host.textContent).toContain('Cloudflare Pages');
   expect(button(host, 'Connect Cloudflare Pages')).toBeDefined();
   expect(button(host, 'Republish site')).toBeDefined();
-  expect(host.textContent).not.toContain('Netlify');
+  expect(button(host, 'Connect Netlify')).toBeDefined();
   expect(host.textContent).not.toContain('Vercel');
   expect(host.textContent).not.toContain('GitHub Pages');
   expect(host.textContent?.toLowerCase()).not.toContain('coming soon');
@@ -493,7 +493,7 @@ test('after a switch away from static files, the card says the copy at the host 
     });
     const { host } = await mount('administrator', '/publishing');
     await waitFor(() => host.textContent?.includes("The site isn't published as static files.") === true, 'the render mode notice');
-    const notice = 'The copy at Cloudflare Pages stays online as last uploaded; remove or replace it at Cloudflare.';
+    const notice = 'The copy at Cloudflare Pages stays online as last uploaded; remove or replace it at Cloudflare Pages.';
     expect(host.textContent?.includes(notice)).toBe(published !== null);
   }
 });
@@ -2170,11 +2170,11 @@ test.each(['cloudflare', 'netlify'])('%s names the connected host in every state
   let state = connectedHostStates[0];
   if (!state) throw new Error('no states');
   let replaced: unknown;
-  let version: string | null = null;
+  const versions: (string | null)[] = [];
   fakeApi((url, init) => {
     if (url.pathname.endsWith('/replace-key')) {
       replaced = JSON.parse(String(init?.body));
-      version = new Headers(init?.headers).get('If-Match');
+      versions.push(new Headers(init?.headers).get('If-Match'));
       return new Response(null, { status: 204 });
     }
     if (url.pathname.endsWith('/integrations/publishing')) return json({
@@ -2211,7 +2211,7 @@ test.each(['cloudflare', 'netlify'])('%s names the connected host in every state
   await act(async () => button(dialog(), `Replace ${name} key`)?.click());
   await waitFor(() => document.querySelector('[role="dialog"]') === null, 'replacement to finish');
   expect(replaced).toEqual({ key: 'replacement-secret' });
-  expect(version).toBe('"7f1f6f18-7d6a-4f7d-a8fb-c89f1d9a0001"');
+  expect(versions[0]).toBe('"7f1f6f18-7d6a-4f7d-a8fb-c89f1d9a0001"');
   await act(async () => button(host, 'Disconnect')?.click());
   await waitFor(() => document.querySelector('[role="alertdialog"]') !== null, 'disconnect dialog');
   expect(document.body.textContent).toContain(`Disconnect ${name}?`);
@@ -2241,7 +2241,7 @@ test.each([
   let failure = cases[0];
   if (!failure) throw new Error('no failure cases');
   fakeApi((url) => {
-    const failed = run({ id: 2, status: 'failed', failure_reason: failure?.reason });
+    const failed = run({ id: 2, status: 'failed', failure_reason: failure?.reason ?? '' });
     if (url.pathname.endsWith('/integrations/publishing')) return json({
       upload_available: true, upload_unavailable_reason: '', connected: true, environment: null,
       connection: hostConnection({ kind, label: name, last_failed_at: '2026-12-18T10:00:00Z', last_failure_reason: failure?.reason }),
@@ -2281,7 +2281,7 @@ test.each([false, true])('the rebuild section distinguishes external builds with
     expect(card?.textContent).toContain('DEPLOY_HOOKS');
   } else {
     expect(cardByTitle(host, 'Rebuild on another service')).toBeUndefined();
-    const link = host.querySelector<HTMLAnchorElement>('a[href="https://docs.sillcms.com/guides/caching-and-publishing/#deploy-hooks"]');
+    const link = host.querySelector<HTMLAnchorElement>('a[href="https://github.com/sillcms/sill/blob/main/docs/guides/caching-and-publishing.md#deploy-hooks"]');
     expect(link?.textContent).toBe('Rebuild on another service');
     expect(link?.closest('.pg-card')).toBeNull();
   }
@@ -2346,4 +2346,24 @@ test.each([
   expect(key.value).toBe('kept-replacement');
   expect(dialog().querySelector('form')?.firstElementChild?.textContent).toContain('The host is unavailable. Try again later.');
   if (kind === 'netlify') expect(document.body.textContent).not.toContain('Cloudflare');
+});
+
+test('an unfamiliar connected host uses its server label and general key instructions', async () => {
+  fakeApi((url) => {
+    if (url.pathname.endsWith('/integrations/publishing')) return json({
+      upload_available: true, upload_unavailable_reason: '', connected: true, environment: null,
+      connection: hostConnection({ kind: 'unfamiliar', label: 'Private host' }),
+    });
+    if (url.pathname.endsWith('/deploys/live')) return json({ live: null, latest_failed: null });
+    if (url.pathname.endsWith('/deploys') || url.pathname.endsWith('/deploy-hooks')) return json([]);
+    return undefined;
+  });
+  const { host } = await mount('administrator', '/publishing');
+  expect(cardByTitle(host, 'Private host')).toBeDefined();
+  await act(async () => button(host, 'Replace key')?.click());
+  await waitFor(() => document.querySelector('[role="dialog"]') !== null, 'replacement dialog');
+  expect(dialog().textContent).toContain('Replace the Private host key');
+  expect(dialog().textContent).toContain('Create a replacement key at the connected host.');
+  expect(document.body.textContent).not.toContain('Cloudflare');
+  expect(document.body.textContent).not.toContain('Netlify');
 });

@@ -26,10 +26,23 @@ export const ReasonNetlifyFailed = 'The Netlify upload failed.';
 
 type HostFailure = { text: string; replaceKey?: boolean; hideLastGood?: boolean };
 type HostDescription = {
-  kind: string; name: string; keyHost: string; line: string; accountId: boolean;
-  project: string; projectLabel: string; projectValue: 'name' | 'id';
-  keyPage: string; steps: string[]; keyNote: string; guide: string; guideLabel: string;
-  accepted: string; empty: string; failures: Record<string, HostFailure>;
+  kind: string;
+  name: string;
+  keyHost: string;
+  line: string;
+  accountId: boolean;
+  accountHelp: string;
+  project: string;
+  projectLabel: string;
+  projectValue: 'name' | 'id';
+  keyPage: string;
+  steps: string[];
+  keyNote: string;
+  guide: string;
+  guideLabel: string;
+  accepted: string;
+  empty: string;
+  failures: Record<string, HostFailure>;
 };
 
 export const publishingHosts: HostDescription[] = [
@@ -37,6 +50,7 @@ export const publishingHosts: HostDescription[] = [
     kind: 'cloudflare', name: 'Cloudflare Pages', keyHost: 'Cloudflare',
     line: 'Serves the site from Cloudflare’s network. The key can be limited to Pages.',
     accountId: true, project: 'project', projectLabel: 'Project', projectValue: 'name',
+    accountHelp: "Copy it from the Cloudflare dashboard's address bar.",
     keyPage: 'https://dash.cloudflare.com/profile/api-tokens',
     steps: [
       'Choose Create Token, then Create Custom Token.',
@@ -49,19 +63,20 @@ export const publishingHosts: HostDescription[] = [
     accepted: 'Cloudflare accepted the key. Choose the project.',
     empty: 'This account has no Pages project yet. Create one at Cloudflare, then check again.',
     failures: {
-      [PAGES_TOKEN_REFUSED]: { text: "Cloudflare Pages refused the key, so nothing was uploaded. It may have expired or been deleted. Replace the key, then publish again.", replaceKey: true },
-      [PAGES_TOO_LARGE]: { text: "The site is too large for Cloudflare Pages, which takes at most 20,000 files of up to 25 MiB each. Make the site smaller, then publish again. For another host, create the files under Host it yourself." },
-      [PAGES_PROJECT_MISSING]: { text: "The Cloudflare Pages project no longer exists. Create it at Cloudflare, then disconnect and connect again, or disconnect and connect another one.", hideLastGood: true },
-      [PAGES_PROJECT_REPLACED]: { text: "The project at Cloudflare is not the one that was connected. Disconnect, then connect again.", hideLastGood: true },
-      [PAGES_TIMED_OUT]: { text: "The upload to Cloudflare Pages took too long, so nothing was uploaded. Publish again. If it keeps happening, check the server’s connection to Cloudflare." },
-      [PAGES_NOT_SIGNED_IN]: { text: "Cloudflare Pages was not signed in, so nothing was uploaded. Replace the key, then publish again." },
-      [PAGES_FAILED]: { text: "The upload to Cloudflare Pages failed, so nothing was uploaded. Publish again. The server log has the details." },
+      [PAGES_TOKEN_REFUSED]: { text: 'Cloudflare Pages refused the key, so nothing was uploaded. It may have expired or been deleted. Replace the key, then publish again.', replaceKey: true },
+      [PAGES_TOO_LARGE]: { text: 'The site is too large for Cloudflare Pages, which takes at most 20,000 files of up to 25 MiB each. Make the site smaller, then publish again. For another host, create the files under Host it yourself.' },
+      [PAGES_PROJECT_MISSING]: { text: 'The Cloudflare Pages project no longer exists. Create it at Cloudflare, then disconnect and connect again, or disconnect and connect another one.', hideLastGood: true },
+      [PAGES_PROJECT_REPLACED]: { text: 'The project at Cloudflare is not the one that was connected. Disconnect, then connect again.', hideLastGood: true },
+      [PAGES_TIMED_OUT]: { text: 'The upload to Cloudflare Pages took too long, so nothing was uploaded. Publish again. If it keeps happening, check the server’s connection to Cloudflare.' },
+      [PAGES_NOT_SIGNED_IN]: { text: 'Cloudflare Pages was not signed in, so nothing was uploaded. Replace the key, then publish again.' },
+      [PAGES_FAILED]: { text: 'The upload to Cloudflare Pages failed, so nothing was uploaded. Publish again. The server log has the details.' },
     },
   },
   {
     kind: 'netlify', name: 'Netlify', keyHost: 'Netlify',
     line: "Serves the site from Netlify's network. The key covers the whole Netlify account.",
     accountId: false, project: 'site', projectLabel: 'Site', projectValue: 'id',
+    accountHelp: '',
     keyPage: 'https://app.netlify.com/user/applications',
     steps: [
       'Open User settings, Applications, Personal access tokens.',
@@ -70,7 +85,7 @@ export const publishingHosts: HostDescription[] = [
       'When your team signs in through SSO, allow the token for that team.',
     ],
     keyNote: 'The key reaches everything in that Netlify account. Netlify offers no narrower one.',
-    guide: 'https://docs.sillcms.com/guides/publish-to-netlify/',
+    guide: 'https://github.com/sillcms/sill/blob/main/docs/guides/publish-to-netlify.md',
     guideLabel: 'Publish to Netlify guide',
     accepted: 'Netlify accepted the key. Choose the site.',
     empty: 'This account has no site yet. Create an empty one at Netlify, then check again.',

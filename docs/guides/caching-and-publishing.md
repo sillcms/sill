@@ -291,6 +291,11 @@ When it is over, the worker atomically drains all pending tags and runs every dr
   publish rebuilds everything. `SITE_RENDER_MODE=static` requires this driver.
 - `cdn`: asks a CDN in front of the front door to purge the same tags; see below.
 
+### Deploy hooks
+
+The Publishing screen lists configured hooks under **Rebuild on another service**.
+With no hooks configured, it shows a link to this section.
+
 Deploy hooks are configured separately as `DEPLOY_HOOKS=name=url,...`; the legacy single
 `DEPLOY_HOOK_URL` is the hook named `default`. An enabled hook whose admin setting is `publish`
 runs in that publish. Each run is its own retrying job, POSTs the same JSON body (`event`,

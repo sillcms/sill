@@ -409,9 +409,9 @@ function ConnectedHostCard({
 
 function publishFailureText(host: ReturnType<typeof publishingHost>, reason: string, lastPublishedAt: string | null): string {
   const failure = host.failures[reason];
-  const text = failure?.text ?? 'Publishing to ' + host.name + ' failed. ' + (reason || 'Check the server log, then publish again.');
+  const text = failure?.text ?? `Publishing to ${host.name} failed. ${reason || 'Check the server log, then publish again.'}`;
   if (failure?.hideLastGood) return text;
-  const lastGood = lastPublishedAt ? ' Visitors still see the version from ' + formatDateTime(lastPublishedAt) + '.' : ' No version has been uploaded yet.';
+  const lastGood = lastPublishedAt ? ` Visitors still see the version from ${formatDateTime(lastPublishedAt)}.` : ' No version has been uploaded yet.';
   return text + lastGood;
 }
 
@@ -615,7 +615,7 @@ function ConnectHostForm({ host, open, onClose, onConflict }: { host: Publishing
           <Field label="API token" error={errors.key?.message} description="Stored encrypted and never shown again. You can replace or remove it at any time.">
             <Input type="password" autoComplete="off" spellCheck={false} {...register('key', { onChange: discardCheck })} />
           </Field>
-          {host.accountId && <Field label="Account ID" error={errors.account_id?.message} description="Copy it from the Cloudflare dashboard's address bar.">
+          {host.accountId && <Field label="Account ID" error={errors.account_id?.message} description={host.accountHelp}>
             <Input autoComplete="off" autoCapitalize="none" spellCheck={false} {...register('account_id', { onChange: discardCheck })} />
           </Field>}
           {projects?.length ? (

@@ -2,7 +2,7 @@
 
 Netlify serves Sill's exported files while Sill runs the editor and builds. An empty site must already exist at Netlify: Sill does not create it. Publishing replaces the site's files, including removing files absent from the new build.
 
-The upload is tested against Netlify's published API description with a local stand-in. It has **not yet been tried with a real Netlify account**. Until [#1293](https://github.com/sillcms/sill/issues/1293), connect Netlify through the API; the admin connection screen is separate work.
+The upload is tested against Netlify's published API description with a local stand-in. It has **not yet been tried with a real Netlify account**.
 
 ## Create the site and key
 
@@ -22,6 +22,18 @@ Use a checkout with Go, Bun, the site dependencies, and PostgreSQL, as in [Publi
 Set `SITE_RENDER_MODE=static`, `PUBLISHERS=static,pages`, `STATIC_OUTPUT_DIR=./data/site`, and `WEB_DIR=../web`. Set `SITE_URL` to the site's public HTTPS address, and `CMS_MEDIA_URL` to the local front door so builds can read new uploads. Keep `SESSION_ENCRYPTION_KEY` unchanged: it protects the saved key.
 
 No Netlify environment setting is needed. An existing Cloudflare environment connection still wins over the saved connection; remove that environment configuration to use Netlify.
+
+## Connect on the Publishing screen
+
+Sign in to Sill as an administrator after [configuring Sill](#configure-sill).
+
+1. Open **Publishing** and choose **Connect Netlify** under **Connect a host**.
+2. Follow the key steps in the dialog: open **User settings > Applications > Personal access tokens** at Netlify, choose **New access token**, and give it a name and an expiry date. If your team signs in through SSO, allow the token for that team. The key reaches everything in that Netlify account; Netlify offers no narrower one.
+3. Paste the key and choose **Check key**. No account ID is needed. Sill keeps the key in the field if the check fails, with the error above the form or beside the field.
+4. When Netlify accepts the key, choose the site and **Connect**. If the account has no site, create an empty one at Netlify, then choose **Check again**.
+5. Choose **Publish now**. After the first successful manual publish, you can turn on **Publish changes automatically**.
+
+The Netlify card shows publishing progress and explains failures with a next step. **Replace key** opens a dialog for a replacement Netlify token; **Disconnect** deletes the saved key and stops uploading, but leaves the published copy at Netlify.
 
 ## Connect through the API
 

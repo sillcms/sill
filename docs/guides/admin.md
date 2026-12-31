@@ -315,3 +315,22 @@ FROM (
 WHERE rn = 1
 ORDER BY created_at;
 ```
+
+
+## Publishing
+
+On **Publishing**, **Connect a host** offers **Cloudflare Pages** and **Netlify**.
+Sill builds the finished site and uploads it to the connected host. Cloudflare needs an
+account ID and a key limited to Pages; Netlify needs a personal access token that covers
+the whole Netlify account. Follow [Publish to Cloudflare Pages](publish-to-cloudflare-pages.md)
+or [Publish to Netlify](publish-to-netlify.md) to configure the server and connect a site.
+
+The connected host's card shows its address, publishing state and any failure with the
+next step. Use **Replace key** to change its saved key or **Disconnect** to stop uploads.
+The existing copy stays at the host until you remove or replace it there.
+
+**Rebuild on another service** is for services that build the site themselves. Sill calls
+the configured addresses after a publish to start their builds. Without a configured
+hook, this is one line linking to the [deploy hooks guide](caching-and-publishing.md#deploy-hooks).
+Hook addresses stay in the server configuration; choose a host at the top of the screen
+to upload Sill's finished files.
