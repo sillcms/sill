@@ -10661,7 +10661,7 @@
       "get": {
         "operationId": "getMonitoringStatus",
         "summary": "Monitoring export status",
-        "description": "Whether this server sends logs and metrics to the configured OTLP service, the host each signal goes to, when an export was last accepted or failed, and the fixed failure code of the last failure. The state is in memory on the server that answers; it is not shared between servers. Needs integrations:manage.",
+        "description": "Whether this server sends logs and metrics to the configured OTLP service, the host each signal goes to, when an export was last accepted or failed, and the fixed failure code of the last failure. source is environment when the process environment configures monitoring, admin when a stored connection does, and empty when neither does; an environment configuration wins over a stored connection. connection is the stored connection when there is one, with key only ever saved or unreadable. The runtime state is in memory on the server that answers and is not shared between servers. Needs integrations:manage.",
         "tags": [
           "integrations"
         ],
@@ -10677,7 +10677,7 @@
                   ],
                   "properties": {
                     "data": {
-                      "$ref": "#/components/schemas/MonitoringStatus"
+                      "$ref": "#/components/schemas/MonitoringOverview"
                     }
                   }
                 }
@@ -10689,6 +10689,182 @@
           },
           "403": {
             "$ref": "#/components/responses/Forbidden"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/monitoring/connection": {
+      "put": {
+        "operationId": "connectMonitoringService",
+        "summary": "Connect or replace a monitoring service",
+        "description": "Stores the one monitoring service connection after trying it: one test log when logs are on, one empty metrics export when metrics are on, without retrying and for ten seconds at most. A refused try is 422 with the fixed failure code in failure and saves nothing. The key is sealed before it is stored and never returned. On a replacement it may be omitted only when address and header_name are unchanged, which keeps the saved key; otherwise 422 names key. version is required when replacing and must be the shown version: a missing or old one is 409. A scoped or OAuth token is refused, and a browser session needs a fresh second-step proof. Ten tries per user in ten minutes. 409 when the server's environment sets the monitoring service. Needs integrations:manage.",
+        "tags": [
+          "integrations"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MonitoringConnectionInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data"
+                  ],
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/MonitoringConnection"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      },
+      "patch": {
+        "operationId": "changeMonitoringConnection",
+        "summary": "Change monitoring connection settings",
+        "description": "Changes label, logs, metrics and enabled; omitted fields stay unchanged. Turning the connection on, or turning a signal on while it is enabled, first tries the stored key with the service, without retrying and for ten seconds at most. A refused try is 422 with the fixed failure code in failure and saves nothing; a successful try clears restored. A scoped or OAuth token is refused, and a browser session needs a fresh second-step proof. Ten tries per user in ten minutes. Requires If-Match with the shown connection version: 428 when missing, 400 when malformed, and 409 when the connection changed since it was read or is gone. Needs integrations:manage.",
+        "tags": [
+          "integrations"
+        ],
+        "parameters": [
+          {
+            "name": "If-Match",
+            "in": "header",
+            "required": true,
+            "description": "The monitoring connection version the write is based on, as one strong quoted entity tag, e.g. \"7f1f6f18-7d6a-4f7d-a8fb-c89f1d9a0001\". Anything else is refused with 400; a missing header gets 428; an old or replaced connection's version gets 409.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MonitoringSettingsInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data"
+                  ],
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/MonitoringConnection"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "428": {
+            "description": "If-Match is missing"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      },
+      "delete": {
+        "operationId": "removeMonitoringConnection",
+        "summary": "Remove the monitoring service connection",
+        "description": "Deletes the stored connection and its sealed key. A scoped or OAuth token is refused, and a browser session needs a fresh second-step proof. Requires If-Match with the shown connection version: 428 when missing, 400 when malformed, and 409 when the connection changed since it was read or is gone. Needs integrations:manage.",
+        "tags": [
+          "integrations"
+        ],
+        "parameters": [
+          {
+            "name": "If-Match",
+            "in": "header",
+            "required": true,
+            "description": "The monitoring connection version the write is based on, as one strong quoted entity tag, e.g. \"7f1f6f18-7d6a-4f7d-a8fb-c89f1d9a0001\". Anything else is refused with 400; a missing header gets 428; an old or replaced connection's version gets 409.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "No content"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "428": {
+            "description": "If-Match is missing"
           },
           "500": {
             "$ref": "#/components/responses/InternalError"
@@ -27354,6 +27530,20 @@
               "revoked"
             ],
             "description": "Why an invite link is gone; set when code is gone"
+          },
+          "failure": {
+            "type": "string",
+            "enum": [
+              "key_refused",
+              "not_found",
+              "rejected",
+              "rate_limited",
+              "service_error",
+              "unreachable",
+              "certificate",
+              "timeout"
+            ],
+            "description": "The fixed monitoring-service failure code when a connection check is refused; never the service's answer"
           }
         },
         "required": [
@@ -27688,6 +27878,174 @@
           },
           "metrics": {
             "$ref": "#/components/schemas/MonitoringSignalStatus"
+          }
+        }
+      },
+      "MonitoringOverview": {
+        "type": "object",
+        "description": "The server's monitoring source, stored connection and in-memory OTLP export status. The runtime status is not shared between servers.",
+        "required": [
+          "logs",
+          "metrics",
+          "source",
+          "connection"
+        ],
+        "properties": {
+          "logs": {
+            "$ref": "#/components/schemas/MonitoringSignalStatus"
+          },
+          "metrics": {
+            "$ref": "#/components/schemas/MonitoringSignalStatus"
+          },
+          "source": {
+            "type": "string",
+            "enum": [
+              "",
+              "environment",
+              "admin"
+            ],
+            "description": "environment when the process environment configures monitoring, admin when a stored connection does, empty when neither does; environment wins over a stored connection"
+          },
+          "connection": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MonitoringConnection"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
+      "MonitoringConnection": {
+        "type": "object",
+        "description": "The stored monitoring service connection. key is only ever saved or unreadable; the key itself never leaves the server. version is the opaque concurrency token for writes to this connection and changes on every administrator-visible write.",
+        "required": [
+          "id",
+          "label",
+          "address",
+          "header_name",
+          "key",
+          "logs",
+          "metrics",
+          "enabled",
+          "restored",
+          "version",
+          "created_at",
+          "updated_at"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "label": {
+            "type": "string"
+          },
+          "address": {
+            "type": "string",
+            "description": "Absolute endpoint base URL, without a trailing slash"
+          },
+          "header_name": {
+            "type": "string",
+            "description": "Header that carries the key on every export"
+          },
+          "key": {
+            "type": "string",
+            "enum": [
+              "saved",
+              "unreadable"
+            ],
+            "description": "unreadable when the saved key cannot be decrypted any more; replace the connection before monitoring can continue"
+          },
+          "logs": {
+            "type": "boolean"
+          },
+          "metrics": {
+            "type": "boolean"
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "restored": {
+            "type": "boolean",
+            "description": "True while a restored backup keeps monitoring switched off until an administrator turns it on again"
+          },
+          "version": {
+            "type": "string",
+            "format": "uuid",
+            "description": "Opaque version of this connection. Send it in the body of a replacing PUT or as one quoted If-Match value for PATCH and DELETE."
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "MonitoringConnectionInput": {
+        "type": "object",
+        "required": [
+          "label",
+          "address",
+          "header_name",
+          "logs",
+          "metrics"
+        ],
+        "properties": {
+          "label": {
+            "type": "string",
+            "maxLength": 120
+          },
+          "address": {
+            "type": "string",
+            "maxLength": 500,
+            "description": "Absolute https URL without credentials, a query or a fragment, and public unless MONITORING_ALLOW_PRIVATE_ADDRESSES is true. One trailing slash is removed."
+          },
+          "header_name": {
+            "type": "string",
+            "maxLength": 120,
+            "description": "A valid HTTP field name other than Host, Content-Type, Content-Length, Content-Encoding, Transfer-Encoding, Connection or User-Agent"
+          },
+          "key": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 4096,
+            "writeOnly": true,
+            "description": "Required for the first connection. On a replacement it may be omitted only when address and header_name are unchanged."
+          },
+          "logs": {
+            "type": "boolean"
+          },
+          "metrics": {
+            "type": "boolean"
+          },
+          "version": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The shown connection version; required when replacing one"
+          }
+        }
+      },
+      "MonitoringSettingsInput": {
+        "type": "object",
+        "properties": {
+          "label": {
+            "type": "string",
+            "maxLength": 120
+          },
+          "logs": {
+            "type": "boolean"
+          },
+          "metrics": {
+            "type": "boolean"
+          },
+          "enabled": {
+            "type": "boolean"
           }
         }
       },
