@@ -780,3 +780,26 @@ func TestRecoveredRetryRowKeepsItsCallerWhenWorkerStopsAfterRowCreated(t *testin
 		t.Fatalf("interrupted row status = %q, caller = %v, want failed and %v", status, callerID, actor.ID)
 	}
 }
+
+func TestEntryIDSurvivesAFailedRun(t *testing.T) {
+	pool := testPool(t)
+	ctx := context.Background()
+	clearPendingWork(t, pool)
+	entry := uuid.New()
+	recordPublicChange(t, pool, "entry:"+entry.String(), Change{Kind: KindPublish, Summary: "Published 'Entry id'", EntryID: &entry})
+	worker := NewWorker(pool, Settings{Debounce: time.Millisecond})
+	run, err := worker.startRun(ctx, staticJob(time.Now().UnixNano(), "content_changed"), false)
+	if err != nil {
+		t.Fatalf("start run: %v", err)
+	}
+	if err := worker.finishRun(ctx, run, errors.New("publish failed"), &runReport{}); err != nil {
+		t.Fatalf("restore failed run: %v", err)
+	}
+	var restored *uuid.UUID
+	if err := pool.QueryRow(ctx, `SELECT entry_id FROM pending_publish_changes WHERE summary = 'Published ''Entry id'''`).Scan(&restored); err != nil {
+		t.Fatalf("read restored entry id: %v", err)
+	}
+	if restored == nil || *restored != entry {
+		t.Fatalf("restored entry id = %v, want %s", restored, entry)
+	}
+}

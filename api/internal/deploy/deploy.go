@@ -215,6 +215,9 @@ type Change struct {
 	Kind    string
 	ActorID *uuid.UUID
 	Summary string
+	// EntryID is the entry the change is about, when there is one. It has no
+	// foreign key: the short-lived row can outlive the entry.
+	EntryID *uuid.UUID
 	// ImpersonatorID is the administrator who made the write while viewing
 	// the admin as ActorID; nil otherwise.
 	ImpersonatorID *uuid.UUID
@@ -326,8 +329,8 @@ func RecordChangeTx(ctx context.Context, tx pgx.Tx, change Change) error {
 	if change.ImpersonatorID == nil {
 		change.ImpersonatorID = ImpersonatorFrom(ctx)
 	}
-	_, err := tx.Exec(ctx, `INSERT INTO pending_publish_changes (kind, actor_id, summary, impersonator_id, host_connection_id)
-		VALUES ($1, $2, $3, $4, $5)`, change.Kind, change.ActorID, change.Summary, change.ImpersonatorID, change.HostConnectionID)
+	_, err := tx.Exec(ctx, `INSERT INTO pending_publish_changes (kind, actor_id, summary, impersonator_id, host_connection_id, entry_id)
+		VALUES ($1, $2, $3, $4, $5, $6)`, change.Kind, change.ActorID, change.Summary, change.ImpersonatorID, change.HostConnectionID, change.EntryID)
 	return err
 }
 
@@ -794,6 +797,7 @@ type payloadChange struct {
 	ID               int64      `json:"id"`
 	Kind             string     `json:"kind"`
 	ActorID          *uuid.UUID `json:"actor_id"`
+	EntryID          *uuid.UUID `json:"entry_id,omitempty"`
 	ImpersonatorID   *uuid.UUID `json:"impersonator_id,omitempty"`
 	Summary          string     `json:"summary"`
 	At               time.Time  `json:"at"`
@@ -884,7 +888,7 @@ func (w *Worker) startRun(ctx context.Context, job *river.Job[StaticDeployArgs],
 			recoveredTags = append(recoveredTags, payload.Tags...)
 			for _, c := range payload.Changes {
 				recoveredChanges = append(recoveredChanges, pendingChange{
-					Change: Change{Kind: c.Kind, ActorID: c.ActorID, Summary: c.Summary, ImpersonatorID: c.ImpersonatorID, HostConnectionID: c.HostConnectionID},
+					Change: Change{Kind: c.Kind, ActorID: c.ActorID, Summary: c.Summary, ImpersonatorID: c.ImpersonatorID, HostConnectionID: c.HostConnectionID, EntryID: c.EntryID},
 					id:     c.ID,
 					at:     c.At,
 				})
@@ -1004,7 +1008,7 @@ func newRunPayload(r startedRun) runPayload {
 	p := runPayload{Tags: append([]payloadTag(nil), r.tags...), Changes: []payloadChange{}, ActorID: r.actorID, AddressPurge: r.addressPurge, EntryIDs: entryIDsFromPayloadTags(r.tags)}
 	for _, c := range r.changes {
 		p.Changes = append(p.Changes, payloadChange{
-			ID: c.id, Kind: c.Kind, ActorID: c.ActorID, ImpersonatorID: c.ImpersonatorID, Summary: c.Summary, At: c.at, HostConnectionID: c.HostConnectionID,
+			ID: c.id, Kind: c.Kind, ActorID: c.ActorID, EntryID: c.EntryID, ImpersonatorID: c.ImpersonatorID, Summary: c.Summary, At: c.at, HostConnectionID: c.HostConnectionID,
 		})
 	}
 	return p
@@ -1099,13 +1103,13 @@ func drainPendingTagsTx(ctx context.Context, tx pgx.Tx) ([]payloadTag, error) {
 
 // drainPendingChangesTx takes every pending change in the order it was written.
 func drainPendingChangesTx(ctx context.Context, tx pgx.Tx) ([]pendingChange, error) {
-	rows, err := tx.Query(ctx, `DELETE FROM pending_publish_changes RETURNING id, kind, actor_id, summary, created_at, impersonator_id, host_connection_id`)
+	rows, err := tx.Query(ctx, `DELETE FROM pending_publish_changes RETURNING id, kind, actor_id, summary, created_at, impersonator_id, host_connection_id, entry_id`)
 	if err != nil {
 		return nil, fmt.Errorf("drain publish changes: %w", err)
 	}
 	changes, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (pendingChange, error) {
 		var c pendingChange
-		err := row.Scan(&c.id, &c.Kind, &c.ActorID, &c.Summary, &c.at, &c.ImpersonatorID, &c.HostConnectionID)
+		err := row.Scan(&c.id, &c.Kind, &c.ActorID, &c.Summary, &c.at, &c.ImpersonatorID, &c.HostConnectionID, &c.EntryID)
 		return c, err
 	})
 	if err != nil {
@@ -1290,8 +1294,8 @@ func restoreChangesTx(ctx context.Context, tx pgx.Tx, changes []pendingChange) e
 				actorID = nil
 			}
 		}
-		if _, err := tx.Exec(ctx, `INSERT INTO pending_publish_changes (id, kind, actor_id, summary, created_at, impersonator_id, host_connection_id)
-			VALUES ($1, $2, $3, $4, $5, $6, $7)`, c.id, c.Kind, actorID, c.Summary, c.at, c.ImpersonatorID, c.HostConnectionID); err != nil {
+		if _, err := tx.Exec(ctx, `INSERT INTO pending_publish_changes (id, kind, actor_id, summary, created_at, impersonator_id, host_connection_id, entry_id)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`, c.id, c.Kind, actorID, c.Summary, c.at, c.ImpersonatorID, c.HostConnectionID, c.EntryID); err != nil {
 			return err
 		}
 	}
