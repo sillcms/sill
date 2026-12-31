@@ -3,6 +3,7 @@ package httpapi_test
 import (
 	"encoding/json"
 	"net/http"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -300,5 +301,111 @@ func TestPublishStatusShowsAnAuthorOnlyTheirOwnChanges(t *testing.T) {
 	}
 	if strings.Contains(string(body), "Secret") || strings.Contains(string(body), otherEntry.String()) || strings.Contains(string(body), "Admin") {
 		t.Fatalf("answer leaks the other change: %s", body)
+	}
+}
+
+func TestPublishStatusFollowsRunAndTokenPermissions(t *testing.T) {
+	app, pool := staticStatusApp(t)
+	store := auth.NewStore(pool)
+	adminUser, err := store.CreateUser(t.Context(), uuid.NewString()+"@example.test", "Admin", auth.RoleAdministrator)
+	if err != nil {
+		t.Fatalf("create administrator: %v", err)
+	}
+	editorUser, err := store.CreateUser(t.Context(), uuid.NewString()+"@example.test", "Editor", auth.RoleEditor)
+	if err != nil {
+		t.Fatalf("create editor: %v", err)
+	}
+	insertStatusChange(t, pool, deploy.Change{Kind: deploy.KindPublish, ActorID: &adminUser.ID, Summary: "Published 'Admin piece'"})
+	insertStatusChange(t, pool, deploy.Change{Kind: deploy.KindPublish, ActorID: &editorUser.ID, Summary: "Published 'Editor piece'"})
+
+	editorToken, _, err := store.CreateToken(t.Context(), editorUser.ID, "test", nil)
+	if err != nil {
+		t.Fatalf("create editor token: %v", err)
+	}
+	role, err := store.CreateRole(t.Context(), &auth.User{Role: auth.RoleAdministrator}, auth.RoleInput{Label: "Publisher", Capabilities: []auth.Capability{auth.CapDeploysRun}}, "")
+	if err != nil {
+		t.Fatalf("create custom role: %v", err)
+	}
+	customUser, err := store.CreateUser(t.Context(), uuid.NewString()+"@example.test", "Publisher", role.Key)
+	if err != nil {
+		t.Fatalf("create custom user: %v", err)
+	}
+	customToken, _, err := store.CreateToken(t.Context(), customUser.ID, "test", nil)
+	if err != nil {
+		t.Fatalf("create custom token: %v", err)
+	}
+	scopedToken, _, err := store.IssueToken(t.Context(), adminUser.ID, auth.Credential{}, auth.NewToken{Name: "scoped", Scopes: []string{string(auth.CapEntriesRead)}})
+	if err != nil {
+		t.Fatalf("create scoped token: %v", err)
+	}
+	noReadToken, _, err := store.IssueToken(t.Context(), adminUser.ID, auth.Credential{}, auth.NewToken{Name: "no-read", Scopes: []string{string(auth.CapUsersManage)}})
+	if err != nil {
+		t.Fatalf("create token without entries read: %v", err)
+	}
+
+	for _, tc := range []struct {
+		name          string
+		token         string
+		wantStatus    int
+		wantSummaries []string
+		wantHidden    int
+	}{
+		{name: "administrator", token: adminToken, wantStatus: http.StatusOK, wantSummaries: []string{"Published 'Editor piece'", "Published 'Admin piece'"}},
+		{name: "editor", token: editorToken, wantStatus: http.StatusOK, wantSummaries: []string{"Published 'Editor piece'", "Published 'Admin piece'"}},
+		{name: "custom run role blanked", token: customToken, wantStatus: http.StatusOK, wantSummaries: []string{"", ""}},
+		{name: "scoped token", token: scopedToken, wantStatus: http.StatusOK, wantSummaries: []string{"Published 'Admin piece'"}, wantHidden: 1},
+		{name: "without entries read", token: noReadToken, wantStatus: http.StatusForbidden},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			status, body := request(t, app, http.MethodGet, "/api/v1/admin/publish-status", tc.token, "")
+			if status != tc.wantStatus {
+				t.Fatalf("status = %d body %s, want %d", status, body, tc.wantStatus)
+			}
+			if tc.wantStatus != http.StatusOK {
+				return
+			}
+			got := decodePublishStatus(t, body)
+			summaries := []string{}
+			for _, change := range got.Changes {
+				summaries = append(summaries, change.Summary)
+			}
+			if !reflect.DeepEqual(summaries, tc.wantSummaries) || got.Hidden != tc.wantHidden {
+				t.Fatalf("summaries = %v hidden %d, want %v hidden %d", summaries, got.Hidden, tc.wantSummaries, tc.wantHidden)
+			}
+		})
+	}
+}
+
+func TestPublishStatusIsIdleOnALiveSite(t *testing.T) {
+	app, pool := newApp(t)
+	insertStatusChange(t, pool, deploy.Change{Kind: deploy.KindPublish, Summary: "Published 'Live'"})
+
+	status, body := request(t, app, http.MethodGet, "/api/v1/admin/publish-status", adminToken, "")
+	if status != http.StatusOK {
+		t.Fatalf("status = %d body %s, want 200", status, body)
+	}
+	got := decodePublishStatus(t, body)
+	if got.State != "idle" || got.Count != 0 || got.More != 0 || len(got.Changes) != 0 || got.Hidden != 0 || got.RunID != nil {
+		t.Fatalf("live site status = %+v, want idle with nothing about changes", got)
+	}
+}
+
+func TestPublishStatusDoesNotCountAsSessionActivity(t *testing.T) {
+	app, pool := staticStatusApp(t)
+	userID, _, session := passwordUser(t, app, pool, auth.RoleEditor)
+	before := time.Now().Add(-30 * time.Minute).UTC().Truncate(time.Microsecond)
+	if _, err := pool.Exec(t.Context(), `UPDATE admin_sessions SET last_seen_at = $1 WHERE user_id = $2`, before, userID); err != nil {
+		t.Fatalf("set last_seen_at: %v", err)
+	}
+	status, body := cookieCall(t, app, http.MethodGet, "/api/v1/admin/publish-status", session, "")
+	if status != http.StatusOK {
+		t.Fatalf("status = %d body %s, want 200", status, body)
+	}
+	var after time.Time
+	if err := pool.QueryRow(t.Context(), `SELECT last_seen_at FROM admin_sessions WHERE user_id = $1`, userID).Scan(&after); err != nil {
+		t.Fatalf("read last_seen_at: %v", err)
+	}
+	if !after.Equal(before) {
+		t.Fatalf("last_seen_at moved from %v to %v on a passive poll", before, after)
 	}
 }
