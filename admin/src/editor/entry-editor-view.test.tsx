@@ -1,6 +1,6 @@
 /// <reference types="bun" />
 import '../test-dom';
-import { afterEach, beforeEach, expect, setSystemTime, test } from 'bun:test';
+import { afterEach, beforeEach, expect, jest, setSystemTime, test } from 'bun:test';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { createMemoryHistory, createRootRoute, createRoute, createRouter, RouterProvider } from '@tanstack/react-router';
 import { act } from 'react';
@@ -8,7 +8,7 @@ import { createRoot } from 'react-dom/client';
 import { type Profile, sessionQuery } from '../api';
 import { contentModelQuery } from '../content-model';
 import type { Entry } from '../entries';
-import { siteQuery } from '../nav';
+import { type AdminSite, siteQuery } from '../nav';
 import { preferencesQuery, type UserPreferences } from '../preferences';
 import type { PTObject } from '../pt/convert';
 import { startLiveEdit } from '../../../web/src/scripts/live-edit';
@@ -87,6 +87,8 @@ let saves: unknown[] = [];
 let typists: (string | null)[] = [];
 let signedInAs = 'u1';
 let revisionDetailRequests: string[] = [];
+let deploysRequests = 0;
+let deployRunResponses: unknown[][] = [];
 const defaultRevisionRows = () => [
   { id: 'r1', title: 'Old', slug: 'start', status: 'draft', created_at: '2026-12-01T09:00:00Z' },
   { id: 'r2', title: 'First', slug: 'start', status: 'draft', created_at: '2026-12-01T08:00:00Z' },
@@ -101,6 +103,8 @@ beforeEach(() => {
   typists = [];
   signedInAs = 'u1';
   revisionDetailRequests = [];
+  deploysRequests = 0;
+  deployRunResponses = [];
   revisionRows = defaultRevisionRows();
   told = [];
   localStorage.clear();
@@ -127,7 +131,15 @@ beforeEach(() => {
         return Response.json({ data: [{ id: 't1', taxonomy: 'tag', name: 'News', slug: 'news', lang: 'en' }], version: 'v1' });
       }
       if (init?.method === 'POST' && url.pathname.endsWith('/entries/e1/draft/publish')) {
-        return Response.json({ data: { ...entry, status: 'published', has_draft: false, version: 3 } });
+        return Response.json({ data: { ...entry, status: 'published', has_draft: false, version: 3, updated_at: new Date().toISOString() } });
+      }
+      if (init?.method === 'POST' && url.pathname.endsWith('/entries/e1/status')) {
+        const sent: { status: Entry['status'] } = JSON.parse(String(init.body));
+        return Response.json({ data: { ...entry, status: sent.status, version: 3, updated_at: new Date().toISOString() } });
+      }
+      if (url.pathname.endsWith('/deploys')) {
+        deploysRequests++;
+        return Response.json({ data: deployRunResponses.shift() ?? [] });
       }
       if (url.pathname.endsWith('/entries/e1/revisions')) {
         return Response.json({ data: revisionRows });
@@ -142,6 +154,7 @@ beforeEach(() => {
   );
 });
 afterEach(() => {
+  jest.useRealTimers();
   closeToasts();
   globalThis.fetch = realFetch;
   window.matchMedia = realMatchMedia;
@@ -165,14 +178,24 @@ function phone(on: boolean) {
 }
 
 const settle = () => act(async () => new Promise((resolve) => setTimeout(resolve, 20)));
+const flushMicrotasks = async (times = 8) => {
+  for (let i = 0; i < times; i++) await act(async () => Promise.resolve());
+};
+const advancePublishClock = async (ms: number) => {
+  await act(async () => {
+    jest.advanceTimersByTime(ms);
+    await Promise.resolve();
+  });
+  await flushMicrotasks();
+};
 
-async function mount(view: 'form' | 'visual' = 'form', shown: Entry = entry, who: Profile = me, prefs: UserPreferences = {}, preview = false) {
+async function mount(view: 'form' | 'visual' = 'form', shown: Entry = entry, who: Profile = me, prefs: UserPreferences = {}, preview = false, siteState?: Partial<AdminSite>) {
   localStorage.setItem(`sill.editor.view.${who.id}`, view);
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   client.setQueryData(sessionQuery.queryKey, who);
   client.setQueryData(preferencesQuery.queryKey, prefs);
   client.setQueryData(contentModelQuery.queryKey, BUILT_IN_MODEL);
-  client.setQueryData(siteQuery.queryKey, { name: 'Site', site_url: 'http://site.test', timezone: 'UTC', languages: [] });
+  client.setQueryData(siteQuery.queryKey, { name: 'Site', site_url: 'http://site.test', timezone: 'UTC', effective_render_mode: 'live', automatic_publishing: true, languages: [], ...siteState });
   client.setQueryData(sectionStylesQuery.queryKey, { theme: 'business', styles: {} });
   const root = createRootRoute();
   const page = createRoute({ getParentRoute: () => root, path: '/', component: () => <EntryEditor entry={shown} onReload={() => {}} startLivePreview={preview} /> });
@@ -207,6 +230,10 @@ const click = async (el: HTMLElement) => {
   await act(async () => el.click());
   await settle();
 };
+const press = async (el: HTMLElement) => {
+  await act(async () => el.click());
+  await flushMicrotasks();
+};
 const hero = () => q('.sec-host');
 const hasSetValue = (v: unknown): v is { setValue: (value: string) => void } => typeof v === 'object' && v !== null && 'setValue' in v;
 const hasEditor = (v: unknown): v is { editor: { commands: { clearContent: (emitUpdate: boolean) => void; } } } => typeof v === 'object' && v !== null && 'editor' in v;
@@ -240,6 +267,87 @@ test('a publish message replaces the save message before it', async () => {
     for (let i = 0; i < 100 && !document.body.textContent?.includes('Changes published.'); i++) await settle();
     const texts = [...document.querySelectorAll('.ui-toast-text')].map((t) => t.textContent);
     expect(texts).toEqual(['Changes published.']);
+    expect(deploysRequests).toBe(0);
+  } finally {
+    await page.unmount();
+  }
+});
+
+test('a static publish says when the change is online', async () => {
+  phone(false);
+  const live = { ...entry, author_id: 'u1', status: 'published' as const, has_draft: true, version: 2 };
+  const page = await mount('form', live, me, {}, false, {
+    effective_render_mode: 'static',
+    languages: [{ code: 'en', name: 'English', direction: 'ltr', url_prefix: '', is_default: true }],
+  });
+  const started = new Date(Date.now() + 1000).toISOString();
+  const run = (status: string) => ({
+    id: 1,
+    kind: 'publish',
+    status,
+    actor: null,
+    impersonator: null,
+    entry_ids: ['e1'],
+    summary: 'Published “Home”',
+    started_at: started,
+    finished_at: status === 'running' ? null : started,
+    duration_ms: status === 'running' ? null : 20,
+    pages_total: 1,
+    pages_done: 1,
+    failed_page: '',
+    failure_reason: '',
+    hook_name: '',
+    http_status: null,
+  });
+  deployRunResponses = [[], [run('running')], [run('succeeded')]];
+  jest.useFakeTimers();
+  try {
+    const publish = [...document.querySelectorAll<HTMLButtonElement>('button')].find((b) => b.textContent?.trim() === 'Publish changes');
+    if (!publish) throw new Error('no Publish changes button');
+    await press(publish);
+    expect(document.body.textContent).toContain('Published. The change is going online.');
+    const announcing = [...document.querySelectorAll('[aria-live]')].filter((el) => el.textContent?.includes('Published. The change is going online.'));
+    expect(announcing).toHaveLength(1);
+    expect(deploysRequests).toBe(1);
+
+    await advancePublishClock(3000);
+    expect(deploysRequests).toBe(2);
+    expect(document.body.textContent).toContain('Published. The change is going online.');
+    expect(document.body.textContent).not.toContain('The change is online.');
+
+    await advancePublishClock(3000);
+    expect(deploysRequests).toBe(3);
+    expect(document.body.textContent).toContain('The change is online.');
+    expect(document.body.textContent).not.toContain('Published. The change is going online.');
+    const action = document.querySelector<HTMLAnchorElement>('.ui-toast-act');
+    expect(action?.textContent).toBe('View page');
+    expect(action?.getAttribute('href')).toBe('http://site.test/');
+
+    await advancePublishClock(3000);
+    expect(deploysRequests).toBe(3);
+  } finally {
+    await page.unmount();
+  }
+});
+
+test('a static unpublish without automatic publishing waits for the next publish', async () => {
+  phone(false);
+  const live = { ...entry, author_id: 'u1', status: 'published' as const, version: 2 };
+  const page = await mount('form', live, me, {}, false, {
+    effective_render_mode: 'static',
+    automatic_publishing: false,
+    languages: [{ code: 'en', name: 'English', direction: 'ltr', url_prefix: '', is_default: true }],
+  });
+  try {
+    await click(need('More publish options'));
+    await act(async () => need('Unpublish').click());
+    await flushMicrotasks();
+    expect(document.body.textContent).toContain('Saved for the next publish.');
+    expect(document.body.textContent).not.toContain('The page is being taken offline.');
+    const action = document.querySelector<HTMLAnchorElement>('.ui-toast-act');
+    expect(action?.textContent).toBe('Open Publishing');
+    expect(action?.getAttribute('href')).toBe('/publishing');
+    expect(deploysRequests).toBe(0);
   } finally {
     await page.unmount();
   }

@@ -44,6 +44,7 @@ import { formatTime } from '../format';
 import { shellKeys, siteQuery } from '../nav';
 import { focusModeWriter, preferencesQuery } from '../preferences';
 import { createPreviewLink, sendLivePreview } from '../preview';
+import { watchEntryPublish } from '../publish-status';
 import { approveReview, openThread, type ReviewThread, requestChanges, submitReview, type ThreadAnchor, threadsQuery, withdrawReview } from '../review';
 import { registerShellCommand } from '../shell/commands';
 import { useSessionState } from '../SessionDialogs';
@@ -67,6 +68,7 @@ import { installEditorKeys, moveFocusForFocusMode, wordCount } from './focus-mod
 import { applyRestore, RestoreDraftNotice, savedForm, useKeepDraftOnSessionEnd } from './KeptDraft';
 import { type OutlineHeading, sameOutline } from './outline';
 import { PublishButton, ScheduleDialog, type StatusChange } from './Publish';
+import { publicAddress } from './public-address';
 import { RequestChangesDialog, SendForReviewDialog, type SendValues } from './ReviewDialog';
 import { ScheduledChange } from './ScheduledChange';
 import { FieldsResizer } from './FieldsResizer';
@@ -154,6 +156,13 @@ export function EntryEditor({
   // flush() checks for a conflict after awaiting a save, before a re-render
   // could hand it the new state, so the saver writes this ref too.
   const conflictRef = useRef(false);
+  const stopPublishWatch = useRef<(() => void) | null>(null);
+  useEffect(
+    () => () => {
+      stopPublishWatch.current?.();
+    },
+    [],
+  );
   const [status, setStatusLine] = useState('');
   const [focusMode, setFocusMode] = useState(preferences.data.editor_focus_mode === true);
   const [focusBar, setFocusBar] = useState(false);
@@ -225,7 +234,7 @@ export function EntryEditor({
   const threads = useQuery(threadsQuery(entry.id));
   const marks = useMemo(() => (threads.data?.items ?? []).filter((t) => t.state === 'open'), [threads.data]);
 
-  const { EntryFormSchema, entryFields, formValues, toInput, mayAutosave, customFields, noun } = useEntryForm(entry);
+  const { EntryFormSchema, entryFields, formValues, toInput, mayAutosave, customFields, noun, contentType } = useEntryForm(entry);
   const form = useForm<EntryFormValues>({
     resolver: zodResolver(EntryFormSchema),
     defaultValues: formValues(entry),
@@ -511,6 +520,26 @@ export function EntryEditor({
     });
   }
 
+  function watchPublishState(saved: Entry, offline: boolean): boolean {
+    if (site.data?.effective_render_mode !== 'static') return false;
+    stopPublishWatch.current?.();
+    const automatic = site.data.automatic_publishing !== false;
+    const publishing = { label: 'Open Publishing', href: '/publishing' };
+    const initial = !automatic ? 'Saved for the next publish.' : offline ? 'The page is being taken offline.' : 'Published. The change is going online.';
+    showToast(initial, automatic ? undefined : publishing, { id: ENTRY_WRITE_TOAST });
+    if (!automatic) {
+      stopPublishWatch.current = null;
+      return true;
+    }
+    const pageAddress = publicAddress(site.data, contentType, saved.type, saved.lang, saved.slug);
+    stopPublishWatch.current = watchEntryPublish(saved.id, saved.updated_at, (state) => {
+      const text = state === 'failed' ? 'The change is not online yet: publishing failed.' : offline ? 'The page is offline.' : 'The change is online.';
+      const action = state === 'failed' ? publishing : state === 'succeeded' && !offline && pageAddress ? { label: 'View page', href: pageAddress } : undefined;
+      showToast(text, action, { id: ENTRY_WRITE_TOAST });
+    });
+    return true;
+  }
+
   const publish = useMutation({
     mutationFn: async (change: StatusChange | 'draft' | 'cancel-schedule') => {
       const version = await flush();
@@ -524,6 +553,8 @@ export function EntryEditor({
       setScheduling(false);
       void queryClient.invalidateQueries({ queryKey: shellKeys.countsAll() });
       const ended = change !== 'cancel-schedule' && statusWriteEndsReview(change) && entry.review_state !== undefined && entry.review_state !== 'draft';
+      const offline =
+        change !== 'draft' && change !== 'cancel-schedule' && change.status !== 'scheduled' && entry.status === 'published' && saved.status !== 'published';
       written(saved, ended);
       // The detail read has the server's word on the round and its flags.
       refreshReview();
@@ -536,8 +567,12 @@ export function EntryEditor({
         setAnnouncement(notice);
         showToast(notice, undefined, { id: ENTRY_WRITE_TOAST });
       } else if (saved.status === 'published') {
-        setAnnouncement('Changes published.');
-        showToast('Changes published.', undefined, { id: ENTRY_WRITE_TOAST });
+        if (!watchPublishState(saved, false)) {
+          setAnnouncement('Changes published.');
+          showToast('Changes published.', undefined, { id: ENTRY_WRITE_TOAST });
+        }
+      } else if (offline) {
+        watchPublishState(saved, true);
       }
       if (saved.status === 'trash') showToast(TRASH_NOTICE);
     },

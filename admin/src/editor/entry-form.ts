@@ -33,7 +33,7 @@ export function useEntryForm(entry: Pick<Entry, 'type'>) {
   const { data: session } = useQuery(sessionQuery);
   const [form] = useState(() => {
     const type = contentType(model, entry.type);
-    return { ...entryForm(visibleFields(type, session)), noun: { one: type?.singular ?? 'entry', many: type?.plural ?? 'entries' } };
+    return { ...entryForm(visibleFields(type, session)), noun: { one: type?.singular ?? 'entry', many: type?.plural ?? 'entries' }, contentType: type };
   });
   return form;
 }

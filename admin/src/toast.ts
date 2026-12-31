@@ -1,7 +1,9 @@
 import { Toast } from '@base-ui/react/toast';
 import { passwordReminderId } from './password-reminder';
 
-export const toastManager = Toast.createToastManager();
+export type ToastData = { actionHref?: string; actionLabel?: string };
+
+export const toastManager = Toast.createToastManager<ToastData>();
 
 // A quick edit and the editor can be different screens, but their save and
 // publish answers are one sequence: the newer one replaces the older.
@@ -14,16 +16,18 @@ const open = new Map<string, boolean>();
 // action show one toast. onClose runs however the toast is closed.
 export function showToast(
   message: string,
-  action?: { label: string; onClick: () => void },
+  action?: { label: string; onClick?: () => void; href?: string },
   opts?: { id?: string; onClose?: () => void },
 ) {
   const id = opts?.id ?? message;
   open.set(id, action !== undefined);
+  const actionProps = { children: action?.label, onClick: action?.onClick };
   toastManager.add({
     id,
     description: message,
     timeout: 0,
-    ...(action && { actionProps: { children: action.label, onClick: action.onClick } }),
+    actionProps: action && !action.href ? actionProps : undefined,
+    data: action?.href ? { actionHref: action.href, actionLabel: action.label } : undefined,
     onClose: () => {
       open.delete(id);
       opts?.onClose?.();
