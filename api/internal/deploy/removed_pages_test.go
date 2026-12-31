@@ -144,3 +144,77 @@ func TestRealWranglerUploadsRemovedPageRulesToTheCloudflareStandIn(t *testing.T)
 		t.Fatalf("uploaded _redirects misses the removed page rule:\n%s", uploaded)
 	}
 }
+
+func countingWrangler(t *testing.T, dir, copiesDir string) string {
+	t.Helper()
+	return writeFakeWrangler(t, dir, `
+n=$(ls `+copiesDir+` 2>/dev/null | wc -l | tr -d ' ')
+n=$((n + 1))
+if [ -f "$3/_redirects" ]; then cp "$3/_redirects" `+copiesDir+`/$n; fi
+printf '%s\n' '{"type":"pages-deploy","version":1,"pages_project":"site-one","deployment_id":"d1","url":"https://d1.site-one.pages.dev"}' >> "$WRANGLER_OUTPUT_FILE_PATH"
+`)
+}
+
+func TestARemovalIsForgottenWhenThePageReturnsOrAfterEightDays(t *testing.T) {
+	outputDir, webDir, logDir := t.TempDir(), t.TempDir(), t.TempDir()
+	copiesDir := filepath.Join(logDir, "copies")
+	if err := os.Mkdir(copiesDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	files := map[string]string{
+		"index.html":          "<h1>home</h1>",
+		"returned/index.html": "<h1>returned</h1>",
+		"expired/index.html":  "<h1>expired</h1>",
+		"_redirects":          "",
+	}
+	writePagesBuild(t, outputDir, "build-one", files)
+	publisher := pagesTestPublisher(outputDir, webDir, countingWrangler(t, logDir, copiesDir))
+	now := time.Date(2026, 12, 31, 12, 0, 0, 0, time.UTC)
+	publisher.Now = func() time.Time { return now }
+	publish := func() {
+		t.Helper()
+		if err := publisher.Publish(t.Context(), deploy.PublishEvent{Reason: "manual"}); err != nil {
+			t.Fatalf("Publish: %v", err)
+		}
+	}
+	publish()
+
+	delete(files, "returned/index.html")
+	delete(files, "expired/index.html")
+	writePagesBuild(t, outputDir, "build-two", files)
+	publish()
+	second, err := os.ReadFile(filepath.Join(copiesDir, "2"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"/returned/ /removed_page 302", "/expired/ /removed_page 302"} {
+		if !strings.Contains(string(second), want) {
+			t.Fatalf("second upload misses %q:\n%s", want, second)
+		}
+	}
+
+	now = now.Add(7 * 24 * time.Hour)
+	files["returned/index.html"] = "<h1>returned</h1>"
+	writePagesBuild(t, outputDir, "build-three", files)
+	publish()
+	third, err := os.ReadFile(filepath.Join(copiesDir, "3"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(third), "/returned/ /removed_page 302") {
+		t.Fatalf("third upload still redirects the page that returned:\n%s", third)
+	}
+	if !strings.Contains(string(third), "/expired/ /removed_page 302") {
+		t.Fatalf("third upload misses the page still removed:\n%s", third)
+	}
+
+	now = now.Add(24 * time.Hour)
+	publish()
+	fourth, err := os.ReadFile(filepath.Join(copiesDir, "4"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(fourth), "/expired/ /removed_page 302") {
+		t.Fatalf("fourth upload still redirects a removal older than eight days:\n%s", fourth)
+	}
+}
