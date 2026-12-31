@@ -462,3 +462,45 @@ func TestARefusedMonitoringEnableTrySavesNoPatch(t *testing.T) {
 		t.Fatalf("refused enable leaks the key: %s", raw)
 	}
 }
+
+func TestDeletingAMonitoringConnectionRemovesItAgainstTheShownVersion(t *testing.T) {
+	tester := &fakeMonitoringConnectionTester{}
+	app, pool := newApp(t, func(d *httpapi.Deps) {
+		monitoringConnectionDeps(t, d)
+		d.MonitoringConnectionTester = tester
+	})
+	connect := `{"label":"Operations","address":"http://127.0.0.1:4318","header_name":"x-api-key","key":"delete-key-marker","logs":true,"metrics":false}`
+	status, raw := request(t, app, http.MethodPut, "/api/v1/admin/monitoring/connection", adminToken, connect)
+	if status != http.StatusOK {
+		t.Fatalf("connect = %d %s", status, raw)
+	}
+	connection := dataOf[monitoring.Connection](t, raw)
+
+	status, raw = request(t, app, http.MethodDelete, "/api/v1/admin/monitoring/connection", adminToken, "")
+	if status != http.StatusPreconditionRequired {
+		t.Fatalf("DELETE without If-Match = %d %s, want 428", status, raw)
+	}
+	status, raw = requestIfMatch(t, app, http.MethodDelete, "/api/v1/admin/monitoring/connection", adminToken, "", `"00000000-0000-0000-0000-000000000001"`)
+	if status != http.StatusConflict {
+		t.Fatalf("DELETE with a stale version = %d %s, want 409", status, raw)
+	}
+	status, raw = requestIfMatch(t, app, http.MethodDelete, "/api/v1/admin/monitoring/connection", adminToken, "", quotedHostVersion(connection.Version))
+	if status != http.StatusNoContent {
+		t.Fatalf("DELETE = %d %s, want 204", status, raw)
+	}
+	var rows int
+	if err := pool.QueryRow(t.Context(), `SELECT count(*) FROM monitoring_connections`).Scan(&rows); err != nil {
+		t.Fatal(err)
+	}
+	if rows != 0 {
+		t.Fatalf("connections left = %d, want none", rows)
+	}
+	audits := auditRows(t, pool)
+	if len(audits) != 2 || audits[0].Action != "monitoring.connection_remove" || audits[0].ObjectName != "Operations" {
+		t.Fatalf("audit rows = %+v, want the remove row named by the label", audits)
+	}
+	text := audits[0].Action + audits[0].ObjectID + audits[0].ObjectName
+	if strings.Contains(text, "delete-key-marker") || strings.Contains(text, "127.0.0.1") || strings.Contains(text, "x-api-key") {
+		t.Fatalf("remove audit row holds connection details: %+v", audits[0])
+	}
+}

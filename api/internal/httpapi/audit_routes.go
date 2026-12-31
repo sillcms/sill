@@ -181,6 +181,7 @@ var auditRoutes = map[string]auditRoute{
 	"POST /api/v1/admin/monitoring/test":                                audited("monitoring.test_log", "monitoring"),
 	"PUT /api/v1/admin/monitoring/connection":                           audited("monitoring.connection_connect", "monitoring"),
 	"PATCH /api/v1/admin/monitoring/connection":                         audited("monitoring.connection_change", "monitoring"),
+	"DELETE /api/v1/admin/monitoring/connection":                        audited("monitoring.connection_remove", "monitoring"),
 
 	"POST /api/v1/admin/integrations/email/texts/:key/preview": unaudited("email preview only; no durable change"),
 	"POST /api/v1/admin/integrations/email/domain/check":       audited("integrations.email_domain_check", "integration"),

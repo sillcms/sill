@@ -25,6 +25,7 @@ type monitoringConnectionStore interface {
 	Connect(context.Context, monitoring.Input, uuid.UUID) (monitoring.Connection, error)
 	Replace(context.Context, uuid.UUID, uuid.UUID, monitoring.Input) (monitoring.Connection, error)
 	Update(context.Context, uuid.UUID, uuid.UUID, monitoring.Settings) (monitoring.Connection, error)
+	Delete(context.Context, uuid.UUID, uuid.UUID) (monitoring.Connection, error)
 	ValidateDetails(monitoring.Input) (monitoring.Input, error)
 }
 
@@ -276,6 +277,21 @@ func registerMonitoringRoutes(adm fiber.Router, d Deps) {
 		}
 		noteAudit(c, auditNote{ObjectID: connection.ID.String(), ObjectName: connection.Label})
 		return sendData(c, fiber.StatusOK, connection)
+	})
+
+	adm.Delete("/monitoring/connection", auth.Require(auth.CapIntegrationsManage), refuseScopedToken, requireSecondStep(d), func(c fiber.Ctx) error {
+		if d.MonitoringConnections == nil {
+			return fiber.NewError(fiber.StatusServiceUnavailable, "monitoring connections are not configured")
+		}
+		connection, err := shownMonitoringConnection(c, d.MonitoringConnections)
+		if err != nil {
+			return err
+		}
+		if _, err := d.MonitoringConnections.Delete(c.Context(), connection.ID, connection.Version); err != nil {
+			return err
+		}
+		noteAudit(c, auditNote{ObjectID: connection.ID.String(), ObjectName: connection.Label})
+		return c.SendStatus(fiber.StatusNoContent)
 	})
 
 	limitTests := limitBy(auth.NewRateLimiter(10, 10*time.Minute), byUser, "too many test logs; try again in a few minutes")
