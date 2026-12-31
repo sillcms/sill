@@ -33,20 +33,21 @@ function MonitoringPage() {
 
 function MonitoringContent({ status, testAnswer, testing, onTest }: { status: UseQueryResult<MonitoringStatus>; testAnswer: MonitoringTestResult | undefined; testing: boolean; onTest: () => void }) {
   if (status.isPending) return <p role="status">Loading the monitoring status…</p>;
-  if (status.isError) return <LoadError what="the monitoring status" onRetry={() => void status.refetch()} />;
+  const failed = status.isError && <LoadError what="the monitoring status" onRetry={() => void status.refetch()} />;
+  if (!status.data) return failed;
   if (!status.data.logs.on && !status.data.metrics.on) {
     return <EmptyState title="Nothing is sent. Set OTEL_EXPORTER_OTLP_ENDPOINT on the server and restart Sill.">
       <a href={GUIDE_URL} target="_blank" rel="noreferrer">Logging guide</a>
     </EmptyState>;
   }
-  return <Card title="Arrival" className="integration-category">
+  return <>{failed}<Card title="Status" className="integration-category">
     <ul>
       <SignalRow name="Logs" signal={status.data.logs}
         action={status.data.logs.on && <Button busy={testing} onClick={onTest}>Send a test log</Button>}
         result={<div role="status" aria-live="polite">{testAnswer && <p>{testAnswerText(testAnswer)}</p>}</div>} />
       <SignalRow name="Metrics" signal={status.data.metrics} />
     </ul>
-  </Card>;
+  </Card></>;
 }
 
 function testAnswerText(answer: MonitoringTestResult): string {
@@ -59,14 +60,14 @@ function SignalRow({ name, signal, action, result }: { name: string; signal: Mon
   return <li className="integration-row">
     <div className="integration-copy">
       <h3>{name}</h3>
-      <p>{signal.host ? <bdi>{signal.host}</bdi> : 'No address.'}</p>
-      <p>{signal.last_accepted_at ? <>Last accepted <time dateTime={signal.last_accepted_at}>{formatDateTime(signal.last_accepted_at)}</time></> : 'No answer accepted yet.'}</p>
+      {signal.on && <p>{signal.host ? <bdi>{signal.host}</bdi> : 'The address on the server is not valid.'}</p>}
+      {signal.on && <p>{signal.last_accepted_at ? <>Last accepted <time dateTime={signal.last_accepted_at}>{formatDateTime(signal.last_accepted_at)}</time></> : 'Nothing was accepted yet.'}</p>}
       {signal.failure !== '' && <p>{MONITORING_FAILURE_TEXT[signal.failure]}</p>}
+      {result}
     </div>
     <div className="integration-status">
       <Badge tone={state.tone}>{state.label}</Badge>
       {action}
-      {result}
     </div>
   </li>;
 }

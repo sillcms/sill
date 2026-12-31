@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -185,11 +186,11 @@ func TestMonitoringTestLogSuccessAfterFailure(t *testing.T) {
 	if record.GetBody().GetStringValue() != "Test log from Sill" {
 		t.Fatalf("body = %q", record.GetBody().GetStringValue())
 	}
-	if record.GetEventName() != "monitoring.test" {
-		t.Fatalf("event = %q", record.GetEventName())
+	if attrs := record.GetAttributes(); len(attrs) != 1 || attrs[0].GetKey() != "event" || attrs[0].GetValue().GetStringValue() != "monitoring.test" {
+		t.Fatalf("attributes = %v, want the event like other logs", attrs)
 	}
-	if record.GetSeverityNumber() != logpb.SeverityNumber_SEVERITY_NUMBER_INFO || len(record.GetAttributes()) != 0 {
-		t.Fatalf("severity or personal attributes wrong: %s", record.String())
+	if record.GetSeverityNumber() != logpb.SeverityNumber_SEVERITY_NUMBER_INFO {
+		t.Fatalf("severity wrong: %s", record.String())
 	}
 	resourceAttrs := map[string]string{}
 	for _, attr := range exported.ResourceLogs[0].GetResource().GetAttributes() {
@@ -469,5 +470,39 @@ func TestMonitoringHostsUseSignalEndpointsWithoutUserOrPath(t *testing.T) {
 	}
 	if err := shutdown(context.Background()); err != nil {
 		t.Fatalf("shutdown: %v", err)
+	}
+}
+
+func TestMonitoringTestLogKeepsItsOwnFailure(t *testing.T) {
+	collector := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusUnauthorized)
+	}))
+	defer collector.Close()
+	shutdown, monitor := monitoringLogsSetup(t, collector.URL)
+	defer func() { _ = shutdown(context.Background()) }()
+
+	// The regular export succeeds at the same time and clears the shared failure.
+	stop := make(chan struct{})
+	var others sync.WaitGroup
+	others.Go(func() {
+		for {
+			select {
+			case <-stop:
+				return
+			default:
+				monitor.logs.accepted()
+			}
+		}
+	})
+	defer others.Wait()
+	defer close(stop)
+	for range 200 {
+		result, err := monitor.TestLog(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if result.Accepted || result.Failure != "key_refused" {
+			t.Fatalf("result = %+v, want key_refused", result)
+		}
 	}
 }

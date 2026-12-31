@@ -38,12 +38,13 @@ function status(logs: MonitoringStatus['logs'], metrics: MonitoringStatus['metri
 
 function fakeApi(start: MonitoringStatus, testAnswer: Answer | undefined = undefined) {
   let current = start;
+  let down = false;
   const calls: Call[] = [];
   const fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = new URL(String(input), 'http://localhost');
     const method = init?.method ?? 'GET';
     calls.push({ method, path: url.pathname });
-    if (url.pathname === '/api/v1/admin/monitoring') return Response.json({ data: current });
+    if (url.pathname === '/api/v1/admin/monitoring') return down ? Response.json({ detail: 'internal error' }, { status: 500 }) : Response.json({ data: current });
     if (url.pathname === '/api/v1/admin/monitoring/test' && method === 'POST') {
       // Late like the service: the button is already busy when the answer arrives.
       await new Promise((resolve) => setTimeout(resolve, 30));
@@ -63,6 +64,7 @@ function fakeApi(start: MonitoringStatus, testAnswer: Answer | undefined = undef
   globalThis.fetch = Object.assign(fetch, { preconnect: realFetch.preconnect });
   return {
     calls,
+    goDown: () => { down = true; },
     sent: (method: string, path: string) => calls.filter((call) => call.method === method && call.path === `/api/v1/admin${path}`),
   };
 }
@@ -112,8 +114,8 @@ test('the failure sentences are the fixed table from the monitoring guide', () =
     key_refused: 'The service refused the key. Check the key in OTEL_EXPORTER_OTLP_HEADERS.',
     not_found: 'The service has nothing at this address. Check OTEL_EXPORTER_OTLP_ENDPOINT.',
     rejected: 'The service refused the data.',
-    rate_limited: 'The service gets more than it allows. Sill tries again.',
-    service_error: 'The service had an error of its own. Sill tries again.',
+    rate_limited: 'The service gets more than it allows.',
+    service_error: 'The service had an error of its own.',
     unreachable: "Sill can't reach the service.",
     certificate: "Sill doesn't trust the service's certificate.",
     timeout: "The service didn't answer in time.",
@@ -146,6 +148,8 @@ test('a failed signal shows not accepted and the fixed sentence for its code', a
     await until(() => text().includes("Sill doesn't trust the service's certificate."), 'the failure');
     expect(text()).toContain('Not accepted');
     expect(text()).toContain('Off');
+    expect(text()).not.toContain('No address.');
+    expect(text()).not.toContain('No answer accepted yet.');
     expect(text()).not.toContain('The service had an error of its own.');
   } finally {
     await page.unmount();
@@ -186,6 +190,24 @@ test('the status refetches after ten seconds on the visible page', async () => {
       await Promise.resolve();
     });
     expect(api.sent('GET', '/monitoring')).toHaveLength(2);
+  } finally {
+    await page.unmount();
+  }
+});
+
+test('a failed refresh says so and keeps the rows, the button and its focus', async () => {
+  const api = fakeApi(status(signal({ last_accepted_at: '2026-12-19T09:30:00Z' }), signal()));
+  const page = await mount('administrator');
+  try {
+    await until(() => text().includes('Last accepted'), 'the rows');
+    const button = find<HTMLButtonElement>('button', 'Send a test log');
+    button.focus();
+    api.goDown();
+    // The test log refreshes the status when it is answered.
+    await click(button);
+    await until(() => text().includes('Could not load the monitoring status.'), 'the failed refresh');
+    expect(text()).toContain('Last accepted');
+    expect(document.activeElement).toBe(button);
   } finally {
     await page.unmount();
   }

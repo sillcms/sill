@@ -112,11 +112,11 @@ func (m *Monitor) TestLog(ctx context.Context) (MonitoringTestResult, error) {
 	record.SetTimestamp(time.Now())
 	record.SetSeverity(apilog.SeverityInfo)
 	record.SetSeverityText("INFO")
-	record.SetEventName("monitoring.test")
+	record.AddAttributes(attribute.String("event", "monitoring.test"))
 	record.SetBody(attribute.StringValue("Test log from Sill"))
 	m.test.logger.Emit(testCtx, record)
 	if err := m.test.processor.err(); err != nil {
-		return MonitoringTestResult{Accepted: false, Failure: m.logs.failureCode()}, nil
+		return MonitoringTestResult{Accepted: false, Failure: m.test.processor.exporter.watcher.failureCode()}, nil
 	}
 	return MonitoringTestResult{Accepted: true}, nil
 }
@@ -129,7 +129,7 @@ type monitorTest struct {
 }
 
 type captureProcessor struct {
-	exporter otellog.Exporter
+	exporter *statusLogExporter
 	mu       sync.Mutex
 	lastErr  error
 }
@@ -185,12 +185,6 @@ func (s *signalStatus) failed(code string) {
 	defer s.mu.Unlock()
 	s.lastFailed = time.Now().UTC()
 	s.failure = code
-}
-
-func (s *signalStatus) failureCode() string {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.failure
 }
 
 func (s *signalStatus) snapshot() SignalStatus {
