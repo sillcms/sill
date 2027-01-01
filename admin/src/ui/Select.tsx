@@ -4,7 +4,7 @@ import { type ReactNode, useId } from 'react';
 import { cx } from './cx';
 import { MenuRowContent } from './Menu';
 
-export type SelectOption = { value: string; label: string; meta?: ReactNode };
+export type SelectOption = { value: string; label: string; sub?: ReactNode; meta?: ReactNode };
 
 export function Select({
   label,
@@ -61,6 +61,7 @@ export function Select({
                 {options.map((option) => (
                   <BaseSelect.Item key={option.value} value={option.value} className="ui-mi">
                     <MenuRowContent
+                      sub={option.sub}
                       meta={option.meta}
                       tick={
                         <BaseSelect.ItemIndicator className="ui-mi-tick">

@@ -119,7 +119,7 @@ test('the host chooser offers Netlify with its account-wide key warning', async 
   });
   const { host } = await mount('administrator', '/publishing');
   expect(button(host, 'Connect Netlify')).toBeDefined();
-  expect(host.textContent).toContain("Serves the site from Netlify's network. The key covers the whole Netlify account.");
+  expect(host.textContent).toContain("Serves the site from Netlify's network. The key reaches every Netlify team you belong to.");
 });
 
 type Handler = (url: URL, init: RequestInit | undefined) => Response | Promise<Response> | undefined;
@@ -642,16 +642,16 @@ test('an accepted key lists the projects and moves focus to the project choice',
   await waitFor(() => dialog().textContent?.includes('Choose the project') === true, 'the project step');
 
   const trigger = projectTrigger();
-  expect(trigger.textContent).toContain('site-one');
+  expect(trigger.textContent).toContain('Choose a project');
   expect(document.activeElement).toBe(trigger);
   const labelId = trigger.getAttribute('aria-labelledby');
   expect(labelId && document.getElementById(labelId)?.textContent).toBe('Project');
   await openProjectPicker();
-  expect(projectOptions().map((option) => option.textContent?.trim())).toEqual(['site-one', 'site-two']);
+  expect(projectOptions().map((option) => option.textContent?.trim())).toEqual(['site-onesite-one.pages.dev', 'site-twosite-two.pages.dev']);
   await act(async () => projectOptions()[1]?.click());
   await settle();
   expect(dialog().textContent).toContain('Cloudflare accepted the key. Choose the project.');
-  expect(dialog().textContent).toContain('Publishing replaces what is online there now.');
+  expect(dialog().textContent).toContain('Publishing replaces what is online at site-two.pages.dev now.');
   expect(dialog().textContent).not.toContain('New project');
   expect(dialog().textContent).not.toContain('Create a new project');
   expect(dialog().querySelector('[role="status"]')?.textContent).toContain('Cloudflare accepted the key.');
@@ -722,7 +722,7 @@ function projectOptions(): HTMLElement[] {
 
 async function chooseProject(name: string) {
   await openProjectPicker();
-  const option = projectOptions().find((o) => o.textContent?.trim() === name);
+  const option = projectOptions().find((o) => o.textContent?.trim().startsWith(name));
   if (!option) throw new Error(`no project option ${name}`);
   await act(async () => option.click());
   await settle();
@@ -794,6 +794,7 @@ test('a key refused when the project is chosen is shown at the key, scrolled to 
   await openConnectDialog(host);
   await pasteKey();
   await waitFor(projectPickerOpen, 'the project picker');
+  await chooseProject('site-one');
   await act(async () => [...dialog().querySelectorAll('button')].find((b) => b.textContent === 'Connect')?.click());
   await waitFor(() => dialog().textContent?.includes("the key can read the project but can't publish to it; it needs the permission Account, Cloudflare Pages, Edit") === true, 'the refused project key message');
 
@@ -1122,7 +1123,7 @@ test('disconnect asks first, cancel keeps the connection and confirm removes it'
   await act(async () => button(host, 'Disconnect')?.click());
   await waitFor(() => document.querySelector('[role="dialog"], [role="alertdialog"]') !== null, 'the disconnect question');
 
-  expect(dialog().textContent).toContain('Sill deletes the key and stops publishing there. The site stays online at https://site-two.pages.dev until you remove it at Cloudflare Pages.');
+  expect(dialog().textContent).toContain('Sill deletes the key and stops publishing there. The site stays online at https://site-two.pages.dev until you remove it at Cloudflare Pages. The key itself keeps working until you delete it at Cloudflare.');
   expect([...dialog().querySelectorAll('button')].some((b) => b.textContent === 'Keep connected')).toBe(true);
   await act(async () => [...dialog().querySelectorAll('button')].find((b) => b.textContent === 'Keep connected')?.click());
   await waitFor(() => document.querySelector('[role="dialog"], [role="alertdialog"]') === null, 'the disconnect question to close');
@@ -1179,6 +1180,7 @@ test('the key is nowhere in the document, storage or query cache after closing a
   await openConnectDialog(host);
   await pasteKey(secret);
   await waitFor(projectPickerOpen, 'the project picker');
+  await chooseProject('site-one');
   await act(async () => [...dialog().querySelectorAll('button')].find((b) => b.textContent === 'Connect')?.click());
   await waitFor(() => document.querySelector('[role="dialog"]') === null, 'the connect dialog to close after connect');
   assertSecretGone();
@@ -1529,7 +1531,7 @@ test('every returned project is listed when the host answer is longer than one p
 
   await openProjectPicker();
   expect(projectOptions().length).toBe(101);
-  expect(projectOptions()[100]?.textContent?.trim()).toBe('site-101');
+  expect(projectOptions()[100]?.textContent?.trim()).toBe('site-101site-101.pages.dev');
 });
 
 const publishFailureCases = [
@@ -1611,6 +1613,7 @@ test('a connect conflict closes the dialog and shows the connection someone else
   await openConnectDialog(host);
   await pasteKey('cf-secret-key');
   await waitFor(projectPickerOpen, 'the project picker');
+  await chooseProject('site-one');
   await act(async () => [...dialog().querySelectorAll('button')].find((b) => b.textContent === 'Connect')?.click());
   await waitFor(() => document.querySelector('[role="dialog"]') === null, 'the dialog to close after the conflict');
 
@@ -1642,6 +1645,7 @@ test('connecting on a server that can no longer upload says that, not that someo
   await openConnectDialog(host);
   await pasteKey('cf-secret-key');
   await waitFor(projectPickerOpen, 'the project picker');
+  await chooseProject('site-one');
   await act(async () => [...dialog().querySelectorAll('button')].find((b) => b.textContent === 'Connect')?.click());
   await waitFor(() => document.querySelector('[role="dialog"]') === null, 'the dialog to close');
   await waitFor(() => host.textContent?.includes("This server isn't set up to upload the site.") === true, 'the reason on the card');
@@ -2178,7 +2182,7 @@ test.each([
   } else {
     expect(account).toBeNull();
     expect(dialog().textContent).not.toContain('Cloudflare');
-    for (const text of ['User settings', 'Applications', 'Personal access tokens', 'New access token', 'expiry date', 'SSO', 'everything in that Netlify account', 'no narrower']) {
+    for (const text of ['User settings', 'Applications', 'Personal access tokens', 'New access token', 'expiry date', 'SSO', 'every team you belong to', 'no narrower']) {
       expect(dialog().textContent).toContain(text);
     }
     expect(dialog().querySelector('a[href="https://app.netlify.com/user/applications"]')).not.toBeNull();
@@ -2374,6 +2378,7 @@ test.each([
   answer = 'good';
   await act(async () => button(dialog(), 'Check again')?.click());
   await waitFor(projectPickerOpen, 'site choice');
+  await chooseProject('site-one');
   await act(async () => button(dialog(), 'Connect')?.click());
   await waitFor(() => dialog().querySelector('[role="alert"]') !== null, 'connection error');
   expect(key.value).toBe('kept-secret');
@@ -2450,4 +2455,69 @@ test('History keeps the reason of an earlier failure that the host card does not
   const [newest, earlier] = host.querySelectorAll('tr[data-status="failed"]');
   expect(newest?.textContent).not.toContain(refused);
   expect(earlier?.textContent).toContain(refused);
+});
+
+for (const host of [
+  { kind: 'cloudflare', label: 'Cloudflare Pages', keyHost: 'Cloudflare' },
+  { kind: 'netlify', label: 'Netlify', keyHost: 'Netlify' },
+]) {
+  test(`both ${host.label} dialogs say that the old key still works there`, async () => {
+    fakeApi((url) => {
+      if (url.pathname.endsWith('/integrations/publishing')) {
+        return json({ upload_available: true, upload_unavailable_reason: '', connected: true, environment: null, connection: hostConnection({ kind: host.kind, label: host.label }) });
+      }
+      if (url.pathname.endsWith('/deploys/live')) return json({ live: null, latest_failed: null });
+      if (url.pathname.endsWith('/deploys') || url.pathname.endsWith('/deploy-hooks')) return json([]);
+      return undefined;
+    });
+    const { host: page } = await mount('administrator', '/publishing');
+    await waitFor(() => button(page, 'Replace key') !== undefined, 'the replace key button');
+    await act(async () => button(page, 'Replace key')?.click());
+    await waitFor(() => document.querySelector('[role="dialog"]') !== null, 'the replace key dialog');
+    expect(dialog().textContent).toContain(`The old key keeps working until you delete it at ${host.keyHost}.`);
+    await act(async () => button(dialog(), 'Cancel')?.click());
+    await waitFor(() => document.querySelector('[role="dialog"]') === null, 'the closed dialog');
+    await act(async () => button(page, 'Disconnect')?.click());
+    await waitFor(() => document.querySelector('[role="alertdialog"]') !== null, 'the disconnect question');
+    expect(dialog().textContent).toContain(`The key itself keeps working until you delete it at ${host.keyHost}.`);
+  });
+}
+
+test('no site is chosen for the person, and the list and the warning show addresses', async () => {
+  const puts: unknown[] = [];
+  fakeApi((url, init) => {
+    if (url.pathname.endsWith('/integrations/publishing/test')) {
+      return json({ ok: true, projects: [
+        { id: 'p1', name: 'site-one', address: 'https://one.example', production_branch: '' },
+        { id: 'p2', name: 'site-two', address: 'https://two.example', production_branch: '' },
+      ] });
+    }
+    if (url.pathname.endsWith('/integrations/publishing/connection')) {
+      puts.push(JSON.parse(String(init?.body)));
+      return json(hostConnection({ kind: 'netlify', label: 'Netlify' }));
+    }
+    if (url.pathname.endsWith('/deploys/live')) return json({ live: null, latest_failed: null });
+    if (url.pathname.endsWith('/deploys') || url.pathname.endsWith('/deploy-hooks')) return json([]);
+    return undefined;
+  });
+  const { host } = await mount('administrator', '/publishing');
+  await act(async () => button(host, 'Connect Netlify')?.click());
+  await waitFor(() => document.querySelector('[role="dialog"]') !== null, 'the connect dialog');
+  const key = dialog().querySelector<HTMLInputElement>('input[name="key"]');
+  if (!key) throw new Error('missing key');
+  await fill(key, 'test-secret');
+  await act(async () => pressCheckKey());
+  await waitFor(projectPickerOpen, 'the site picker');
+  expect(dialog().querySelector('[role="combobox"]')?.textContent).toContain('Choose a site');
+  expect(button(dialog(), 'Connect')?.disabled).toBe(true);
+
+  await openProjectPicker();
+  expect(projectOptions().map((option) => option.textContent)).toEqual(['site-oneone.example', 'site-twotwo.example']);
+  await act(async () => projectOptions()[1]?.click());
+  await settle();
+  expect(dialog().textContent).toContain('Publishing replaces what is online at two.example now.');
+  expect(button(dialog(), 'Connect')?.disabled).toBe(false);
+  await act(async () => button(dialog(), 'Connect')?.click());
+  await waitFor(() => document.querySelector('[role="dialog"]') === null, 'the closed dialog');
+  expect(puts).toEqual([{ kind: 'netlify', key: 'test-secret', project: 'p2' }]);
 });

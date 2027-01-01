@@ -95,7 +95,7 @@ Sign in as an administrator and open **Publishing**. On the **Connect a host** c
 1. Choose **Connect Cloudflare Pages**.
 2. Paste the API token and the account id.
 3. Choose **Check key**. Sill asks Cloudflare whether it accepts the token and lists the account's Pages projects. An account with none has to create one at Cloudflare first; then choose **Check again**. The token stays in the open dialog in your browser; nothing is saved yet.
-4. Choose the project and read the warning: publishing replaces what is online in that project now.
+4. Choose the project, by its name and address, and read the warning: publishing replaces what is online in that project now.
 5. Choose **Connect**. Sill checks the token again and saves it encrypted. It is never shown or returned by the API.
 
 A person whose role has only `integrations:read` can see the connection but cannot change it. Changing, replacing or removing it needs `integrations:manage`.
@@ -108,7 +108,7 @@ The connection is to one Cloudflare project, not to its name. Sill checks the pr
 
 When the card says that the project no longer exists or is not the one that was connected, creating it at Cloudflare is not enough: the new project has another id. Create it or pick another one, choose **Disconnect**, connect again as described above, and use **Publish now**.
 
-**Replace key** checks a new token before it replaces the saved one. **Disconnect** first asks for confirmation; it deletes the saved token and stops publishing, while the files already on Cloudflare stay online until you remove them there.
+**Replace key** checks a new token before it replaces the saved one. **Disconnect** first asks for confirmation; it deletes the saved token and stops publishing, while the files already on Cloudflare stay online until you remove them there. After either one, delete the old token at Cloudflare too: it keeps working there, which matters most when it may have leaked.
 
 After a backup restore, from the admin or with `scripts/restore.sh`, publishing stays off until an administrator turns it on again from the card. This makes sure a restored token is not used before someone checks the connection.
 

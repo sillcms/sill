@@ -335,11 +335,12 @@ ORDER BY created_at;
 On **Publishing**, **Connect a host** offers **Cloudflare Pages** and **Netlify**.
 Sill builds the finished site and uploads it to the connected host. Cloudflare needs an
 account ID and a key limited to Pages; Netlify needs a personal access token that covers
-the whole Netlify account. Follow [Publish to Cloudflare Pages](publish-to-cloudflare-pages.md)
+every Netlify team its owner belongs to. Follow [Publish to Cloudflare Pages](publish-to-cloudflare-pages.md)
 or [Publish to Netlify](publish-to-netlify.md) to configure the server and connect a site.
 
 The connected host's card shows its address, publishing state and any failure with the
 next step. Use **Replace key** to change its saved key or **Disconnect** to stop uploads.
+Delete the old key at the host as well: it keeps working there.
 The existing copy stays at the host until you remove or replace it there.
 
 **Rebuild on another service** is for services that build the site themselves. Sill calls
