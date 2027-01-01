@@ -172,7 +172,26 @@ func TestNetworkAccessSettings(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_ = user
+	scopedToken, _, err := authStore.IssueToken(t.Context(), user.ID, auth.Credential{}, auth.NewToken{Name: "scoped", Scopes: []string{string(auth.CapSettingsManage)}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tt := range []struct {
+		method, path, body string
+	}{
+		{"GET", base, ""},
+		{"POST", base + "/check", `{"address":"192.0.2.1"}`},
+		{"GET", base + "/blocked", ""},
+	} {
+		status, body = request(t, app, tt.method, tt.path, scopedToken, tt.body)
+		if status != 403 || !strings.Contains(string(body), "scoped tokens") {
+			t.Fatalf("scoped token %s %s = %d %s, want a scoped-token refusal", tt.method, tt.path, status, body)
+		}
+	}
+	status, body = request(t, app, "GET", base+"/blocked", adminToken, "")
+	if status != 200 {
+		t.Fatalf("unscoped token blocked read = %d %s, want 200", status, body)
+	}
 	reset, _, err := authStore.CreateResetToken(t.Context(), "network@example.test")
 	if err != nil {
 		t.Fatal(err)
