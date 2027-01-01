@@ -114,6 +114,11 @@ func readPublishStatus(ctx context.Context, tx pgx.Tx, d Deps, u *auth.User, out
 	if err != nil {
 		return err
 	}
+	retry, err := queuedRetry(ctx, tx)
+	if err != nil {
+		return err
+	}
+	publishNow = publishNow || retry.waiting
 	waiting := publishNow || len(pending) != 0
 	out.Count = held.count + len(running.rows) + len(pending)
 	switch {
@@ -121,7 +126,7 @@ func readPublishStatus(ctx context.Context, tx pgx.Tx, d Deps, u *auth.User, out
 		out.State = "publishing"
 		out.Count -= len(pending)
 		out.More = len(pending)
-	case waiting && latestFinishedStatus == "failed":
+	case waiting && latestFinishedStatus == "failed" && !retry.fresh:
 		out.State = "failed"
 	case waiting && (!onlyByHand || publishNow):
 		out.State = "waiting"
@@ -191,6 +196,25 @@ func pendingPublishStatusChanges(ctx context.Context, tx pgx.Tx) ([]publishStatu
 	return out, publishNow, rows.Err()
 }
 
+// retryStatus is Run again on a past publish. It has a job of its own and
+// leaves no pending change.
+type retryStatus struct {
+	waiting bool // River will start a retry, for the first time or again.
+	fresh   bool // Among them is one that has not started yet.
+}
+
+func queuedRetry(ctx context.Context, tx pgx.Tx) (retryStatus, error) {
+	var out retryStatus
+	// A retry that started has a run newer than the one it repeats.
+	err := tx.QueryRow(ctx, `SELECT COALESCE(bool_or(fresh OR state <> 'running'), false), COALESCE(bool_or(fresh), false)
+		FROM (SELECT j.state, NOT EXISTS (SELECT 1 FROM deploys
+				WHERE id > (j.args->'retry'->>'of')::bigint AND job_id = j.id) AS fresh
+			FROM river_job j
+			WHERE j.kind = 'static_deploy' AND j.state IN ('available', 'pending', 'retryable', 'running', 'scheduled')
+			AND j.args->'retry' IS NOT NULL) retries`).Scan(&out.waiting, &out.fresh)
+	return out, err
+}
+
 type runningPublishStatus struct {
 	id     *int64
 	byHand bool
@@ -202,16 +226,18 @@ func runningPublish(ctx context.Context, tx pgx.Tx) (runningPublishStatus, error
 	var payload struct {
 		Changes []publishStatusPayloadChange `json:"changes"`
 	}
-	err := tx.QueryRow(ctx, `SELECT id, payload FROM deploys
+	var retry bool
+	err := tx.QueryRow(ctx, `SELECT id, payload, EXISTS (SELECT 1 FROM river_job j WHERE j.id = d.job_id AND j.args->'retry' IS NOT NULL)
+		FROM deploys d
 		WHERE status = 'running' AND kind IN ('unknown', 'publish', 'republish') AND payload IS NOT NULL
-		ORDER BY id DESC LIMIT 1`).Scan(&id, &payload)
+		ORDER BY id DESC LIMIT 1`).Scan(&id, &payload, &retry)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return runningPublishStatus{}, nil
 	}
 	if err != nil {
 		return runningPublishStatus{}, err
 	}
-	out := runningPublishStatus{id: &id}
+	out := runningPublishStatus{id: &id, byHand: retry}
 	for _, change := range payload.Changes {
 		if change.Kind == deploy.KindRepublish {
 			out.byHand = true

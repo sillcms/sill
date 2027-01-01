@@ -76,6 +76,12 @@
   .shell-top:has(.shell-ps) .shell-lang svg {
     display: none;
   }
+
+  /* The editor's bar wraps there. Last in it, the status takes no room from the
+     entry's title in the first row. */
+  .shell:has(.ed) .shell-ps {
+    order: 1;
+  }
 }
 
 .shell-ps-pop {

@@ -762,3 +762,71 @@ func TestPublishStatusNamesOnlyWhatAScopedTokenMayOpen(t *testing.T) {
 		})
 	}
 }
+
+// Run again only queues a job. Until the worker starts it, the status says that
+// a publish is on its way, also after a failure.
+func TestPublishStatusWaitsForAQueuedRetry(t *testing.T) {
+	for _, tc := range []struct {
+		status string
+		opts   []func(*httpapi.Deps)
+	}{{status: "succeeded"}, {status: "failed"}, {status: "succeeded", opts: []func(*httpapi.Deps){uploadsConfigured}}} {
+		t.Run(fmt.Sprintf("%s, %d options", tc.status, len(tc.opts)), func(t *testing.T) {
+			app, pool := staticStatusApp(t, tc.opts...)
+			if tc.opts != nil {
+				connectStatusHost(t, pool, false)
+			}
+			var actor uuid.UUID
+			if err := pool.QueryRow(t.Context(), `SELECT id FROM users LIMIT 1`).Scan(&actor); err != nil {
+				t.Fatalf("read actor: %v", err)
+			}
+			run := insertFinishedPublish(t, pool, actor, "Published 'One'", `{}`, false)
+			if _, err := pool.Exec(t.Context(), `UPDATE deploys SET status = $2 WHERE id = $1`, run, tc.status); err != nil {
+				t.Fatalf("set the run's outcome: %v", err)
+			}
+			if got := statusOf(t, app); got.State != "idle" {
+				t.Fatalf("status before the retry = %+v, want idle", got)
+			}
+			if status, raw := request(t, app, http.MethodPost, fmt.Sprintf("/api/v1/admin/deploys/%d/retry", run), adminToken, ""); status != fiber.StatusAccepted {
+				t.Fatalf("retry = %d %s", status, raw)
+			}
+			if got := statusOf(t, app); got.State != "waiting" || got.Count != 0 || got.GoesLiveAt == nil {
+				t.Fatalf("status = %+v, want waiting with a start time", got)
+			}
+
+			// The worker starts it: the retry's own run, which carries no changes.
+			var job int64
+			if err := pool.QueryRow(t.Context(), `UPDATE river_job SET state = 'running', attempt = 1, attempted_at = now() WHERE args->'retry' IS NOT NULL RETURNING id`).Scan(&job); err != nil {
+				t.Fatalf("start the job: %v", err)
+			}
+			started := insertRunningPublish(t, pool, "publish", "")
+			if _, err := pool.Exec(t.Context(), `UPDATE deploys SET job_id = $2 WHERE id = $1`, started, job); err != nil {
+				t.Fatalf("link the run: %v", err)
+			}
+			if got := statusOf(t, app); got.State != "publishing" || got.RunID == nil || *got.RunID != started {
+				t.Fatalf("status = %+v, want publishing run %d", got, started)
+			}
+
+			// It failed, and River tries it again later.
+			if _, err := pool.Exec(t.Context(), `UPDATE deploys SET status = 'failed', payload = NULL, finished_at = now() WHERE id = $1`, started); err != nil {
+				t.Fatalf("fail the run: %v", err)
+			}
+			if got := statusOf(t, app); got.State != "idle" {
+				t.Fatalf("status = %+v, want idle while the job ends", got)
+			}
+			if _, err := pool.Exec(t.Context(), `UPDATE river_job SET state = 'retryable', scheduled_at = now() + interval '1 minute' WHERE id = $1`, job); err != nil {
+				t.Fatalf("retry the job: %v", err)
+			}
+			if got := statusOf(t, app); got.State != "failed" || got.GoesLiveAt == nil {
+				t.Fatalf("status = %+v, want failed with the next try", got)
+			}
+
+			// Its time came, and no worker is free yet.
+			if _, err := pool.Exec(t.Context(), `UPDATE river_job SET state = 'available', scheduled_at = now() WHERE id = $1`, job); err != nil {
+				t.Fatalf("make the job available: %v", err)
+			}
+			if got := statusOf(t, app); got.State != "failed" || got.GoesLiveAt == nil {
+				t.Fatalf("status = %+v, want failed until the next try starts", got)
+			}
+		})
+	}
+}
