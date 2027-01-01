@@ -14,6 +14,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -224,6 +225,56 @@ func TestRequestLogModes(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestRequestLogProblemsKeepsAFastRefusal(t *testing.T) {
+	var buf bytes.Buffer
+	setupTestLogger(t, &buf, "json")
+	previousNow := requestNow
+	now := time.Now()
+	requestNow = func() time.Time { return now }
+	t.Cleanup(func() { requestNow = previousNow })
+
+	app := fiber.New()
+	app.Use(RequestLogger(RequestLogProblems))
+	app.Get("/moved", func(c fiber.Ctx) error { return c.SendStatus(399) })
+	app.Get("/refused", func(c fiber.Ctx) error { return c.SendStatus(fiber.StatusBadRequest) })
+	request(t, app, "/moved", nil)
+	request(t, app, "/refused", nil)
+
+	lines := jsonLines(t, &buf)
+	if len(lines) != 1 || lines[0]["path"] != "/refused" {
+		t.Fatalf("got %q, want only the refusal", buf.String())
+	}
+}
+
+func TestRequestLogProblemsLeavesALongStreamOut(t *testing.T) {
+	var buf bytes.Buffer
+	setupTestLogger(t, &buf, "json")
+	var clock atomic.Int64
+	previousNow := requestNow
+	requestNow = func() time.Time { return time.Unix(0, clock.Load()) }
+	t.Cleanup(func() { requestNow = previousNow })
+
+	answered := make(chan struct{})
+	app := fiber.New()
+	app.Use(func(c fiber.Ctx) error {
+		defer close(answered)
+		return c.Next()
+	})
+	app.Use(RequestLogger(RequestLogProblems))
+	app.Get("/events", func(c fiber.Ctx) error {
+		return c.SendStreamWriter(func(w *bufio.Writer) {
+			<-answered
+			clock.Add(int64(2 * slowRequestDuration))
+			_, _ = w.WriteString("data: event\n\n")
+		})
+	})
+	request(t, app, "/events", nil)
+
+	if lines := jsonLines(t, &buf); len(lines) != 0 {
+		t.Fatalf("got %q, want no record of a stream that stayed open", buf.String())
 	}
 }
 
@@ -465,6 +516,12 @@ func TestSetupWarnsAboutUnknownCompression(t *testing.T) {
 			nil,
 		},
 		{
+			"unknown for logs beside a general none",
+			map[string]string{"OTEL_EXPORTER_OTLP_ENDPOINT": "general"},
+			map[string]string{"OTEL_EXPORTER_OTLP_COMPRESSION": "none", "OTEL_EXPORTER_OTLP_LOGS_COMPRESSION": "zstd"},
+			[]string{"OTEL_EXPORTER_OTLP_LOGS_COMPRESSION=none"},
+		},
+		{
 			"gzip and none need no warning",
 			map[string]string{"OTEL_EXPORTER_OTLP_ENDPOINT": "general"},
 			map[string]string{"OTEL_EXPORTER_OTLP_COMPRESSION": "gzip", "OTEL_EXPORTER_OTLP_LOGS_COMPRESSION": "none"},
@@ -516,9 +573,16 @@ func TestSetupWarnsAboutUnknownCompression(t *testing.T) {
 			if len(warnings) != len(tc.want) {
 				t.Fatalf("got %d compression warnings, want %d: %q", len(warnings), len(tc.want), buf.String())
 			}
-			for i, variable := range tc.want {
-				if warnings[i]["msg"] != "unknown OTLP compression value; gzip is used" {
+			for i, want := range tc.want {
+				variable, used, named := strings.Cut(want, "=")
+				if !named {
+					used = "gzip"
+				}
+				if warnings[i]["msg"] != "unknown OTLP compression value is ignored" {
 					t.Errorf("warning %d msg = %v", i, warnings[i]["msg"])
+				}
+				if warnings[i]["used"] != used {
+					t.Errorf("warning %d used = %v, want %s", i, warnings[i]["used"], used)
 				}
 				if warnings[i]["variable"] != variable {
 					t.Errorf("warning %d variable = %v, want %s", i, warnings[i]["variable"], variable)

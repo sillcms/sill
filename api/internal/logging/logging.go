@@ -153,8 +153,8 @@ func setup(cfg Config, stdout io.Writer) (func(context.Context) error, *Monitor,
 	}
 	handler = levelHandler{min: level, next: handler}
 	slog.SetDefault(slog.New(handler))
-	for _, variable := range unknownCompressionVariables() {
-		slog.Warn("unknown OTLP compression value; gzip is used", "event", "monitoring.unknown_compression", "variable", variable)
+	for _, ignored := range ignoredCompressions() {
+		slog.Warn("unknown OTLP compression value is ignored", "event", "monitoring.unknown_compression", "variable", ignored.variable, "used", ignored.used)
 	}
 	// SetDefault also exports what the standard log package writes. net/http
 	// uses it to report a broken answer of the monitoring service itself.
