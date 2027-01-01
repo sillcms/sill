@@ -20,9 +20,10 @@ import (
 // write transaction's NOTIFY and checks the version often enough to recover a
 // missed one.
 type Follower struct {
-	Store         *Store
-	Monitor       *logging.Monitor
-	Transport     http.RoundTripper
+	Store     *Store
+	Monitor   *logging.Monitor
+	Transport http.RoundTripper
+	// CheckInterval is how often the version is compared; zero means 30 seconds.
 	CheckInterval time.Duration
 
 	applied   uuid.UUID
@@ -34,7 +35,7 @@ func NewFollower(store *Store, monitor *logging.Monitor, transport http.RoundTri
 	if transport == nil {
 		transport = ExportTransport(false)
 	}
-	return &Follower{Store: store, Monitor: monitor, Transport: transport, CheckInterval: 30 * time.Second}
+	return &Follower{Store: store, Monitor: monitor, Transport: transport}
 }
 
 // ExportTransport is the base transport for a stored connection. It uses no
@@ -133,7 +134,11 @@ func (f *Follower) syncWhenDue(ctx context.Context) {
 
 func (f *Follower) syncNow(ctx context.Context) {
 	_ = f.sync(ctx)
-	f.nextCheck = time.Now().Add(f.CheckInterval)
+	interval := f.CheckInterval
+	if interval <= 0 {
+		interval = 30 * time.Second
+	}
+	f.nextCheck = time.Now().Add(interval)
 }
 
 func (f *Follower) sync(ctx context.Context) error {
