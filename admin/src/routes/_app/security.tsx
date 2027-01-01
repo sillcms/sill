@@ -1,6 +1,7 @@
 import { zodResolver } from '@hookform/resolvers/zod';
 import { noop, useMutation, useQuery, useQueryClient, useSuspenseQuery } from '@tanstack/react-query';
 import { createFileRoute, Link, useBlocker } from '@tanstack/react-router';
+import { ExternalLink } from 'lucide-react';
 import { useState } from 'react';
 import { Controller, useForm } from 'react-hook-form';
 import { z } from 'zod';
@@ -41,6 +42,8 @@ export const Route = createFileRoute('/_app/security')({
   component: SecurityPage,
 });
 
+const GUIDE_URL = 'https://sill-docs-4am.pages.dev/guides/secure-the-admin/';
+
 const PolicySchema = z.object({
   allowed_domains: z.string().refine((s) => parseDomains(s).length <= 100, 'List at most 100 domains.'),
   default_role: z.string().min(1),
@@ -79,7 +82,12 @@ function SecurityPage() {
     );
   }
   return (
-    <AccountSecurityPage profile={me} title="Security" sub="Who can sign in to the admin, and how.">
+    <AccountSecurityPage
+      profile={me}
+      title="Security"
+      sub="Who can sign in to the admin, and how."
+      actions={<a href={GUIDE_URL} target="_blank" rel="noreferrer">Guide: secure sign-in <ExternalLink size={13} aria-hidden /></a>}
+    >
       {isError && !data ? (
         <LoadError what="the single sign-on settings" onRetry={() => void refetch()} />
       ) : isPending ? (
