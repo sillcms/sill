@@ -12,6 +12,7 @@ import (
 	"gocms/api/internal/auth"
 	"gocms/api/internal/httpapi"
 	"gocms/api/internal/netaccess"
+	"gocms/api/internal/netaccess/subjects"
 	"gocms/api/internal/sitecache"
 	"gocms/api/internal/testdb"
 )
@@ -76,7 +77,7 @@ func TestOAuthNetworkAccessCountsAttemptsOnce(t *testing.T) {
 	door, err := sitecache.NewApp(sitecache.Config{
 		Origin: "http://renderer.invalid", APIOrigin: "http://api.invalid",
 		OAuthAPITransport: sitecache.NewInProcessAPITransport(api), NetworkAccess: follower,
-		NetworkAccessCounter: counter, NetworkAccessSubjects: netaccess.NewSubjects(authStore, nil),
+		NetworkAccessCounter: counter, NetworkAccessSubjects: subjects.New(authStore, nil),
 		NetworkKey: "network-test-key",
 		Cache:      sitecache.NewMemoryStore(1 << 20), Timeout: time.Second,
 		TrustedProxies: []string{"192.0.2.1/32"},

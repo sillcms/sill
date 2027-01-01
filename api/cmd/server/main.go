@@ -48,6 +48,7 @@ import (
 	"gocms/api/internal/model/types"
 	monitoringconn "gocms/api/internal/monitoring"
 	"gocms/api/internal/netaccess"
+	"gocms/api/internal/netaccess/subjects"
 	"gocms/api/internal/notifications"
 	"gocms/api/internal/previews"
 	"gocms/api/internal/redirects"
@@ -519,7 +520,7 @@ func main() {
 		fatal("trusted proxies", err)
 	}
 	authStore := auth.NewStore(pool)
-	networkAccessSubjects := netaccess.NewSubjects(authStore, backupStore.ReadsStopped)
+	networkAccessSubjects := subjects.New(authStore, backupStore.ReadsStopped)
 	siteConfig.NetworkAccessSubjects = networkAccessSubjects
 	authStore.MaxTokenLifetime = cfg.TokenMaxLifetime
 	authStore.AdminURL = cfg.AdminURL

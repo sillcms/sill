@@ -21,6 +21,7 @@ import (
 	"gocms/api/internal/config"
 	"gocms/api/internal/httpapi"
 	"gocms/api/internal/netaccess"
+	"gocms/api/internal/netaccess/subjects"
 	"gocms/api/internal/testdb"
 )
 
@@ -1062,7 +1063,7 @@ func TestNetworkAccessRefusalsHoldNoConnectionWhileTablesAreLocked(t *testing.T)
 			app, _ := newAppWithPool(t, pool, func(d *httpapi.Deps) {
 				d.NetworkAccess = follower
 				d.NetworkAccessCounter = netaccess.NewCounter(pool)
-				d.NetworkAccessSubjects = netaccess.NewSubjects(d.Auth, func() bool { return tt.stopped })
+				d.NetworkAccessSubjects = subjects.New(d.Auth, func() bool { return tt.stopped })
 			})
 			tx, err := pool.Begin(t.Context())
 			if err != nil {
