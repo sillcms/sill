@@ -314,28 +314,29 @@ func registerMonitoringRoutes(adm fiber.Router, d Deps) {
 		if d.Monitoring == nil {
 			return fiber.NewError(fiber.StatusConflict, "logs are not being sent")
 		}
+		// What the environment sets has no version.
 		runsShown := func() bool { return true }
-		if c.Get(fiber.HeaderIfMatch) != "" {
+		if d.MonitoringFollows != nil || c.Get(fiber.HeaderIfMatch) != "" {
 			shown, err := ifMatchMonitoringVersion(c)
 			if err != nil {
 				return err
 			}
 			runsShown = func() bool { return d.MonitoringFollows != nil && d.MonitoringFollows(shown) }
 		}
-		otherVersion := fiber.NewError(fiber.StatusConflict, "The server that answered doesn't run this connection yet. Try again in a minute.")
+		otherVersion := fiber.NewError(fiber.StatusConflict, "The server that answered is taking over a change of this connection. Try again in a minute.")
 		if !runsShown() {
 			return otherVersion
 		}
 		result, err := d.Monitoring.TestLog(c.Context())
 		switch {
+		case !runsShown():
+			return otherVersion
 		case errors.Is(err, logging.ErrMonitoringLogsOff):
 			return fiber.NewError(fiber.StatusConflict, "logs are not being sent")
 		case errors.Is(err, logging.ErrMonitoringTestRunning):
 			return fiber.NewError(fiber.StatusConflict, "a test log is already being sent")
 		case err != nil:
 			return err
-		case !runsShown():
-			return otherVersion
 		}
 		return sendData(c, fiber.StatusOK, result)
 	})

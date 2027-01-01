@@ -324,7 +324,7 @@ function ConnectionForm({ connection, onSaved, onClose, onConflict }: { connecti
       </div>
       <div className="pg-row">
         <Button type="submit" variant="primary" busy={isSubmitting}>{saved ? 'Save' : 'Connect'}</Button>
-        <Button disabled={isSubmitting} onClick={onClose}>Cancel</Button>
+        <Button busy={isSubmitting} onClick={onClose}>Cancel</Button>
       </div>
     </form>
   );

@@ -810,8 +810,14 @@ func TestMonitoringTestLogIsOnlyForTheVersionThisServerRuns(t *testing.T) {
 		t.Fatalf("test for the running version = %d %s, want 200", status, body)
 	}
 	monitor.during = func() { applied = other }
-	if status, body := test(`"` + shown.String() + `"`); status != http.StatusConflict {
-		t.Fatalf("test during a switch = %d %s, want 409", status, body)
+	for _, err := range []error{nil, logging.ErrMonitoringLogsOff} {
+		applied, monitor.err = shown, err
+		if status, body := test(`"` + shown.String() + `"`); status != http.StatusConflict || !strings.Contains(body, "is taking over a change") {
+			t.Fatalf("test during a switch with error %v = %d %s, want 409 about the change", err, status, body)
+		}
+	}
+	if status, body := test(""); status != http.StatusPreconditionRequired {
+		t.Fatalf("test without a version = %d %s, want 428", status, body)
 	}
 	if status, body := test("not-a-version"); status != http.StatusBadRequest {
 		t.Fatalf("unreadable If-Match = %d %s, want 400", status, body)
@@ -821,11 +827,22 @@ func TestMonitoringTestLogIsOnlyForTheVersionThisServerRuns(t *testing.T) {
 	}
 }
 
-func TestMonitoringTestLogForAConnectionTheEnvironmentOverrulesIsRefused(t *testing.T) {
+func TestMonitoringTestLogWhenTheEnvironmentDecides(t *testing.T) {
 	monitor := &fakeMonitoring{result: logging.MonitoringTestResult{Accepted: true}}
-	app, _ := newApp(t, func(d *httpapi.Deps) { d.Monitoring = monitor })
+	app, _ := newApp(t, func(d *httpapi.Deps) {
+		d.Monitoring = monitor
+		d.MonitoringEnvironment = true
+		if _, err := monitoringConnectionDeps(t, d).Connect(t.Context(), monitoring.Input{
+			Label: "Operations", Address: "https://otel.example.test", HeaderName: "x-api-key", Key: logging.Secret("key"), Logs: true,
+		}, uuid.Nil); err != nil {
+			t.Fatal(err)
+		}
+	})
+	if status, body := request(t, app, http.MethodPost, "/api/v1/admin/monitoring/test", adminToken, ""); status != http.StatusOK {
+		t.Fatalf("test without a version = %d %s, want 200", status, body)
+	}
 	status, body := requestIfMatch(t, app, http.MethodPost, "/api/v1/admin/monitoring/test", adminToken, "", `"`+uuid.NewString()+`"`)
-	if status != http.StatusConflict || monitor.calls.Load() != 0 {
-		t.Fatalf("test = %d %s after %d sent, want 409 and nothing sent", status, body, monitor.calls.Load())
+	if status != http.StatusConflict || monitor.calls.Load() != 1 {
+		t.Fatalf("test for the overruled connection = %d %s after %d sent, want 409 and nothing more sent", status, body, monitor.calls.Load())
 	}
 }

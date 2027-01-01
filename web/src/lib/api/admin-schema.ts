@@ -2983,7 +2983,7 @@ export interface paths {
         put?: never;
         /**
          * Send a monitoring test log
-         * @description Sends one log record with message "Test log from Sill" and event monitoring.test through this server's OTLP logs configuration, without retrying and waiting at most ten seconds. The answer is accepted true, or accepted false with the fixed failure code. It also updates this server's logs status. With If-Match naming the version of the stored connection, only a server that runs that version sends the test. 409 when logs are not being sent, another test is already running on this server, or this server doesn't run the named version; when it switched during the test, the record may have been sent. Ten tests per user in ten minutes. Needs integrations:manage.
+         * @description Sends one log record with message "Test log from Sill" and event monitoring.test through this server's OTLP logs configuration, without retrying and waiting at most ten seconds. The answer is accepted true, or accepted false with the fixed failure code. It also updates this server's logs status. If-Match names the version of the stored connection, and only a server that runs that version sends the test; it is not needed when the environment sets the monitoring service. 409 when logs are not being sent, another test is already running on this server, or this server is taking over a change of the connection; when that began during the test, the record may have been sent. Ten tests per user in ten minutes. Needs integrations:manage.
          */
         post: operations["sendMonitoringTestLog"];
         delete?: never;
@@ -15667,7 +15667,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description The version of the stored connection to test, in quotes */
+                /** @description The version of the stored connection to test, in quotes. Required unless the environment sets the monitoring service. */
                 "If-Match"?: string;
             };
             path?: never;
@@ -15690,6 +15690,15 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             409: components["responses"]["Conflict"];
+            /** @description If-Match is missing */
+            428: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
             429: components["responses"]["TooManyRequests"];
             500: components["responses"]["InternalError"];
         };

@@ -2,12 +2,14 @@ package monitoring_test
 
 import (
 	"context"
+	"errors"
 	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -15,6 +17,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/google/uuid"
+	"go.opentelemetry.io/otel/metric"
 
 	"gocms/api/internal/logging"
 	"gocms/api/internal/monitoring"
@@ -462,5 +465,45 @@ func TestFollowerFollowsNoVersionWhileItSwitches(t *testing.T) {
 	}
 	if follower.Follows(first.Version) || follower.Follows(second.Version) {
 		t.Fatal("the follower names a version in the middle of a switch")
+	}
+}
+
+func TestFollowerFollowsNoVersionAfterAFailedSwitch(t *testing.T) {
+	pool := testdb.Open(t)
+	store, err := monitoring.NewStore(pool, "test session encryption key", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	monitor := testMonitor(t)
+	var failing atomic.Bool
+	// Fails after the new exporters already run.
+	if err := monitor.OnMeterProvider(func(metric.MeterProvider) error {
+		if failing.Load() {
+			return errors.New("rebind failed")
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	follower := monitoring.NewFollower(store, monitor, monitoring.ExportTransport(true))
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	go func() { _ = follower.Run(ctx) }()
+	for deadline := time.Now().Add(3 * time.Second); !follower.Follows(uuid.Nil); time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("the empty state was never followed")
+		}
+	}
+	failing.Store(true)
+	connection, err := store.Connect(t.Context(), monitoring.Input{
+		Label: "Operations", Address: acceptingCollector(t).URL, HeaderName: "x-api-key", Key: logging.Secret("key"), Logs: true,
+	}, testdb.User(t, pool, "administrator"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitForStatus(t, monitor, true, "")
+	time.Sleep(50 * time.Millisecond)
+	if follower.Follows(uuid.Nil) || follower.Follows(connection.Version) {
+		t.Fatal("the follower names a version after a failed switch")
 	}
 }
