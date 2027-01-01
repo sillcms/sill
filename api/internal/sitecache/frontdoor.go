@@ -1569,10 +1569,14 @@ func (d *frontDoor) handleOAuthAPI(c fiber.Ctx) error {
 		address := ClientIP(c, d.trustedProxies)
 		bearer := strings.HasPrefix(c.Get(fiber.HeaderAuthorization), "Bearer ") && networkPath != "/oauth/authorize"
 		decision := netaccess.Check(address, bearer, rule)
-		if !decision.Allowed && d.networkAccessCounter != nil && (rule.Mode == "watch" || rule.Mode == "on") {
-			d.networkAccessCounter.Record(netaccess.Attempt{
-				Address: address, Kind: "oauth", Subject: d.oauthAttemptSubject(c), At: d.now().UTC(), Blocked: rule.Mode == "on",
-			})
+		if d.networkAccessCounter != nil && (rule.Mode == "watch" || rule.Mode == "on") {
+			if decision.Allowed {
+				d.networkAccessCounter.Used(decision.NetworkID, d.now().UTC())
+			} else {
+				d.networkAccessCounter.Record(netaccess.Attempt{
+					Address: address, Kind: "oauth", Subject: d.oauthAttemptSubject(c), At: d.now().UTC(), Blocked: rule.Mode == "on",
+				})
+			}
 		}
 		if rule.Mode == "on" && !decision.Allowed {
 			c.Set(fiber.HeaderCacheControl, "no-store")

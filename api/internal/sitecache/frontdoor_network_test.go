@@ -85,18 +85,21 @@ func TestOAuthNetworkAccessCountsAttemptsOnce(t *testing.T) {
 		t.Fatal(err)
 	}
 	handler := adaptor.FiberApp(door)
-	send := func() int {
+	send := func(address string) int {
 		t.Helper()
 		req := httptest.NewRequest(http.MethodPost, "/oauth/token", strings.NewReader("grant_type=nonsense"))
 		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 		req.Header.Set("Authorization", "Bearer "+plainToken)
-		req.Header.Set("X-Forwarded-For", "2001:db8::1235")
+		req.Header.Set("X-Forwarded-For", address)
 		resp := httptest.NewRecorder()
 		handler.ServeHTTP(resp, req)
 		return resp.Code
 	}
-	if got := send(); got != 400 {
+	if got := send("2001:db8::1235"); got != 400 {
 		t.Fatalf("watch status = %d, want the API's 400", got)
+	}
+	if got := send("2001:db8::1234"); got != 400 {
+		t.Fatalf("allowed status = %d, want the API's 400", got)
 	}
 	if err := counter.Flush(t.Context()); err != nil {
 		t.Fatal(err)
@@ -108,6 +111,13 @@ func TestOAuthNetworkAccessCountsAttemptsOnce(t *testing.T) {
 	if count != 1 || blocked != 0 {
 		t.Fatalf("watch row = count %d blocked %d, want one unblocked attempt", count, blocked)
 	}
+	state, err = store.Read(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if state.Networks[0].LastUsedAt == nil {
+		t.Fatal("an allowed OAuth request did not count the network's use")
+	}
 	state, err = store.Save(t.Context(), "on", []netaccess.NetworkInput{{ID: "office", Name: "Office", Range: "2001:db8::1234/128", Use: "all"}}, state.Version, uuid.Nil, "2001:db8::1234", nil)
 	if err != nil {
 		t.Fatal(err)
@@ -115,7 +125,7 @@ func TestOAuthNetworkAccessCountsAttemptsOnce(t *testing.T) {
 	if err := follower.Refresh(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	if got := send(); got != 403 {
+	if got := send("2001:db8::1235"); got != 403 {
 		t.Fatalf("on status = %d, want 403", got)
 	}
 	if err := counter.Flush(t.Context()); err != nil {
