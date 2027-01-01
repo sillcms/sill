@@ -210,8 +210,8 @@ Turning `on` answers `422` with code `would_lock_out` when the caller's address 
 | Route | Access | Behavior |
 | --- | --- | --- |
 | `GET /api/v1/admin/security/network-access` | administrator; not a scoped token | Read `{mode, networks, version, confirm_by, address, network, source, applied}`. Each network has `{id, name, range, use, last_used_at}`. `proxy` is present only in the `proxy_not_trusted` case. Needs `settings:manage` |
-| `PUT /api/v1/admin/security/network-access` | administrator; browser session or unscoped token | Replace the rule with `{mode, networks, version}`. `version` is required once a row exists; a missing or old one answers `409`. A browser session needs a fresh second-step proof. Needs `settings:manage` |
-| `POST /api/v1/admin/security/network-access/confirm` | administrator; browser session or unscoped token | End the confirmation wait with `{"version":"..."}`. A browser session needs a fresh second-step proof. Needs `settings:manage` |
+| `PUT /api/v1/admin/security/network-access` | administrator in a browser session | Replace the rule with `{mode, networks, version}`. `version` is required once a row exists; a missing or old one answers `409`. A browser session needs a fresh second-step proof. Needs `settings:manage` |
+| `POST /api/v1/admin/security/network-access/confirm` | administrator in a browser session | End the confirmation wait with `{"version":"..."}`. A browser session needs a fresh second-step proof. Needs `settings:manage` |
 | `POST /api/v1/admin/security/network-access/check` | administrator; not a scoped token | Check one address with `{"address":"192.0.2.10"}`; answers `{allowed_for_people, allowed_for_tokens, network}`. Needs `settings:manage` |
 | `GET /api/v1/admin/security/network-access/blocked` | administrator; not a scoped token | List the aggregated attempts newest first as `{address, kind, subject, day, count, blocked_count, last_at}`, with `limit` (default 50, at most 100) and `offset`. Needs `settings:manage` |
 
