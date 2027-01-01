@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"net"
+	"strconv"
 	"sync/atomic"
 	"time"
 
@@ -112,8 +114,9 @@ func (f *Follower) Run(ctx context.Context) error {
 		retry *= 2
 	}
 	for {
-		if err := f.listen(ctx, &warned); ctx.Err() != nil {
-			return err
+		_ = f.listen(ctx, &warned) // It warned about its errors already.
+		if ctx.Err() != nil {
+			return ctx.Err()
 		}
 		delay := f.pollEvery
 		if f.state.Load() == nil {
@@ -137,7 +140,20 @@ func (f *Follower) listen(ctx context.Context, warned *bool) error {
 	}
 	listenCtx, cancel := context.WithTimeout(ctx, f.listenWithin)
 	defer cancel()
-	conn, err := pgx.ConnectConfig(listenCtx, f.store.pool.Config().ConnConfig.Copy())
+	cfg := f.store.pool.Config().ConnConfig.Copy()
+	// Without a limit of its own, a silent first host would use all the time.
+	// sslmode=prefer lists each host twice, and pgx gives both tries one limit.
+	hosts := map[string]bool{net.JoinHostPort(cfg.Host, strconv.Itoa(int(cfg.Port))): true}
+	for _, b := range cfg.Fallbacks {
+		hosts[net.JoinHostPort(b.Host, strconv.Itoa(int(b.Port)))] = true
+	}
+	if len(hosts) > 1 {
+		perHost := f.listenWithin / time.Duration(len(hosts))
+		if cfg.ConnectTimeout == 0 || cfg.ConnectTimeout > perHost {
+			cfg.ConnectTimeout = perHost
+		}
+	}
+	conn, err := pgx.ConnectConfig(listenCtx, cfg)
 	if err != nil {
 		f.warnListener(ctx, err, warned)
 		return err

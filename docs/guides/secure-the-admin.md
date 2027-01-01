@@ -222,6 +222,8 @@ A gateway protects the admin only while every request uses it. Somebody who find
 
 People still sign in to Sill. The pass only proves that the request came through the gateway; it does not name a Sill account or replace two-step sign-in. Sill reads only the signed pass header, never the providers' unsigned email headers.
 
+A pass stays valid until the time written in it, also when the gateway has ended that person's session or removed them in the meantime. Keep the session time at the gateway short, and deactivate the person on **Users** too when somebody leaves.
+
 First put the gateway in front as described above.
 
 ### Turn it on in the admin

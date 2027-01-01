@@ -1,9 +1,11 @@
 package netaccess
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"net/netip"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -22,6 +24,16 @@ type State struct {
 	Version   uuid.UUID  `json:"version"`
 	ConfirmBy *time.Time `json:"confirm_by"`
 	Former    *Rule      `json:"-"`
+}
+
+// AuditName says in the audit log which of the two checks the rule turned on,
+// and whose gateway it trusts.
+func (r Rule) AuditName() string {
+	name := "networks " + r.Mode + ", gateway " + cmp.Or(r.Gateway.Mode, "off")
+	if r.Gateway.Provider != "" {
+		name += " (" + strings.TrimSpace(r.Gateway.TeamDomain+" "+r.Gateway.Audience) + ")"
+	}
+	return name
 }
 
 // Settled is the state that applies at now: past an unconfirmed deadline, the
@@ -238,7 +250,7 @@ func (s *Store) Revert(ctx context.Context, version uuid.UUID) (State, error) {
 		if err != nil {
 			return State{}, err
 		}
-		if err := audit.RecordSystemTx(ctx, tx, "network_access.reverted", "setting", "network-access", saved.Mode, len(saved.Networks)); err != nil {
+		if err := audit.RecordSystemTx(ctx, tx, "network_access.reverted", "setting", "network-access", saved.AuditName(), len(saved.Networks)); err != nil {
 			return State{}, err
 		}
 		return saved, nil

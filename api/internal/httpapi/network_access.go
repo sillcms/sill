@@ -113,6 +113,16 @@ func registerNetworkAccessRoutes(adm fiber.Router, d Deps) {
 		}
 		return view(c, state)
 	})
+	// Each new team name makes Sill fetch keys from another address.
+	gatewayChecks := auth.NewRateLimiter(10, 10*time.Minute)
+	refuseGatewayCheck := func(c fiber.Ctx) error {
+		decision := gatewayChecks.Decide(byUser(c))
+		setRateLimitHeaders(c, gatewayChecks.Max, decision)
+		if !decision.Allowed {
+			return refuseRateLimited(c, decision.RetryAfter, "too many sign-in gateway checks")
+		}
+		return nil
+	}
 	adm.Put(base, manage, refuseScopedToken, requireSecondStep(d), available, func(c fiber.Ctx) error {
 		u, err := sessionCookieUser(c)
 		if err != nil {
@@ -152,6 +162,11 @@ func registerNetworkAccessRoutes(adm fiber.Router, d Deps) {
 			}
 			gatewaySettings = valid
 		}
+		if gatewaySettings.Provider != "" && !gatewaySettings.SameApplication(current.Gateway) {
+			if err := refuseGatewayCheck(c); err != nil {
+				return err
+			}
+		}
 		if err := requireGatewayPass(c, d, gatewaySettings); err != nil {
 			return err
 		}
@@ -164,7 +179,7 @@ func registerNetworkAccessRoutes(adm fiber.Router, d Deps) {
 			return err
 		}
 		follow(c)
-		noteAudit(c, auditNote{Action: "network_access.changed", ObjectID: "network-access", ObjectName: state.Mode, Changes: len(state.Networks)})
+		noteAudit(c, auditNote{Action: "network_access.changed", ObjectID: "network-access", ObjectName: state.AuditName(), Changes: len(state.Networks)})
 		return view(c, state)
 	})
 	adm.Post(base+"/confirm", manage, refuseScopedToken, requireSecondStep(d), available, func(c fiber.Ctx) error {
@@ -200,7 +215,7 @@ func registerNetworkAccessRoutes(adm fiber.Router, d Deps) {
 			return err
 		}
 		follow(c)
-		noteAudit(c, auditNote{Action: "network_access.confirmed", ObjectID: "network-access", ObjectName: state.Mode, Changes: len(state.Networks)})
+		noteAudit(c, auditNote{Action: "network_access.confirmed", ObjectID: "network-access", ObjectName: state.AuditName(), Changes: len(state.Networks)})
 		return view(c, state)
 	})
 	adm.Get(base+"/blocked", manage, refuseScopedToken, available, func(c fiber.Ctx) error {
@@ -214,7 +229,6 @@ func registerNetworkAccessRoutes(adm fiber.Router, d Deps) {
 		}
 		return sendData(c, fiber.StatusOK, rows)
 	})
-	gatewayChecks := auth.NewRateLimiter(10, 10*time.Minute)
 	adm.Post(base+"/gateway/check", manage, refuseScopedToken, available, func(c fiber.Ctx) error {
 		type input struct {
 			Provider   string `json:"provider"`
@@ -229,10 +243,8 @@ func registerNetworkAccessRoutes(adm fiber.Router, d Deps) {
 		if err != nil {
 			return err
 		}
-		decision := gatewayChecks.Decide(byUser(c))
-		setRateLimitHeaders(c, gatewayChecks.Max, decision)
-		if !decision.Allowed {
-			return refuseRateLimited(c, decision.RetryAfter, "too many sign-in gateway checks")
+		if err := refuseGatewayCheck(c); err != nil {
+			return err
 		}
 		result := gateway.Result{Reason: "keys_unavailable"}
 		if d.NetworkGateway != nil {
@@ -300,10 +312,16 @@ var networkExceptions = []networkException{
 	{method: fiber.MethodPost, path: "/api/v1/admin/integrations/email/webhooks/:provider", reason: "mail providers cannot join a private network; their signature proves the report"},
 }
 
-// networkExcepted compares the path as the router does, without joining doubled
-// slashes: the router sends those to the admin group, which reads credentials.
+// networkExcepted compares the path as the router does: only ASCII letters are
+// lower-cased, and doubled slashes stay. The router sends any other spelling to
+// the admin group, which reads credentials.
 func networkExcepted(method, raw string) bool {
-	p := strings.ToLower(raw)
+	p := strings.Map(func(r rune) rune {
+		if 'A' <= r && r <= 'Z' {
+			return r + ('a' - 'A')
+		}
+		return r
+	}, raw)
 	for _, exception := range networkExceptions {
 		if exception.method != "" && method != exception.method {
 			continue

@@ -20,6 +20,12 @@ type Gateway struct {
 	Audience   string `json:"audience,omitempty"`
 }
 
+// SameApplication reports whether a pass for other is also one for g.
+func (g Gateway) SameApplication(other Gateway) bool {
+	g.Mode = other.Mode
+	return g == other
+}
+
 type Rule struct {
 	Mode     string    `json:"mode"`
 	Networks []Network `json:"networks"`

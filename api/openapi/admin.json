@@ -18982,6 +18982,7 @@
           "403": {"$ref": "#/components/responses/Forbidden"},
           "409": {"$ref": "#/components/responses/Conflict"},
           "422": {"$ref": "#/components/responses/ValidationError"},
+          "429": {"$ref": "#/components/responses/TooManyRequests"},
           "503": {"description": "Network access is not ready"},
           "500": {"$ref": "#/components/responses/InternalError"}
         }

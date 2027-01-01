@@ -254,3 +254,54 @@ func TestCounterKeepsNetworkAndGatewayAttemptsApart(t *testing.T) {
 		t.Fatalf("counts by reason = %v, want one each", got)
 	}
 }
+
+// One refused person with many addresses must not push the others off the list.
+func TestCounterGivesOneNameOnlyPartOfTheRoom(t *testing.T) {
+	pool := testdb.Open(t)
+	if _, err := netaccess.NewStore(pool, nil).Save(t.Context(), "watch", nil, uuid.Nil, uuid.Nil, "192.0.2.1", nil); err != nil {
+		t.Fatal(err)
+	}
+	c := netaccess.NewCounter(pool)
+	at := time.Now().UTC()
+	named := func(subject string) int {
+		t.Helper()
+		var rows int
+		if err := pool.QueryRow(t.Context(), `SELECT count(*) FROM network_access_attempts WHERE subject = $1`, subject).Scan(&rows); err != nil {
+			t.Fatal(err)
+		}
+		return rows
+	}
+	record := func(subject string, from, n int) {
+		for i := from; i < from+n; i++ {
+			c.Record(netaccess.Attempt{Address: fmt.Sprintf("198.51.%d.%d", i/256, i%256), Kind: "admin", Subject: subject, At: at, Blocked: true})
+		}
+	}
+	record("Dana", 0, 200)
+	record("Robin", 0, 1)
+	if err := c.Flush(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if dana, robin := named("Dana"), named("Robin"); dana != 20 || robin != 1 {
+		t.Fatalf("after one flush Dana has %d rows and Robin %d, want 20 and 1", dana, robin)
+	}
+	for i := 1; i < 12; i++ {
+		record("Dana", i*200, 20)
+		if err := c.Flush(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	record("Robin", 1, 5)
+	if err := c.Flush(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if dana, robin := named("Dana"), named("Robin"); dana != 100 || robin != 6 {
+		t.Fatalf("Dana has %d stored rows and Robin %d, want 100 and 6", dana, robin)
+	}
+	var total int
+	if err := pool.QueryRow(t.Context(), `SELECT sum(count) FROM network_access_attempts`).Scan(&total); err != nil {
+		t.Fatal(err)
+	}
+	if want := 200 + 1 + 11*20 + 5; total != want {
+		t.Fatalf("%d attempts counted, want %d: what has no row of its own belongs to other", total, want)
+	}
+}

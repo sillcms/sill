@@ -38,11 +38,12 @@ type Counter struct {
 	attempts map[attemptKey]attemptCount
 	unnamed  int
 	named    int
+	subjects map[string]int
 	used     map[string]time.Time
 }
 
 func NewCounter(pool *pgxpool.Pool) *Counter {
-	return &Counter{pool: pool, attempts: make(map[attemptKey]attemptCount), used: make(map[string]time.Time)}
+	return &Counter{pool: pool, attempts: make(map[attemptKey]attemptCount), subjects: make(map[string]int), used: make(map[string]time.Time)}
 }
 
 // AttemptAddress is the address an attempt is counted under. A caller usually
@@ -87,10 +88,14 @@ func (c *Counter) place(key attemptKey) attemptKey {
 	if key.Subject != "" {
 		count, limit = &c.named, 100
 	}
-	if *count >= limit {
+	// One name gets a fifth of the room, so it can't push the others out.
+	if *count >= limit || key.Subject != "" && c.subjects[key.Subject] >= 20 {
 		return attemptKey{"other", "other", "", "1970-01-01", key.Reason}
 	}
 	*count++
+	if key.Subject != "" {
+		c.subjects[key.Subject]++
+	}
 	return key
 }
 
@@ -113,7 +118,7 @@ func (c *Counter) Flush(ctx context.Context) error {
 	c.mu.Lock()
 	attempts, used := c.attempts, c.used
 	c.attempts, c.used = make(map[attemptKey]attemptCount), make(map[string]time.Time)
-	c.unnamed, c.named = 0, 0
+	c.unnamed, c.named, c.subjects = 0, 0, make(map[string]int)
 	c.mu.Unlock()
 	rows := make([]attemptCount, 0, len(attempts))
 	for _, count := range attempts {
@@ -128,10 +133,14 @@ func (c *Counter) Flush(ctx context.Context) error {
 				SELECT * FROM jsonb_to_recordset($1::jsonb) AS x(address text, kind text, subject text, day date, reason text, count bigint, blocked_count bigint, last_at timestamptz)
 			), marked AS (
 				SELECT i.*, EXISTS(SELECT 1 FROM network_access_attempts a WHERE (a.address,a.kind,a.subject,a.day,a.reason)=(i.address,i.kind,i.subject,i.day,i.reason)) AS present FROM incoming i
+			), shared AS (
+				SELECT *, NOT present AND address <> 'other' AND (subject = '' OR
+					row_number() OVER (PARTITION BY subject, present, address = 'other' ORDER BY address,kind,day,reason)
+					+ (SELECT count(*) FROM network_access_attempts a WHERE a.subject = marked.subject) <= 100) AS wants_row FROM marked
 			), ranked AS (
-				SELECT *, sum(CASE WHEN present OR address = 'other' THEN 0 ELSE 1 END) OVER (PARTITION BY (subject <> '') ORDER BY address,kind,subject,day,reason) AS new_number FROM marked
+				SELECT *, sum(CASE WHEN wants_row THEN 1 ELSE 0 END) OVER (PARTITION BY (subject <> '') ORDER BY address,kind,subject,day,reason) AS new_number FROM shared
 			), placed AS (
-				SELECT *, present OR address = 'other' OR new_number <= least(
+				SELECT *, present OR address = 'other' OR wants_row AND new_number <= least(
 					CASE WHEN subject = ''
 						THEN 8999-(SELECT count(*) FROM network_access_attempts WHERE address <> 'other' AND subject = '')
 						ELSE 1000-(SELECT count(*) FROM network_access_attempts WHERE address <> 'other' AND subject <> '') END,

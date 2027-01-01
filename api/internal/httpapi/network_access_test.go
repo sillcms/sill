@@ -1066,9 +1066,9 @@ func TestNetworkAccessAuditWrites(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := []row{
-		{"network_access.changed", "network-access", "watch", 2},
-		{"network_access.changed", "network-access", "on", 2},
-		{"network_access.confirmed", "network-access", "on", 2},
+		{"network_access.changed", "network-access", "networks watch, gateway off", 2},
+		{"network_access.changed", "network-access", "networks on, gateway off", 2},
+		{"network_access.confirmed", "network-access", "networks on, gateway off", 2},
 	}
 	if len(got) != len(want) {
 		t.Fatalf("audit rows = %+v, want %+v", got, want)
@@ -1153,6 +1153,8 @@ func TestNetworkAccessExceptsOnlyPathsTheRouterSendsToTheWebhook(t *testing.T) {
 		"/api/v1/admin/integrations/email//webhooks/mailgun",
 		"/api/v1/admin//integrations/email/webhooks/mailgun",
 		"//api/v1/admin/integrations/email/webhooks/mailgun",
+		// The Kelvin sign: Unicode lower-cases it to a k, the router doesn't.
+		"/api/v1/admin/integrations/email/webhoo\u212as/mailgun",
 	} {
 		conn := dialApp(t, app)
 		conn.send(t, requestHead("POST", target, adminToken, "Content-Length: 0"))
