@@ -151,7 +151,7 @@ func (v *Verifier) Check(ctx context.Context, settings Settings, values []string
 		return Result{Reason: "malformed"}
 	}
 	expected := jwt.Expected{Issuer: issuer, AnyAudience: jwt.Audience{settings.Audience}, Time: v.now()}
-	if err := claims.Claims.ValidateWithLeeway(expected, clockSkew); err != nil {
+	if err := claims.ValidateWithLeeway(expected, clockSkew); err != nil {
 		switch {
 		case errors.Is(err, jwt.ErrInvalidAudience):
 			return Result{Reason: "wrong_audience"}
@@ -340,7 +340,7 @@ func (v *Verifier) fetchKeys(ctx context.Context, url string) (jose.JSONWebKeySe
 	if err != nil {
 		return jose.JSONWebKeySet{}, err
 	}
-	defer response.Body.Close()
+	defer func() { _ = response.Body.Close() }()
 	if response.StatusCode != http.StatusOK {
 		return jose.JSONWebKeySet{}, fmt.Errorf("key address answered %s", response.Status)
 	}

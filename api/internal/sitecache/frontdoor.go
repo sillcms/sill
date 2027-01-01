@@ -1578,7 +1578,11 @@ func (d *frontDoor) handleOAuthAPI(c fiber.Ctx) error {
 		// header; the consent page is always a person's.
 		decision := CheckNetworkAndGateway(c.Context(), address, d.trustedProxies, networkPath == "/oauth/token", rule, d.networkGateway, GatewayPassValues(c, rule.Gateway.Provider))
 		now := d.now().UTC()
-		RecordAccessAttempt(d.networkAccessCounter, d.networkAccess.Configured(), rule, decision, address, "oauth", d.networkAccessSubjects.Name(c.Context(), address, c.Get(fiber.HeaderAuthorization), c.Cookies(auth.SessionCookieName)), now)
+		subject := ""
+		if decision.NetworkDenied || decision.GatewayDenied {
+			subject = d.networkAccessSubjects.Name(c.Context(), address, c.Get(fiber.HeaderAuthorization), c.Cookies(auth.SessionCookieName))
+		}
+		RecordAccessAttempt(d.networkAccessCounter, d.networkAccess.Configured(), rule, decision, address, "oauth", subject, now)
 		if !decision.Allowed() {
 			c.Set(fiber.HeaderCacheControl, "no-store")
 			if decision.Refusal == "gateway" {
