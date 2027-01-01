@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -17,11 +18,17 @@ import (
 	"gocms/api/internal/httpapi"
 	"gocms/api/internal/netaccess"
 	"gocms/api/internal/netaccess/gateway"
+	"gocms/api/internal/testdb"
 )
 
 const testGatewayAudience = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
 
-func newGatewayPassVerifier(t *testing.T) (*gateway.Verifier, *rsa.PrivateKey, time.Time) {
+type gatewayTestClock struct{ unix atomic.Int64 }
+
+func (c *gatewayTestClock) now() time.Time      { return time.Unix(c.unix.Load(), 0).UTC() }
+func (c *gatewayTestClock) add(d time.Duration) { c.unix.Add(int64(d / time.Second)) }
+
+func newGatewayPassVerifier(t *testing.T) (*gateway.Verifier, *rsa.PrivateKey, time.Time, *gatewayTestClock) {
 	t.Helper()
 	key, err := rsa.GenerateKey(rand.Reader, 2048)
 	if err != nil {
@@ -38,9 +45,11 @@ func newGatewayPassVerifier(t *testing.T) (*gateway.Verifier, *rsa.PrivateKey, t
 	}))
 	t.Cleanup(server.Close)
 	now := time.Date(2027, 1, 1, 12, 0, 0, 0, time.UTC)
-	verifier := gateway.NewVerifier(func(gateway.Settings) string { return server.URL }, server.Client(), func() time.Time { return now })
+	clock := &gatewayTestClock{}
+	clock.unix.Store(now.Unix())
+	verifier := gateway.NewVerifier(func(gateway.Settings) string { return server.URL }, server.Client(), clock.now)
 	t.Cleanup(verifier.Close)
-	return verifier, key, now
+	return verifier, key, now, clock
 }
 
 func signGatewayPass(t *testing.T, key *rsa.PrivateKey, now time.Time) string {
@@ -73,7 +82,7 @@ func saveTestGatewayRule(t *testing.T, store *netaccess.Store, mode string, netw
 }
 
 func TestNetworkAccessGatewayMiddleware(t *testing.T) {
-	verifier, key, now := newGatewayPassVerifier(t)
+	verifier, key, now, _ := newGatewayPassVerifier(t)
 	pass := signGatewayPass(t, key, now)
 	var store *netaccess.Store
 	var follower *netaccess.Follower
@@ -163,7 +172,7 @@ func TestNetworkAccessGatewayMiddleware(t *testing.T) {
 }
 
 func TestNetworkAccessGatewayWatchAndEnvironmentOff(t *testing.T) {
-	verifier, key, now := newGatewayPassVerifier(t)
+	verifier, key, now, _ := newGatewayPassVerifier(t)
 	pass := signGatewayPass(t, key, now)
 	for _, tt := range []struct {
 		name string
@@ -218,4 +227,37 @@ func TestNetworkAccessGatewayWatchAndEnvironmentOff(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestEventStreamKeepsToItsGatewayPass(t *testing.T) {
+	verifier, key, now, clock := newGatewayPassVerifier(t)
+	pass := signGatewayPass(t, key, now)
+	pool := testdb.Open(t)
+	store := netaccess.NewStore(pool, nil)
+	saveTestGatewayRule(t, store, "off", nil, "on")
+	follower := netaccess.NewFollower(store, nil)
+	if err := follower.Refresh(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	app, _ := newAppWithPool(t, pool, func(d *httpapi.Deps) {
+		d.NetworkAccess = follower
+		d.NetworkGateway = verifier
+		d.EventHeartbeat = 25 * time.Millisecond
+		d.EventMaxLifetime = 5 * time.Second
+	})
+	base := eventServer(t, app)
+	_, msgs := openEvents(t, base, eventHeader("Authorization", "Bearer "+adminToken, "Cf-Access-Jwt-Assertion", pass))
+	nextSSE(t, msgs) // retry
+	nextSSE(t, msgs) // connected
+
+	clock.add(91 * time.Minute)
+	select {
+	case m, ok := <-msgs:
+		if !ok {
+			return
+		}
+		t.Fatalf("stream sent %+v after the pass expired", m)
+	case <-time.After(2 * time.Second):
+	}
+	t.Fatal("stream stayed open after the pass it opened with expired")
 }

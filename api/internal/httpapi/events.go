@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/url"
 	"strings"
 	"time"
@@ -81,6 +82,12 @@ func registerEventStreamRoute(app *fiber.App, d Deps, secureCookie bool) {
 		trustedProxies := d.TrustedProxies
 		networkAddress := sitecache.ClientIP(c, d.TrustedProxies)
 		networkBearer := networkBearerEligible(c)
+		networkGateway := d.NetworkGateway
+		gatewayPasses := map[string][]string{
+			"cloudflare_access": sitecache.GatewayPassValues(c, "cloudflare_access"),
+			"google_iap":        sitecache.GatewayPassValues(c, "google_iap"),
+		}
+		streamContext := context.WithoutCancel(c.Context())
 		heartbeatInterval := d.EventHeartbeat
 		if heartbeatInterval <= 0 {
 			heartbeatInterval = defaultEventHeartbeat
@@ -119,7 +126,14 @@ func registerEventStreamRoute(app *fiber.App, d Deps, secureCookie bool) {
 				case <-heartbeat.C:
 					if networkFollower != nil && !networkOff {
 						rule, ready := networkFollower.Current()
-						if !ready || rule.Mode == "on" && !sitecache.CheckNetwork(networkAddress, trustedProxies, networkBearer, rule).Allowed {
+						if !ready {
+							return
+						}
+						decision := sitecache.CheckNetworkAndGateway(streamContext, networkAddress, trustedProxies, networkBearer, rule, networkGateway, gatewayPasses[rule.Gateway.Provider])
+						if !decision.Allowed() {
+							if decision.Refusal == "gateway" {
+								slog.DebugContext(streamContext, "sign-in gateway pass no longer admits the event stream", "event", "netaccess.gateway_stream_closed", "reason", decision.Gateway.Reason)
+							}
 							return
 						}
 					}
