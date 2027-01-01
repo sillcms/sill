@@ -97,7 +97,7 @@ func setup(cfg Config, stdout io.Writer) (func(context.Context) error, *Monitor,
 			return nil, nil, errLogsExporter
 		}
 		logProvider := otellog.NewLoggerProvider(
-			otellog.WithProcessor(otellog.NewBatchProcessor(&statusLogExporter{exporter: exporter, status: &monitor.logs, watcher: watcher})),
+			otellog.WithProcessor(otellog.NewBatchProcessor(&statusLogExporter{exporter: exporter, status: monitor.logs.Load(), watcher: watcher})),
 			otellog.WithResource(otelResource),
 		)
 
@@ -105,7 +105,7 @@ func setup(cfg Config, stdout io.Writer) (func(context.Context) error, *Monitor,
 		if err != nil {
 			return nil, nil, errLogsExporter
 		}
-		testProcessor := &captureProcessor{exporter: &statusLogExporter{exporter: testExporter, status: &monitor.logs, watcher: testWatcher}}
+		testProcessor := &captureProcessor{exporter: &statusLogExporter{exporter: testExporter, status: monitor.logs.Load(), watcher: testWatcher}}
 		testProvider := otellog.NewLoggerProvider(
 			otellog.WithProcessor(testProcessor),
 			otellog.WithResource(otelResource),
@@ -129,7 +129,7 @@ func setup(cfg Config, stdout io.Writer) (func(context.Context) error, *Monitor,
 			return nil, nil, errMetricsExporter
 		}
 		meterProvider := sdkmetric.NewMeterProvider(
-			sdkmetric.WithReader(sdkmetric.NewPeriodicReader(&statusMetricExporter{exporter: exporter, status: &monitor.metrics, watcher: watcher})),
+			sdkmetric.WithReader(sdkmetric.NewPeriodicReader(&statusMetricExporter{exporter: exporter, status: monitor.metrics.Load(), watcher: watcher})),
 			sdkmetric.WithResource(otelResource),
 		)
 		monitor.metricState.Store(&metricExportState{provider: meterProvider})

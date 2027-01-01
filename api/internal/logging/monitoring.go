@@ -64,8 +64,10 @@ var (
 
 // Monitor keeps the status of this server's log and metrics exports.
 type Monitor struct {
-	logs    signalStatus
-	metrics signalStatus
+	// Every connection has its own status, so the last answer of a service that
+	// is being closed never shows as the next one's.
+	logs    atomic.Pointer[signalStatus]
+	metrics atomic.Pointer[signalStatus]
 	test    atomic.Pointer[monitorTest]
 
 	logState    atomic.Pointer[logExportState]
@@ -77,10 +79,10 @@ type Monitor struct {
 }
 
 func newMonitor() *Monitor {
-	return &Monitor{
-		logs:    signalStatus{name: "logs", on: otlpLogsEndpointConfigured(), host: otlHost("LOGS")},
-		metrics: signalStatus{name: "metrics", on: otlpMetricsEndpointConfigured(), host: otlHost("METRICS")},
-	}
+	m := &Monitor{}
+	m.logs.Store(&signalStatus{name: "logs", on: otlpLogsEndpointConfigured(), host: otlHost("LOGS")})
+	m.metrics.Store(&signalStatus{name: "metrics", on: otlpMetricsEndpointConfigured(), host: otlHost("METRICS")})
+	return m
 }
 
 func otlHost(signal string) string {
@@ -103,14 +105,17 @@ func (m *Monitor) Status() MonitoringStatus {
 	if m == nil {
 		return MonitoringStatus{}
 	}
-	return MonitoringStatus{Logs: m.logs.snapshot(), Metrics: m.metrics.snapshot()}
+	return MonitoringStatus{Logs: m.logs.Load().snapshot(), Metrics: m.metrics.Load().snapshot()}
 }
 
 // TestLog sends one log record through the monitoring test exporter. It waits
 // for the service's answer, for ten seconds at most.
 func (m *Monitor) TestLog(ctx context.Context) (MonitoringTestResult, error) {
+	if m == nil {
+		return MonitoringTestResult{}, ErrMonitoringLogsOff
+	}
 	test := m.test.Load()
-	if m == nil || test == nil {
+	if test == nil {
 		return MonitoringTestResult{}, ErrMonitoringLogsOff
 	}
 	if !test.mu.TryLock() {
@@ -240,19 +245,6 @@ func (s *signalStatus) snapshot() SignalStatus {
 		out.LastFailedAt = &at
 	}
 	return out
-}
-
-func (s *signalStatus) configure(on bool, host string) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.on = on
-	if !on {
-		host = ""
-	}
-	s.host = host
-	s.lastAccepted = time.Time{}
-	s.lastFailed = time.Time{}
-	s.failure = ""
 }
 
 type statusLogExporter struct {

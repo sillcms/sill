@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/pem"
+	"errors"
 	"io"
 	"log/slog"
 	"net/http"
@@ -585,5 +586,97 @@ func TestStoredConnectionCheckDoesNotFollowARedirect(t *testing.T) {
 	}
 	if got := targetCalls.Load(); got != 0 {
 		t.Fatalf("redirect target calls = %d, want none", got)
+	}
+}
+
+func TestSwapKeepsTheOldServicesLastAnswerOutOfTheNewStatus(t *testing.T) {
+	refused := make(chan struct{}, 4)
+	old := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		refused <- struct{}{}
+		w.WriteHeader(http.StatusUnauthorized)
+	}))
+	defer old.Close()
+	receiver := &otlLogReceiver{}
+	next := httptest.NewServer(http.HandlerFunc(receiver.serve))
+	defer next.Close()
+
+	for name, target := range map[string]*ExporterConfig{
+		"replaced": {Address: next.URL, HeaderName: "x-api-key", Key: Secret("new-key"), Logs: true, Transport: http.DefaultTransport},
+		"off":      nil,
+	} {
+		t.Run(name, func(t *testing.T) {
+			shutdown, monitor := swapTestSetup(t)
+			defer func() { _ = shutdown(context.Background()) }()
+			if err := monitor.Swap(context.Background(), &ExporterConfig{
+				Address: old.URL, HeaderName: "x-api-key", Key: Secret("old-key"), Logs: true, Transport: http.DefaultTransport,
+			}); err != nil {
+				t.Fatal(err)
+			}
+			slog.Info("sent to the old service while it closes")
+			if err := monitor.Swap(context.Background(), target); err != nil {
+				t.Fatal(err)
+			}
+			select {
+			case <-refused:
+			default:
+				t.Fatal("the old service got no last export, so this test proves nothing")
+			}
+			if status := monitor.Status().Logs; status.Failure != "" || status.LastFailedAt != nil {
+				t.Fatalf("status = %+v, want nothing from the old service", status)
+			}
+		})
+	}
+}
+
+func TestASwapDuringRegistrationLeavesTheNewMeterProvider(t *testing.T) {
+	collector := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) }))
+	defer collector.Close()
+	shutdown, monitor := swapTestSetup(t)
+	defer func() { _ = shutdown(context.Background()) }()
+
+	registering, release := make(chan struct{}), make(chan struct{})
+	var registration atomic.Bool
+	var mu sync.Mutex
+	var last metric.MeterProvider
+	registered := make(chan error, 1)
+	go func() {
+		registered <- monitor.OnMeterProvider(func(provider metric.MeterProvider) error {
+			if registration.CompareAndSwap(false, true) {
+				close(registering)
+				<-release
+			}
+			mu.Lock()
+			defer mu.Unlock()
+			last = provider
+			return nil
+		})
+	}()
+	<-registering
+	swapped := make(chan error, 1)
+	go func() {
+		swapped <- monitor.Swap(context.Background(), &ExporterConfig{
+			Address: collector.URL, HeaderName: "x-api-key", Key: Secret("key"), Metrics: true, Transport: http.DefaultTransport,
+		})
+	}()
+	select {
+	case err := <-swapped:
+		swapped <- err
+	case <-time.After(200 * time.Millisecond):
+	}
+	close(release)
+	if err := errors.Join(<-registered, <-swapped); err != nil {
+		t.Fatal(err)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if last != monitor.meterProvider() {
+		t.Fatalf("the follower ended on %T, want the provider that runs now", last)
+	}
+}
+
+func TestANilMonitorSendsNoTestLog(t *testing.T) {
+	var monitor *Monitor
+	if _, err := monitor.TestLog(context.Background()); !errors.Is(err, ErrMonitoringLogsOff) {
+		t.Fatalf("error = %v, want %v", err, ErrMonitoringLogsOff)
 	}
 }

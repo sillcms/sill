@@ -123,17 +123,18 @@ func (m *Monitor) OnMeterProvider(follow func(metric.MeterProvider) error) error
 		return nil
 	}
 	m.metricListenersMu.Lock()
+	defer m.metricListenersMu.Unlock()
 	m.metricListeners = append(m.metricListeners, follow)
-	m.metricListenersMu.Unlock()
 	return follow(m.meterProvider())
 }
 
+// tellMeterProvider keeps the lock while it calls, so a registration that runs
+// at the same time can't leave its follower on the previous provider.
 func (m *Monitor) tellMeterProvider(provider metric.MeterProvider) error {
 	m.metricListenersMu.Lock()
-	listeners := append([]func(metric.MeterProvider) error{}, m.metricListeners...)
-	m.metricListenersMu.Unlock()
+	defer m.metricListenersMu.Unlock()
 	var errs []error
-	for _, follow := range listeners {
+	for _, follow := range m.metricListeners {
 		errs = append(errs, follow(provider))
 	}
 	return errors.Join(errs...)
@@ -148,21 +149,22 @@ func (m *Monitor) Swap(ctx context.Context, config *ExporterConfig) error {
 	}
 	var logState *logExportState
 	var metricState *metricExportState
-	host := ""
+	logs, metrics := &signalStatus{name: "logs"}, &signalStatus{name: "metrics"}
 	if config != nil {
 		parsed, err := url.Parse(config.Address)
 		if err != nil || parsed.Host == "" {
 			return errors.New("monitoring connection address is invalid")
 		}
-		host = parsed.Host
 		if config.Logs {
-			logState, err = m.newStoredLogState(ctx, config)
+			logs.on, logs.host = true, parsed.Host
+			logState, err = m.newStoredLogState(ctx, config, logs)
 			if err != nil {
 				return err
 			}
 		}
 		if config.Metrics {
-			metricState, err = m.newStoredMetricState(ctx, config)
+			metrics.on, metrics.host = true, parsed.Host
+			metricState, err = m.newStoredMetricState(ctx, config, metrics)
 			if err != nil {
 				if logState != nil {
 					_ = shutdownLogState(context.WithoutCancel(ctx), logState)
@@ -179,8 +181,8 @@ func (m *Monitor) Swap(ctx context.Context, config *ExporterConfig) error {
 		m.test.Store(logState.test)
 	}
 	oldMetric := m.metricState.Swap(metricState)
-	m.logs.configure(config != nil && config.Logs, host)
-	m.metrics.configure(config != nil && config.Metrics, host)
+	m.logs.Store(logs)
+	m.metrics.Store(metrics)
 	provider := m.meterProvider()
 	otel.SetMeterProvider(provider)
 	followErr := m.tellMeterProvider(provider)
@@ -304,7 +306,7 @@ func shutdownMetricState(ctx context.Context, state *metricExportState) error {
 	return state.provider.Shutdown(ctx)
 }
 
-func (m *Monitor) newStoredLogState(ctx context.Context, config *ExporterConfig) (*logExportState, error) {
+func (m *Monitor) newStoredLogState(ctx context.Context, config *ExporterConfig, status *signalStatus) (*logExportState, error) {
 	client, watcher := newStoredOTLPHTTPClient(config.Transport, logsPartialSuccess)
 	endpoint := strings.TrimSuffix(config.Address, "/") + "/v1/logs"
 	headers := map[string]string{config.HeaderName: string(config.Key)}
@@ -319,7 +321,7 @@ func (m *Monitor) newStoredLogState(ctx context.Context, config *ExporterConfig)
 		return nil, err
 	}
 	provider := otellog.NewLoggerProvider(
-		otellog.WithProcessor(otellog.NewBatchProcessor(&statusLogExporter{exporter: exporter, status: &m.logs, watcher: watcher})),
+		otellog.WithProcessor(otellog.NewBatchProcessor(&statusLogExporter{exporter: exporter, status: status, watcher: watcher})),
 		otellog.WithResource(m.resource),
 	)
 
@@ -336,7 +338,7 @@ func (m *Monitor) newStoredLogState(ctx context.Context, config *ExporterConfig)
 		_ = provider.Shutdown(ctx)
 		return nil, err
 	}
-	testProcessor := &captureProcessor{exporter: &statusLogExporter{exporter: testExporter, status: &m.logs, watcher: testWatcher}}
+	testProcessor := &captureProcessor{exporter: &statusLogExporter{exporter: testExporter, status: status, watcher: testWatcher}}
 	testProvider := otellog.NewLoggerProvider(
 		otellog.WithProcessor(testProcessor),
 		otellog.WithResource(m.resource),
@@ -352,7 +354,7 @@ func (m *Monitor) newStoredLogState(ctx context.Context, config *ExporterConfig)
 	}, nil
 }
 
-func (m *Monitor) newStoredMetricState(ctx context.Context, config *ExporterConfig) (*metricExportState, error) {
+func (m *Monitor) newStoredMetricState(ctx context.Context, config *ExporterConfig, status *signalStatus) (*metricExportState, error) {
 	client, watcher := newStoredOTLPHTTPClient(config.Transport, metricsPartialSuccess)
 	endpoint := strings.TrimSuffix(config.Address, "/") + "/v1/metrics"
 	exporter, err := otlpmetrichttp.New(ctx,
@@ -366,7 +368,7 @@ func (m *Monitor) newStoredMetricState(ctx context.Context, config *ExporterConf
 		return nil, err
 	}
 	provider := sdkmetric.NewMeterProvider(
-		sdkmetric.WithReader(sdkmetric.NewPeriodicReader(&statusMetricExporter{exporter: exporter, status: &m.metrics, watcher: watcher})),
+		sdkmetric.WithReader(sdkmetric.NewPeriodicReader(&statusMetricExporter{exporter: exporter, status: status, watcher: watcher})),
 		sdkmetric.WithResource(m.resource),
 	)
 	return &metricExportState{provider: provider}, nil
