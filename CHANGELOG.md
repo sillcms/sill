@@ -95,6 +95,11 @@ API compatibility follows [docs/api/versioning.md](docs/api/versioning.md): addi
 - **More metrics:** beside the front door, Sill exports API request times, publish runs, deploy hooks, mail, jobs, the job queue and the database pool. Labels hold no path, address, email or user id. See the [list of metrics](docs/guides/logging.md#opentelemetry-export).
 - **Guide for observability tools:** what to enter for Grafana Cloud, groundcover, Datadog, Splunk and Better Stack, and how to run an OpenTelemetry Collector where a service needs one. None was tried with a real account yet. See [Send logs and metrics to a monitoring service](docs/guides/monitoring-services.md).
 - **Grafana dashboard and alert rules:** two files to import, for API errors and response times, the page cache, publishes, mail, jobs and database connections. The new counter `cms.jobs.discarded` counts jobs that were given up. See [Grafana dashboard and alerts](docs/guides/monitoring-services.md#grafana-dashboard-and-alerts).
+- **Allowed networks for the admin:** on **Security**, an administrator lists the addresses, such as your company VPN's, from which the admin, its sign-in page, API tokens, MCP and connecting apps may be used. **Watch only** shows who would have been blocked before anyone is. The public site, comments and preview links stay open. Sill refuses a list without your own address, and goes back to the rule from before when nobody confirms within 10 minutes. `ADMIN_NETWORK_ACCESS=off` is the way back in. See [Allow only your company's addresses](docs/guides/secure-the-admin.md#allow-only-your-companys-addresses).
+- **Company sign-in gateway:** Sill can require the signed pass that Cloudflare Access or Google Identity-Aware Proxy puts on each request, so nobody reaches the admin around the gateway. **Check my request** tests your own pass before **Turn on** is offered. It is tested with made-up passes and not yet with a real account. See [Require your company's sign-in gateway](docs/guides/secure-the-admin.md#require-your-companys-sign-in-gateway).
+- **Network rules in code:** the allowed networks and the gateway can come from a JSON or YAML file, or from Terraform, with `ADMIN_NETWORK_ACCESS_FILE` or `ADMIN_NETWORK_ACCESS`. The admin then shows the rule and can't change it. See [Keep the allowed networks in code](docs/guides/secure-the-admin.md#keep-the-allowed-networks-in-code).
+- **Guide for a secure admin:** sign-in settings, a VPN, a private address and a company gateway, in [Secure sign-in and the admin](docs/guides/secure-the-admin.md). **Security** links to it.
+- **Fewer request records:** `LOG_REQUESTS=problems` writes only requests that failed or took a second or longer. Metrics still count every request.
 
 ### Changed
 
@@ -185,6 +190,10 @@ API compatibility follows [docs/api/versioning.md](docs/api/versioning.md): addi
 - The page cache status names who cleared the cache only to callers with `users:manage` or `entries:read`, and gives the email address only with `users:manage`.
 - The API refuses to start when `BACKUP_DIR` or `EXPORT_DIR` leads into or through a publicly served directory (`MEDIA_DIR` on local disk, `STATIC_OUTPUT_DIR`, `WEB_DIR`), also over a symlink or in other letter case. It also stops when it can't tell where one of these directories is, such as a link to a missing target, even for a `STATIC_OUTPUT_DIR` or `WEB_DIR` that is not in use. The message names the setting. The `sill wordpress` commands check `EXPORT_DIR` too; other `sill` commands don't check these directories.
 - Migration 171 adds an index to the login history, so the daily cleanup and the archive can find old rows without reading the whole table. Sign-ins wait while it is built, which can take a moment on a large table.
+- Exported logs and metrics name the server they come from with `service.instance.id`, so two servers no longer look like one. The id changes at each start unless `OTEL_RESOURCE_ATTRIBUTES` sets one.
+- Exports to a monitoring service are compressed with gzip. `OTEL_EXPORTER_OTLP_COMPRESSION=none` turns that off for the connection in the server's environment, and Sill warns about a value it doesn't know.
+- While the site is static, the entry editor says that drafts can't be previewed and hides the preview buttons.
+- The dialogs that connect a host or replace its key name each site's address, and say that Sill doesn't end the old key.
 
 ### Removed
 
@@ -268,6 +277,10 @@ API compatibility follows [docs/api/versioning.md](docs/api/versioning.md): addi
 - A visitor's request gets its page, headers and error page from one static build, also when that build is taken out of service at that moment.
 - A monitoring service that refuses the data, or sends stray bytes after its answer, no longer makes Sill log and send the same line again without end. A failed export gives one warning on standard output.
 - When logging can't start, the server names the settings to check and exits with code 1 instead of crashing.
+- **Run again** shows as waiting in the publish status until it starts.
+- Pressing Tab quickly no longer leaves an open dialog.
+- After **Are you still there?**, the cursor goes back to the field you were typing in.
+- The entry editor's top bar fits at every window width. Until now its buttons ran out of smaller windows, and on a phone it covered the text toolbar after scrolling.
 
 ### Security
 
