@@ -26,7 +26,8 @@ Upgrade note: set `SESSION_ENCRYPTION_KEY` before deploying this version, or the
 | `ADMIN_SEARCH_RATE` | `120` | Admin search requests per signed-in user per minute; `0` means unlimited. Counted per API instance |
 | `ENTRY_SAVE_RATE` | `120` | Entry creates, duplicates, saves and autosaves, and calls of MCP tools that write, per signed-in user per minute (the editor autosaves at most every 2 seconds); `0` means unlimited. Counted per API instance |
 | `TOKEN_MAX_LIFETIME` | empty | Maximum API token lifetime (Go duration, at least `1s`, e.g. `720h`). New tokens without an expiry or with a later one get expiry capped to it, and tokens older than it stop authenticating; empty turns it off |
-| `TRUSTED_PROXIES` | empty | Comma-separated proxy CIDRs whose `X-Forwarded-For` values are trusted for public API rate limiting; empty trusts none |
+| `ADMIN_NETWORK_ACCESS` | empty | `off` keeps the stored allowed-network rule editable but does not apply it to admin, sign-in, MCP or OAuth requests, for recovery from a wrong rule. Any other non-empty value refuses startup |
+| `TRUSTED_PROXIES` | empty | Comma-separated proxy CIDRs whose `X-Forwarded-For` values are trusted when the server reads the caller address for rate limits and allowed networks; empty trusts none |
 | `PAGE_CACHE` | `memory` | Page cache driver: `memory`, `redis` or `off`. `redis` shares one cache between API instances |
 | `PAGE_CACHE_MAX_MB` | `256` | Memory cache byte bound per instance; ignored by `redis`, whose `maxmemory` setting bounds it |
 | `PAGE_CACHE_REDIS_URL` | empty | `redis://` or `rediss://` URL of the Redis or Valkey server; required when `PAGE_CACHE=redis` |
