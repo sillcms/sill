@@ -1,6 +1,7 @@
 package oneadmin
 
 import (
+	"context"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -8,7 +9,42 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
+
+func TestMediaProxyBoundsTheFrontDoorDial(t *testing.T) {
+	before := mediaFrontDoorDialer.Timeout
+	mediaFrontDoorDialer.Timeout = 50 * time.Millisecond
+	t.Cleanup(func() { mediaFrontDoorDialer.Timeout = before })
+	handler := NewHandler(Config{SiteOrigin: "http://192.0.2.1:81"})
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	type result struct {
+		elapsed time.Duration
+		code    int
+	}
+	done := make(chan result, 1)
+	go func() {
+		start := time.Now()
+		res := httptest.NewRecorder()
+		handler.ServeHTTP(res, httptest.NewRequest(http.MethodGet, "/media/photo.png", nil).WithContext(ctx))
+		done <- result{elapsed: time.Since(start), code: res.Code}
+	}()
+
+	select {
+	case got := <-done:
+		if got.elapsed > 450*time.Millisecond {
+			t.Errorf("dial answer took %s, want the shortened dial limit, not the caller's cancellation", got.elapsed)
+		}
+		if got.code != http.StatusBadGateway {
+			t.Errorf("status = %d, want 502", got.code)
+		}
+	case <-time.After(500 * time.Millisecond):
+		cancel()
+		<-done
+		t.Fatal("an unreachable front door held the request past its dial limit")
+	}
+}
 
 func TestUnknownNonFilePathFallsBackToIndexWithoutCache(t *testing.T) {
 	root := t.TempDir()

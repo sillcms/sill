@@ -41,7 +41,7 @@ func writePagesBuild(t *testing.T, outputDir, buildName string, files map[string
 func successfulWrangler(t *testing.T, dir, redirectsLog string) string {
 	t.Helper()
 	return writeFakeWrangler(t, dir, `
-if [ -f "$3/_redirects" ]; then cat "$3/_redirects" >> `+redirectsLog+`; fi
+if [ -f "$3/_redirects" ]; then cat "$3/_redirects" >> `+staticShellQuote(redirectsLog)+`; fi
 printf '%s\n' '{"type":"pages-deploy","version":1,"pages_project":"site-one","deployment_id":"d1","url":"https://d1.site-one.pages.dev"}' >> "$WRANGLER_OUTPUT_FILE_PATH"
 `)
 }
@@ -149,9 +149,9 @@ func TestRealWranglerUploadsRemovedPageRulesToTheCloudflareStandIn(t *testing.T)
 func countingWrangler(t *testing.T, dir, copiesDir string) string {
 	t.Helper()
 	return writeFakeWrangler(t, dir, `
-n=$(ls `+copiesDir+` 2>/dev/null | wc -l | tr -d ' ')
+n=$(ls `+staticShellQuote(copiesDir)+` 2>/dev/null | wc -l | tr -d ' ')
 n=$((n + 1))
-if [ -f "$3/_redirects" ]; then cp "$3/_redirects" `+copiesDir+`/$n; fi
+if [ -f "$3/_redirects" ]; then cp "$3/_redirects" `+staticShellQuote(copiesDir)+`/$n; fi
 printf '%s\n' '{"type":"pages-deploy","version":1,"pages_project":"site-one","deployment_id":"d1","url":"https://d1.site-one.pages.dev"}' >> "$WRANGLER_OUTPUT_FILE_PATH"
 `)
 }
@@ -229,14 +229,14 @@ func TestAFailedUploadLeavesTheLastSuccessfulFileListInCharge(t *testing.T) {
 	countFile := filepath.Join(logDir, "count")
 	wrangler := writeFakeWrangler(t, logDir, `
 n=0
-if [ -f `+countFile+` ]; then n=$(cat `+countFile+`); fi
+if [ -f `+staticShellQuote(countFile)+` ]; then n=$(cat `+staticShellQuote(countFile)+`); fi
 n=$((n + 1))
-printf '%s' "$n" > `+countFile+`
+printf '%s' "$n" > `+staticShellQuote(countFile)+`
 if [ "$n" = 2 ]; then
   printf '%s\n' '{"type":"command-failed","version":1,"message":"upload failed"}' >> "$WRANGLER_OUTPUT_FILE_PATH"
   exit 1
 fi
-if [ -f "$3/_redirects" ]; then cp "$3/_redirects" `+copiesDir+`/$n; fi
+if [ -f "$3/_redirects" ]; then cp "$3/_redirects" `+staticShellQuote(copiesDir)+`/$n; fi
 printf '%s\n' '{"type":"pages-deploy","version":1,"pages_project":"site-one","deployment_id":"d1","url":"https://d1.site-one.pages.dev"}' >> "$WRANGLER_OUTPUT_FILE_PATH"
 `)
 	files := map[string]string{"index.html": "<h1>home</h1>", "gone/index.html": "<h1>gone</h1>", "_redirects": ""}
@@ -273,7 +273,7 @@ func lastUploadedRedirects(t *testing.T, outputDir string, builds ...map[string]
 	logDir := t.TempDir()
 	last := filepath.Join(logDir, "last")
 	publisher := pagesTestPublisher(outputDir, t.TempDir(), writeFakeWrangler(t, logDir, `
-cp "$3/_redirects" `+last+`
+cp "$3/_redirects" `+staticShellQuote(last)+`
 printf '%s\n' '{"type":"pages-deploy","version":1,"pages_project":"site-one","deployment_id":"d1","url":"https://d1.site-one.pages.dev"}' >> "$WRANGLER_OUTPUT_FILE_PATH"
 `))
 	for i, files := range builds {
@@ -322,7 +322,7 @@ func TestTheUploadCopyLeavesTheBuildAndTheOutputFolderAlone(t *testing.T) {
 	logDir := t.TempDir()
 	seen := filepath.Join(logDir, "seen")
 	publisher := pagesTestPublisher(outputDir, t.TempDir(), writeFakeWrangler(t, logDir, `
-cat "$3/shared.txt" > `+seen+` 2>/dev/null || true
+cat "$3/shared.txt" > `+staticShellQuote(seen)+` 2>/dev/null || true
 printf '%s\n' '{"type":"pages-deploy","version":1,"pages_project":"site-one","deployment_id":"d1","url":"https://d1.site-one.pages.dev"}' >> "$WRANGLER_OUTPUT_FILE_PATH"
 `))
 	if err := publisher.Publish(t.Context(), deploy.PublishEvent{Reason: "manual"}); err != nil {

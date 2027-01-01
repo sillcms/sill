@@ -18,7 +18,7 @@ func TestMigration157ListsPhoneLinks(t *testing.T) {
 	pool := testdb.Open(t)
 	ctx := t.Context()
 	t.Cleanup(func() {
-		forget(t, pool, 154, 157)
+		forget(t, pool, 154, 157, 164)
 		if err := db.Migrate(context.Background(), pool); err != nil {
 			t.Errorf("restore migrations: %v", err)
 		}

@@ -31,6 +31,13 @@ const adminCSP = "default-src 'none'; script-src 'self'; style-src 'self' 'unsaf
 // can shorten it.
 var mediaAnswerTimeout = 30 * time.Second
 
+// mediaDialTimeout is how long connecting to the site's front door may take.
+const mediaDialTimeout = 5 * time.Second
+
+// mediaFrontDoorDialer is the dialer of every media transport. Tests shorten
+// its timeout.
+var mediaFrontDoorDialer = &net.Dialer{Timeout: mediaDialTimeout}
+
 // mediaRequestHeaders are all the front door needs to answer for a file. The
 // session and headers that start other work there, such as a bot signature,
 // stay out.
@@ -73,9 +80,14 @@ func NewHandler(cfg Config) http.Handler {
 		siteTarget = &url.URL{}
 	}
 	mediaProxy := &httputil.ReverseProxy{
-		Transport: &http.Transport{ResponseHeaderTimeout: mediaAnswerTimeout, IdleConnTimeout: 90 * time.Second, DisableCompression: true},
+		Transport: &http.Transport{DialContext: mediaFrontDoorDialer.DialContext, ResponseHeaderTimeout: mediaAnswerTimeout, IdleConnTimeout: 90 * time.Second, DisableCompression: true},
 		Rewrite: func(r *httputil.ProxyRequest) {
 			r.SetURL(siteTarget)
+			r.Out.Body = http.NoBody
+			r.Out.GetBody = nil
+			r.Out.ContentLength = 0
+			r.Out.TransferEncoding = nil
+			r.Out.Trailer = nil
 			r.Out.Header = http.Header{}
 			for _, name := range mediaRequestHeaders {
 				if values, ok := r.In.Header[name]; ok {
@@ -97,7 +109,11 @@ func NewHandler(cfg Config) http.Handler {
 			http.NotFound(w, r)
 			return
 		}
-		if strings.HasPrefix(r.URL.Path, "/media/") && len(r.URL.Path) > len("/media/") {
+		if strings.HasPrefix(r.URL.Path, "/media/") {
+			if strings.Trim(strings.TrimPrefix(r.URL.Path, "/media/"), "/") == "" {
+				http.NotFound(w, r)
+				return
+			}
 			w.Header().Set("Content-Security-Policy", "default-src 'none'; sandbox")
 			if r.Method != http.MethodGet && r.Method != http.MethodHead {
 				http.NotFound(w, r)

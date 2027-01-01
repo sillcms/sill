@@ -21,7 +21,7 @@ func uploadOnce(t *testing.T, after http.HandlerFunc) (deploy.HostConnection, de
 	outputDir, logDir := t.TempDir(), t.TempDir()
 	writeCurrentBuild(t, outputDir, map[string]string{"index.html": "<h1>ok</h1>"})
 	uploaded := filepath.Join(logDir, "uploaded")
-	command := writeFakeWrangler(t, logDir, `touch `+uploaded+`
+	command := writeFakeWrangler(t, logDir, `touch `+staticShellQuote(uploaded)+`
 printf '%s\n' '{"type":"pages-deploy","version":1,"pages_project":"stored-site","deployment_id":"d1","url":"https://d1.stored-site.pages.dev"}' >> "$WRANGLER_OUTPUT_FILE_PATH"
 `)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

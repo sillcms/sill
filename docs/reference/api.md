@@ -772,8 +772,10 @@ an import that brings older dates along can add items to them. `cursor` with ano
 `GET /api/v1/admin/entries` returns each entry's `fields`, and takes a custom field as `sort`:
 
 ```sh
-curl -H "Authorization: Bearer $CMS_TOKEN" \
-  "http://localhost:8795/api/v1/admin/entries?type=event&sort=-fields.starts_on"
+printf 'Authorization: Bearer %s\n' "$CMS_TOKEN" |
+  curl -H @- \
+    "http://localhost:8795/api/v1/admin/entries?type=event&sort=-fields.starts_on"
+unset CMS_TOKEN
 ```
 
 - `sort=fields.<key>` sorts by a field the [content model](../guides/content-types.md) marks `sortable`, and a leading `-`

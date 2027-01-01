@@ -50,7 +50,7 @@ func TestAConnectionChangedBeforeTheUploadStartsStopsIt(t *testing.T) {
 			outputDir, logDir := t.TempDir(), t.TempDir()
 			writeCurrentBuild(t, outputDir, map[string]string{"index.html": "<h1>ok</h1>"})
 			tokenLog := filepath.Join(logDir, "token")
-			command := writeFakeWrangler(t, logDir, `printf '%s' "$CLOUDFLARE_API_TOKEN" > `+tokenLog+`
+			command := writeFakeWrangler(t, logDir, `printf '%s' "$CLOUDFLARE_API_TOKEN" > `+staticShellQuote(tokenLog)+`
 printf '%s\n' '{"type":"pages-deploy","version":1,"pages_project":"stored-site","deployment_id":"d1","url":"https://d1.stored-site.pages.dev"}' >> "$WRANGLER_OUTPUT_FILE_PATH"
 `)
 			connections, err := deploy.NewHostConnectionStore(pool, "test session encryption key")

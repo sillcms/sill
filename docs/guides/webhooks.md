@@ -43,9 +43,11 @@ secret and shows it once, so save it in the receiving service before you close t
 With the API:
 
 ```sh
-curl -X POST https://cms.example.com/api/v1/admin/webhooks \
-  -H "Authorization: Bearer $CMS_TOKEN" -H "Content-Type: application/json" \
-  -d '{"name":"Search index","url":"https://hooks.example.com/cms","events":["entry.published","entry.deleted"],"languages":["en"]}'
+printf 'Authorization: Bearer %s\n' "$CMS_TOKEN" |
+  curl -X POST https://cms.example.com/api/v1/admin/webhooks \
+    -H @- -H "Content-Type: application/json" \
+    -d '{"name":"Search index","url":"https://hooks.example.com/cms","events":["entry.published","entry.deleted"],"languages":["en"]}'
+unset CMS_TOKEN
 ```
 
 - `name` is optional, up to 100 characters.

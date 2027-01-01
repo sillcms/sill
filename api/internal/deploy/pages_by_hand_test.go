@@ -48,7 +48,7 @@ func newByHand(t *testing.T) *byHand {
 printf '<h1>ok</h1>' > "$ASTRO_OUT_DIR/index.html"
 `)
 	argsLog := filepath.Join(logDir, "args")
-	wrangler := writeFakeWrangler(t, logDir, `printf '%s\n' "$*" >> `+argsLog+`
+	wrangler := writeFakeWrangler(t, logDir, `printf '%s\n' "$*" >> `+staticShellQuote(argsLog)+`
 printf '%s\n' '{"type":"pages-deploy","version":1,"pages_project":"stored-site","deployment_id":"d1","url":"https://d1.stored-site.pages.dev"}' >> "$WRANGLER_OUTPUT_FILE_PATH"
 `)
 	connections, err := deploy.NewHostConnectionStore(pool, "test session encryption key")
