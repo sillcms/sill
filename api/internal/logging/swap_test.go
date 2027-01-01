@@ -5,7 +5,6 @@ import (
 	"context"
 	"encoding/pem"
 	"errors"
-	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -36,7 +35,7 @@ type otlLogReceiver struct {
 }
 
 func (r *otlLogReceiver) serve(w http.ResponseWriter, req *http.Request) {
-	body, err := io.ReadAll(req.Body)
+	body, err := readOTLPBody(req)
 	if err != nil {
 		w.WriteHeader(http.StatusBadRequest)
 		return
@@ -168,7 +167,7 @@ type otlMetricReceiver struct {
 }
 
 func (r *otlMetricReceiver) serve(w http.ResponseWriter, req *http.Request) {
-	body, err := io.ReadAll(req.Body)
+	body, err := readOTLPBody(req)
 	if err != nil {
 		w.WriteHeader(http.StatusBadRequest)
 		return
@@ -446,7 +445,7 @@ func TestConnectionCheckSendsOneTestLogAndOneEmptyMetricsExport(t *testing.T) {
 	var mu sync.Mutex
 	var calls []call
 	collector := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		body, err := io.ReadAll(r.Body)
+		body, err := readOTLPBody(r)
 		if err != nil {
 			w.WriteHeader(http.StatusBadRequest)
 			return

@@ -124,7 +124,11 @@ func setup(cfg Config, stdout io.Writer) (func(context.Context) error, *Monitor,
 	}
 	if otlpMetricsEndpointConfigured() {
 		client, watcher := newOTLPHTTPClient("METRICS", metricsPartialSuccess)
-		exporter, err := otlpmetrichttp.New(context.Background(), otlpmetrichttp.WithHTTPClient(client))
+		compression := otlpmetrichttp.NoCompression
+		if otlGzip("METRICS") {
+			compression = otlpmetrichttp.GzipCompression
+		}
+		exporter, err := otlpmetrichttp.New(context.Background(), otlpmetrichttp.WithHTTPClient(client), otlpmetrichttp.WithCompression(compression))
 		if err != nil {
 			return nil, nil, errMetricsExporter
 		}

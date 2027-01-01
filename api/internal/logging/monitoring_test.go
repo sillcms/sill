@@ -5,7 +5,6 @@ import (
 	"context"
 	"encoding/pem"
 	"errors"
-	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -144,7 +143,11 @@ func TestMonitoringTestLogSuccessAfterFailure(t *testing.T) {
 	answer.Store(http.StatusInternalServerError)
 	var requests [][]byte
 	collector := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		body, _ := io.ReadAll(r.Body)
+		body, err := readOTLPBody(r)
+		if err != nil {
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
 		requests = append(requests, body)
 		w.WriteHeader(int(answer.Load()))
 	}))
