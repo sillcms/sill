@@ -196,3 +196,31 @@ func TestCounterGroupsIPv6ByNetwork(t *testing.T) {
 		t.Fatalf("counts = %v, want %v", got, want)
 	}
 }
+
+func TestCounterKeepsNetworkAndGatewayAttemptsApart(t *testing.T) {
+	pool := testdb.Open(t)
+	if _, err := netaccess.NewStore(pool, nil).Save(t.Context(), "watch", nil, uuid.Nil, uuid.Nil, "192.0.2.1", nil); err != nil {
+		t.Fatal(err)
+	}
+	c := netaccess.NewCounter(pool)
+	at := time.Now().UTC()
+	c.Record(netaccess.Attempt{Address: "198.51.100.9", Kind: "admin", At: at, Blocked: true, Reason: "network"})
+	c.Record(netaccess.Attempt{Address: "198.51.100.9", Kind: "admin", At: at, Blocked: true, Reason: "gateway"})
+	if err := c.Flush(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	rows, err := netaccess.NewStore(pool, nil).ListAttempts(t.Context(), 50, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rows) != 2 {
+		t.Fatalf("rows = %+v, want network and gateway rows", rows)
+	}
+	got := map[string]int64{}
+	for _, row := range rows {
+		got[row.Reason] = row.Count
+	}
+	if got["network"] != 1 || got["gateway"] != 1 {
+		t.Fatalf("counts by reason = %v, want one each", got)
+	}
+}

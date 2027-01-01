@@ -49,15 +49,31 @@ func NewStore(pool *pgxpool.Pool, now func() time.Time) *Store {
 	return &Store{pool: pool, now: now}
 }
 
-const stateColumns = `mode, networks, version, confirm_by, former`
+const stateColumns = `mode, networks, gateway, version, confirm_by, former`
 
 func scanState(row pgx.Row) (State, error) {
 	var s State
-	err := row.Scan(&s.Mode, &s.Networks, &s.Version, &s.ConfirmBy, &s.Former)
+	err := row.Scan(&s.Mode, &s.Networks, &s.Gateway, &s.Version, &s.ConfirmBy, &s.Former)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return State{Rule: Rule{Mode: "off", Networks: []Network{}}}, nil
+		return State{Rule: Rule{Mode: "off", Networks: []Network{}, Gateway: Gateway{Mode: "off"}}}, nil
 	}
-	return s, err
+	return normalizeState(s), err
+}
+
+func normalizeState(s State) State {
+	s.Rule = normalizeRule(s.Rule)
+	if s.Former != nil {
+		former := normalizeRule(*s.Former)
+		s.Former = &former
+	}
+	return s
+}
+
+func normalizeRule(rule Rule) Rule {
+	if rule.Gateway.Mode == "" {
+		rule.Gateway.Mode = "off"
+	}
+	return rule
 }
 
 func (s *Store) Read(ctx context.Context) (State, error) {
@@ -74,21 +90,41 @@ func (s *Store) ReadSettled(ctx context.Context) (State, error) {
 	return state.Settled(s.now()), nil
 }
 
-// Save stores a rule. Turning it on starts the wait for a confirmation.
+// Save stores a rule. Turning it on starts the wait for a confirmation. The
+// stored gateway stays as it is.
 func (s *Store) Save(ctx context.Context, mode string, inputs []NetworkInput, version, actor uuid.UUID, address string, trusted []netip.Prefix) (State, error) {
-	return s.save(ctx, mode, inputs, version, actor, address, trusted, true)
+	return s.save(ctx, mode, inputs, nil, version, actor, address, trusted, true)
+}
+
+// SaveWithGateway stores networks and gateway as one rule. A nil gateway keeps
+// the stored one.
+func (s *Store) SaveWithGateway(ctx context.Context, mode string, inputs []NetworkInput, gateway *Gateway, version, actor uuid.UUID, address string, trusted []netip.Prefix) (State, error) {
+	return s.save(ctx, mode, inputs, gateway, version, actor, address, trusted, true)
 }
 
 // SaveUnapplied stores a rule on a server that applies none. Nobody tries the
 // rule out there, so it stays without a confirmation.
 func (s *Store) SaveUnapplied(ctx context.Context, mode string, inputs []NetworkInput, version, actor uuid.UUID, address string, trusted []netip.Prefix) (State, error) {
-	return s.save(ctx, mode, inputs, version, actor, address, trusted, false)
+	return s.save(ctx, mode, inputs, nil, version, actor, address, trusted, false)
 }
 
-func (s *Store) save(ctx context.Context, mode string, inputs []NetworkInput, version, actor uuid.UUID, address string, trusted []netip.Prefix, wait bool) (State, error) {
+// SaveUnappliedWithGateway is SaveWithGateway on a server that applies none.
+func (s *Store) SaveUnappliedWithGateway(ctx context.Context, mode string, inputs []NetworkInput, gateway *Gateway, version, actor uuid.UUID, address string, trusted []netip.Prefix) (State, error) {
+	return s.save(ctx, mode, inputs, gateway, version, actor, address, trusted, false)
+}
+
+func (s *Store) save(ctx context.Context, mode string, inputs []NetworkInput, gateway *Gateway, version, actor uuid.UUID, address string, trusted []netip.Prefix, wait bool) (State, error) {
 	rule, err := Validate(mode, inputs, trusted)
 	if err != nil {
 		return State{}, err
+	}
+	var checkedGateway *Gateway
+	if gateway != nil {
+		valid, err := ValidateGateway(*gateway)
+		if err != nil {
+			return State{}, err
+		}
+		checkedGateway = &valid
 	}
 	if mode == "on" && !Check(address, false, rule).Allowed {
 		return State{}, ErrWouldLockOut
@@ -99,12 +135,18 @@ func (s *Store) save(ctx context.Context, mode string, inputs []NetworkInput, ve
 			return State{}, err
 		}
 		now := s.now()
-		next := State{Rule: withLastUse(rule, current.Effective(now))}
-		if mode == "on" && wait {
-			former := current.Effective(now)
-			if current.ConfirmBy != nil && now.Before(*current.ConfirmBy) && current.Former != nil {
-				former = *current.Former
-			}
+		carried := current.Effective(now)
+		former := carried
+		if current.ConfirmBy != nil && now.Before(*current.ConfirmBy) && current.Former != nil {
+			former = *current.Former
+		}
+		rule.Gateway = carried.Gateway
+		if checkedGateway != nil {
+			rule.Gateway = *checkedGateway
+		}
+		next := State{Rule: withLastUse(rule, carried)}
+		gatewayNeedsWait := rule.Gateway.Mode == "on" && (former.Gateway.Mode != "on" || former.Gateway != rule.Gateway)
+		if wait && (mode == "on" || gatewayNeedsWait) {
 			deadline := now.Add(10 * time.Minute)
 			next.ConfirmBy, next.Former = &deadline, &former
 		}
@@ -143,12 +185,12 @@ func writeState(ctx context.Context, tx pgx.Tx, state State, actor uuid.UUID, no
 	if actor != uuid.Nil {
 		updatedBy = &actor
 	}
-	saved, err := scanState(tx.QueryRow(ctx, `INSERT INTO network_access (id, mode, networks, confirm_by, former, updated_by, updated_at)
-		VALUES (true, $1, $2, $3, $4, $5, $6)
-		ON CONFLICT (id) DO UPDATE SET mode = EXCLUDED.mode, networks = EXCLUDED.networks,
+	saved, err := scanState(tx.QueryRow(ctx, `INSERT INTO network_access (id, mode, networks, gateway, confirm_by, former, updated_by, updated_at)
+		VALUES (true, $1, $2, $3, $4, $5, $6, $7)
+		ON CONFLICT (id) DO UPDATE SET mode = EXCLUDED.mode, networks = EXCLUDED.networks, gateway = EXCLUDED.gateway,
 		confirm_by = EXCLUDED.confirm_by, former = EXCLUDED.former, updated_by = EXCLUDED.updated_by,
 		updated_at = EXCLUDED.updated_at, version = gen_random_uuid() RETURNING `+stateColumns,
-		state.Mode, state.Networks, state.ConfirmBy, state.Former, updatedBy, now))
+		state.Mode, state.Networks, normalizeRule(state.Rule).Gateway, state.ConfirmBy, state.Former, updatedBy, now))
 	if err != nil {
 		return State{}, err
 	}
@@ -209,6 +251,7 @@ type AttemptRow struct {
 	Kind         string    `json:"kind"`
 	Subject      string    `json:"subject"`
 	Day          string    `json:"day"`
+	Reason       string    `json:"reason"`
 	Count        int64     `json:"count"`
 	BlockedCount int64     `json:"blocked_count"`
 	LastAt       time.Time `json:"last_at"`
@@ -216,8 +259,8 @@ type AttemptRow struct {
 
 // ListAttempts reads the stored blocked-attempt counts newest first.
 func (s *Store) ListAttempts(ctx context.Context, limit, offset int) ([]AttemptRow, error) {
-	rows, err := s.pool.Query(ctx, `SELECT address, kind, subject, day::text, count, blocked_count, last_at
-		FROM network_access_attempts ORDER BY last_at DESC, address, kind, subject, day LIMIT $1 OFFSET $2`, limit, offset)
+	rows, err := s.pool.Query(ctx, `SELECT address, kind, subject, day::text, reason, count, blocked_count, last_at
+		FROM network_access_attempts ORDER BY last_at DESC, address, kind, subject, day, reason LIMIT $1 OFFSET $2`, limit, offset)
 	if err != nil {
 		return nil, err
 	}
@@ -225,7 +268,7 @@ func (s *Store) ListAttempts(ctx context.Context, limit, offset int) ([]AttemptR
 	out := []AttemptRow{}
 	for rows.Next() {
 		var row AttemptRow
-		if err := rows.Scan(&row.Address, &row.Kind, &row.Subject, &row.Day, &row.Count, &row.BlockedCount, &row.LastAt); err != nil {
+		if err := rows.Scan(&row.Address, &row.Kind, &row.Subject, &row.Day, &row.Reason, &row.Count, &row.BlockedCount, &row.LastAt); err != nil {
 			return nil, err
 		}
 		out = append(out, row)
