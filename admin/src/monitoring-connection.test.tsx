@@ -505,3 +505,15 @@ test('the answer to a test log goes away with the connection it was sent over', 
   await shows('https://other.example.com');
   expect(text()).not.toContain('The service accepted the test log.');
 });
+
+test('an unreadable key only says nothing is sent after this server takes over', async () => {
+  const state = overview({ source: 'admin', connection: connection({ key: 'unreadable' }), up_to_date: false });
+  const api = fakeApi(state);
+  await using page = await mount();
+  await shows(CHANGING);
+  expect(text()).toContain("The saved key can't be read any more. Enter the key again to continue.");
+  expect(text()).not.toContain('so nothing is sent');
+  api.become({ ...state, up_to_date: true });
+  await page.refresh();
+  await shows("The saved key can't be read any more, so nothing is sent. Enter the key again to continue.");
+});

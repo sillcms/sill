@@ -123,7 +123,7 @@ export function MonitoringConnectionCard({
       {waiting ? (
         <p className="pg-note">This connection is not used while the environment decides.</p>
       ) : unreadable ? (
-        <p role="status" className="pg-alert">The saved key can't be read any more, so nothing is sent. Enter the key again to continue.</p>
+        <p role="status" className="pg-alert">The saved key can't be read any more{upToDate ? ', so nothing is sent.' : '.'} Enter the key again to continue.</p>
       ) : connection.restored ? (
         <p role="status" className="pg-note">Sending is off because this connection was restored from a backup. Turn it on when this copy should send its data too.</p>
       ) : (
