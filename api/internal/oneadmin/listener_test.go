@@ -110,12 +110,16 @@ func TestSymlinkOutsideRootIsNotServed(t *testing.T) {
 
 func TestAPIProxyBelievesForwardedHeadersFromATrustedProxy(t *testing.T) {
 	type seen struct {
-		proto     string
-		forwarded []string
+		proto       string
+		forwarded   []string
+		cloudflare  []string
+		googleIAP   []string
+		unsignedCF  string
+		unsignedGgl string
 	}
 	seenCh := make(chan seen, 2)
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		seenCh <- seen{proto: r.Header.Get("X-Forwarded-Proto"), forwarded: r.Header.Values("X-Forwarded-For")}
+		seenCh <- seen{proto: r.Header.Get("X-Forwarded-Proto"), forwarded: r.Header.Values("X-Forwarded-For"), cloudflare: r.Header.Values("Cf-Access-Jwt-Assertion"), googleIAP: r.Header.Values("x-goog-iap-jwt-assertion"), unsignedCF: r.Header.Get("Cf-Access-Authenticated-User-Email"), unsignedGgl: r.Header.Get("x-goog-authenticated-user-email")}
 		w.WriteHeader(http.StatusNoContent)
 	}))
 	defer upstream.Close()
@@ -129,6 +133,11 @@ func TestAPIProxyBelievesForwardedHeadersFromATrustedProxy(t *testing.T) {
 		req := httptest.NewRequest(http.MethodGet, "/api/v1/admin/session", nil)
 		req.Header.Set("X-Forwarded-Proto", "https")
 		req.Header.Set("X-Forwarded-For", visitor)
+		req.Header.Add("Cf-Access-Jwt-Assertion", "cf-one")
+		req.Header.Add("Cf-Access-Jwt-Assertion", "cf-two")
+		req.Header.Set("x-goog-iap-jwt-assertion", "iap-one")
+		req.Header.Set("Cf-Access-Authenticated-User-Email", "person@example.test")
+		req.Header.Set("x-goog-authenticated-user-email", "person@example.test")
 		res := httptest.NewRecorder()
 		handler.ServeHTTP(res, req)
 
@@ -142,6 +151,12 @@ func TestAPIProxyBelievesForwardedHeadersFromATrustedProxy(t *testing.T) {
 		}
 		if got.proto != "https" {
 			t.Errorf("upstream X-Forwarded-Proto = %q, want https from the trusted proxy", got.proto)
+		}
+		if len(got.cloudflare) != 2 || got.cloudflare[0] != "cf-one" || got.cloudflare[1] != "cf-two" || len(got.googleIAP) != 1 || got.googleIAP[0] != "iap-one" {
+			t.Errorf("upstream signed passes = Cloudflare %#v Google %#v, want both unchanged", got.cloudflare, got.googleIAP)
+		}
+		if got.unsignedCF != "person@example.test" || got.unsignedGgl != "person@example.test" {
+			t.Errorf("upstream unsigned gateway headers = %q %q, want them passed unchanged to a listener that never trusts them", got.unsignedCF, got.unsignedGgl)
 		}
 	}
 }
