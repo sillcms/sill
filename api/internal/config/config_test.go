@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -169,7 +170,13 @@ func TestLoadReadsNetworkAccessConfiguration(t *testing.T) {
 	t.Run("both", func(t *testing.T) {
 		t.Setenv("ADMIN_NETWORK_ACCESS_FILE", file)
 		t.Setenv("ADMIN_NETWORK_ACCESS", document)
-		if _, err := Load(); err == nil || !strings.Contains(err.Error(), "ADMIN_NETWORK_ACCESS_FILE") || !strings.Contains(err.Error(), "ADMIN_NETWORK_ACCESS") {
+		_, err := Load()
+		if err == nil {
+			t.Fatal("Load accepted both variables")
+		}
+		// One name contains the other, so the longer one is taken out first.
+		rest := strings.Replace(err.Error(), "ADMIN_NETWORK_ACCESS_FILE", "", 1)
+		if rest == err.Error() || !strings.Contains(rest, "ADMIN_NETWORK_ACCESS") {
 			t.Fatalf("Load both error = %v, want both variables named", err)
 		}
 	})
@@ -186,6 +193,28 @@ func TestLoadReadsNetworkAccessConfiguration(t *testing.T) {
 		}
 		if !cfg.AdminNetworkAccessOff || cfg.AdminNetworkAccessRule != nil {
 			t.Fatalf("off = %v rule %+v, want off without a configured rule", cfg.AdminNetworkAccessOff, cfg.AdminNetworkAccessRule)
+		}
+	})
+	t.Run("an oversized file is not read whole", func(t *testing.T) {
+		const size = 64 << 20
+		large := filepath.Join(dir, "large.yaml")
+		if err := os.WriteFile(large, nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Truncate(large, size); err != nil {
+			t.Fatal(err)
+		}
+		t.Setenv("ADMIN_NETWORK_ACCESS_FILE", large)
+		t.Setenv("ADMIN_NETWORK_ACCESS", "")
+		var before, after runtime.MemStats
+		runtime.ReadMemStats(&before)
+		_, err := Load()
+		runtime.ReadMemStats(&after)
+		if err == nil || !strings.Contains(err.Error(), "larger than 256 KiB") {
+			t.Fatalf("Load error = %v, want the size refused", err)
+		}
+		if read := after.TotalAlloc - before.TotalAlloc; read > size/8 {
+			t.Fatalf("Load allocated %d bytes for a file of %d, want a bounded read", read, size)
 		}
 	})
 	t.Run("missing file", func(t *testing.T) {

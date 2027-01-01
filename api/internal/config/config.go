@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"net"
 	"net/mail"
@@ -454,7 +455,7 @@ func Load() (Config, error) {
 		source := ""
 		if networkAccessFile != "" {
 			var err error
-			document, err = os.ReadFile(networkAccessFile)
+			document, err = readNetworkAccessFile(networkAccessFile)
 			if err != nil {
 				return c, fmt.Errorf("ADMIN_NETWORK_ACCESS_FILE: %w", err)
 			}
@@ -1063,4 +1064,15 @@ func resolvedPath(p string) (string, error) {
 func within(dir, root string) bool {
 	rel, err := filepath.Rel(strings.ToLower(root), strings.ToLower(dir))
 	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
+}
+
+// readNetworkAccessFile stops one byte past the limit, which ParseRule refuses,
+// so a wrong path to a huge file can't fill the memory.
+func readNetworkAccessFile(name string) ([]byte, error) {
+	file, err := os.Open(name)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = file.Close() }()
+	return io.ReadAll(io.LimitReader(file, netaccess.MaxDocumentBytes+1))
 }

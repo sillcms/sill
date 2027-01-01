@@ -79,6 +79,16 @@ func TestParseRuleReadsJSONAndYAML(t *testing.T) {
 			t.Fatalf("name = %q, want <Office>", got)
 		}
 	})
+	t.Run("JSON escapes for characters outside the basic plane", func(t *testing.T) {
+		document := "{\n\t\"version\": 1,\n\t\"mode\": \"on\",\n\t\"networks\": [{\"name\": \"Office \\uD83D\\uDE80 \\\\uD83D\\\\uDE80\", \"range\": \"203.0.113.0/28\"}]\n}"
+		rule, err := netaccess.ParseRule([]byte(document), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got, want := rule.Networks[0].Name, "Office \U0001F680 \\uD83D\\uDE80"; got != want {
+			t.Fatalf("name = %q, want %q", got, want)
+		}
+	})
 }
 
 func TestParseRuleRefusals(t *testing.T) {
@@ -98,6 +108,7 @@ func TestParseRuleRefusals(t *testing.T) {
 		{"two documents", "version: 1\nmode: off\n---\nversion: 1\nmode: off\n", "line 3: exactly one document is allowed", nil},
 		{"anchor", "version: 1\nmode: off\nnetworks: &empty []\n", "line 3: anchors are not allowed", nil},
 		{"alias", "version: 1\nmode: &mode off\nmode: *mode\n", "line 3: aliases are not allowed", nil},
+		{"anchor in a network", "version: 1\nmode: on\nnetworks:\n  - name: Office\n    range: &range 203.0.113.0/28\n", `line 5: networks[0] "Office": anchors are not allowed`, nil},
 		{"merge key", "version: 1\nmode: off\n<<: {mode: on}\n", "line 3: merge keys are not allowed", nil},
 		{"unknown key", "version: 1\nmode: off\nnetwork: []\n", `line 3: unknown key "network"`, nil},
 		{"unknown network key", "version: 1\nmode: on\nnetworks:\n  - name: Office\n    range: 203.0.113.0/28\n    cidr: 203.0.113.0/28\n", `line 6: networks[0] "Office": unknown key "cidr"`, nil},

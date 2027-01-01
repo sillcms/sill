@@ -2,12 +2,15 @@ package netaccess
 
 import (
 	"bytes"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"net/netip"
 	"strconv"
 	"strings"
+	"unicode/utf16"
+	"unicode/utf8"
 
 	"go.yaml.in/yaml/v3"
 )
@@ -28,6 +31,9 @@ func ParseRule(data []byte, trusted []netip.Prefix) (Rule, error) {
 	}
 	if len(data) > MaxDocumentBytes {
 		return Rule{}, documentError(1, "network access document is larger than 256 KiB")
+	}
+	if json.Valid(data) {
+		data = joinSurrogateEscapes(data)
 	}
 	decoder := yaml.NewDecoder(bytes.NewReader(data))
 	var document yaml.Node
@@ -157,6 +163,40 @@ func ParseRule(data []byte, trusted []netip.Prefix) (Rule, error) {
 	return rule, nil
 }
 
+// joinSurrogateEscapes writes each pair of JSON escapes such as \ud83d\ude80 as
+// the character it stands for. YAML has no such pairs and refuses them.
+func joinSurrogateEscapes(document []byte) []byte {
+	out := make([]byte, 0, len(document))
+	for i := 0; i < len(document); {
+		if document[i] != '\\' {
+			out = append(out, document[i])
+			i++
+			continue
+		}
+		if joined := utf16.DecodeRune(unicodeEscape(document[i:]), unicodeEscape(document[min(i+6, len(document)):])); joined != utf8.RuneError {
+			out = utf8.AppendRune(out, joined)
+			i += 12
+			continue
+		}
+		// The escaped character goes along, so a second backslash starts nothing.
+		out = append(out, document[i], document[i+1])
+		i += 2
+	}
+	return out
+}
+
+// unicodeEscape reads a \uXXXX escape at the start of b.
+func unicodeEscape(b []byte) rune {
+	if len(b) < 6 || b[0] != '\\' || b[1] != 'u' {
+		return utf8.RuneError
+	}
+	code, err := strconv.ParseUint(string(b[2:6]), 16, 16)
+	if err != nil {
+		return utf8.RuneError
+	}
+	return rune(code)
+}
+
 type mappingEntry struct {
 	key, value *yaml.Node
 }
@@ -178,7 +218,8 @@ func mappingEntries(node *yaml.Node, prefix string) ([]mappingEntry, error) {
 	return entries, nil
 }
 
-func refuseYAMLReferences(node *yaml.Node) error {
+func refuseYAMLReferences(document *yaml.Node) error {
+	prefixes := networkPrefixes(document)
 	for _, refusal := range []struct {
 		match   func(*yaml.Node) bool
 		message string
@@ -187,26 +228,44 @@ func refuseYAMLReferences(node *yaml.Node) error {
 		{func(n *yaml.Node) bool { return n.Tag == "!!merge" }, "merge keys are not allowed"},
 		{func(n *yaml.Node) bool { return n.Anchor != "" }, "anchors are not allowed"},
 	} {
-		found := (*yaml.Node)(nil)
-		var walk func(*yaml.Node)
-		walk = func(n *yaml.Node) {
-			if n == nil || found != nil {
-				return
+		var walk func(*yaml.Node, string) error
+		walk = func(n *yaml.Node, prefix string) error {
+			if own, ok := prefixes[n]; ok {
+				prefix = own
 			}
 			if refusal.match(n) {
-				found = n
-				return
+				return documentError(n.Line, "%s%s", prefix, refusal.message)
 			}
 			for _, child := range n.Content {
-				walk(child)
+				if err := walk(child, prefix); err != nil {
+					return err
+				}
 			}
+			return nil
 		}
-		walk(node)
-		if found != nil {
-			return documentError(found.Line, "%s", refusal.message)
+		if err := walk(document, ""); err != nil {
+			return err
 		}
 	}
 	return nil
+}
+
+// networkPrefixes names the networks of a document that isn't checked yet.
+func networkPrefixes(document *yaml.Node) map[*yaml.Node]string {
+	prefixes := map[*yaml.Node]string{}
+	if len(document.Content) != 1 || document.Content[0].Kind != yaml.MappingNode {
+		return prefixes
+	}
+	root := document.Content[0]
+	for pair := 0; pair+1 < len(root.Content); pair += 2 {
+		if root.Content[pair].Value != "networks" || root.Content[pair+1].Kind != yaml.SequenceNode {
+			continue
+		}
+		for i, network := range root.Content[pair+1].Content {
+			prefixes[network] = networkPrefix(i, networkDisplayName(network))
+		}
+	}
+	return prefixes
 }
 
 func networkDisplayName(node *yaml.Node) string {
