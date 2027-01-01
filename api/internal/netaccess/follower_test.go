@@ -52,3 +52,27 @@ func TestFollowers(t *testing.T) {
 		}
 	}
 }
+
+func TestFollowerKeepsTheRuleItHasAfterAFailedRead(t *testing.T) {
+	pool := testdb.Open(t)
+	s := netaccess.NewStore(pool, nil)
+	if _, err := s.Save(t.Context(), "watch", []netaccess.NetworkInput{{ID: "office", Name: "Office", Range: "192.0.2.0/24", Use: "all"}}, uuid.Nil, uuid.Nil, "192.0.2.1", nil); err != nil {
+		t.Fatal(err)
+	}
+	follower := netaccess.NewFollower(s, nil)
+	if err := follower.Refresh(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	before, ready := follower.Current()
+	if !ready || before.Mode != "watch" || len(before.Networks) != 1 {
+		t.Fatalf("initial rule = %+v, ready %v", before, ready)
+	}
+	pool.Close()
+	if err := follower.Refresh(t.Context()); err == nil {
+		t.Fatal("a read from the closed pool succeeded")
+	}
+	after, ready := follower.Current()
+	if !ready || after.Mode != before.Mode || len(after.Networks) != 1 || after.Networks[0].ID != before.Networks[0].ID {
+		t.Fatalf("rule after the failed read = %+v, ready %v; want %+v", after, ready, before)
+	}
+}
