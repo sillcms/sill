@@ -38,5 +38,7 @@ func (m *Instruments) recordHTTP(c fiber.Ctx, elapsed time.Duration) {
 	if status >= 500 {
 		attrs = append(attrs, semconv.ErrorTypeKey.String(strconv.Itoa(status)))
 	}
-	m.http.Record(c.Context(), elapsed.Seconds(), metric.WithAttributes(attrs...))
+	if set := m.current(); set != nil {
+		set.http.Record(c.Context(), elapsed.Seconds(), metric.WithAttributes(attrs...))
+	}
 }

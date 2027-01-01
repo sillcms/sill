@@ -138,6 +138,8 @@ type Config struct {
 	BotAuthKey     *botauth.Key
 	BotVerifier    *botauth.Verifier
 	MeterProvider  metric.MeterProvider
+	// MeterProviderFollow registers the front door for later exporter swaps.
+	MeterProviderFollow func(func(metric.MeterProvider) error) error
 	// Hits, when set, counts how the cache answered each request.
 	Hits *HitCounter
 	// SiteBehavior is read on every page request, so it must not query the
@@ -309,7 +311,7 @@ func NewApp(cfg Config) (*fiber.App, error) {
 	if cfg.NotFound != nil {
 		notFound = newNotFoundBudget(cfg.NotFound, now)
 	}
-	metrics, err := newFrontDoorMetrics(cfg.MeterProvider, cfg.Hits)
+	metrics, err := newFrontDoorMetrics(cfg.MeterProvider, cfg.Hits, cfg.MeterProviderFollow)
 	if err != nil {
 		return nil, err
 	}
@@ -1525,7 +1527,7 @@ func (d *frontDoor) fetchNegotiated(c fiber.Ctx, method, path, upstreamPath stri
 }
 
 func (d *frontDoor) fetchPath(c fiber.Ctx, method, requestPath string) (*originResponse, error) {
-	if d.metrics == nil || d.metrics.renderDuration == nil {
+	if d.metrics == nil || !d.metrics.recordsRender() {
 		return d.fetchPathFrom(d.origin, c, method, requestPath, false)
 	}
 	start := time.Now()

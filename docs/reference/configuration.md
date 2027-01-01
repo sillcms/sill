@@ -100,6 +100,7 @@ Upgrade note: set `SESSION_ENCRYPTION_KEY` before deploying this version, or the
 | `LOG_REQUESTS` | `true` | One structured log line per request on the API and the front door |
 | `OTEL_SERVICE_NAME` | `go-cms` | Service name on every log record and the OTel resource's `service.name` |
 | `OTEL_EXPORTER_OTLP_ENDPOINT` | none | OTLP/HTTP endpoint logs and server metrics are also exported to; standard `OTEL_EXPORTER_OTLP_*` variables (including the per-signal `OTEL_EXPORTER_OTLP_LOGS_ENDPOINT`, `OTEL_EXPORTER_OTLP_METRICS_ENDPOINT` and `OTEL_EXPORTER_OTLP_HEADERS`) are read by the exporters themselves |
+| `MONITORING_ALLOW_PRIVATE_ADDRESSES` | `false` | Lets the monitoring service connected in the admin use plain `http` and loopback, private and other non-public addresses, for a collector on the same network; allowed in production. Link-local addresses such as `169.254.169.254` and the cloud metadata addresses `fd00:ec2::254`, `fd00:ec2::23`, `fd20:ce::254`, `100.100.100.200` and `168.63.129.16` stay refused, and the dial-time check refuses a name that resolves inside |
 | `MEDIA_S3_ENDPOINT` | AWS endpoint for the region | S3 API endpoint for `s3`; a bare host uses HTTPS, or use an absolute `http(s)` URL. This is not the public media URL |
 | `MEDIA_S3_REGION` | `us-east-1` | S3 region (`auto` for Cloudflare R2) |
 | `MEDIA_S3_BUCKET` | required for `s3` | S3 bucket name |

@@ -1234,3 +1234,24 @@ func TestLoadRequiresARendererForPublicInteractiveOrigin(t *testing.T) {
 		t.Fatalf("Load with a renderer: %v", err)
 	}
 }
+
+func TestLoadReadsMonitoringAllowPrivateInProduction(t *testing.T) {
+	t.Setenv("DATABASE_URL", "postgres://example")
+	t.Setenv("APP_ENV", "production")
+	t.Setenv("MONITORING_ALLOW_PRIVATE_ADDRESSES", "")
+	cfg, err := Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.MonitoringAllowPrivate {
+		t.Fatal("MonitoringAllowPrivate default = true, want false")
+	}
+	t.Setenv("MONITORING_ALLOW_PRIVATE_ADDRESSES", "true")
+	if cfg, err = Load(); err != nil || !cfg.MonitoringAllowPrivate {
+		t.Fatalf("MONITORING_ALLOW_PRIVATE_ADDRESSES=true in production loaded %v, %v", cfg.MonitoringAllowPrivate, err)
+	}
+	t.Setenv("MONITORING_ALLOW_PRIVATE_ADDRESSES", "perhaps")
+	if _, err = Load(); err == nil {
+		t.Fatal("Load succeeded with an invalid MONITORING_ALLOW_PRIVATE_ADDRESSES")
+	}
+}

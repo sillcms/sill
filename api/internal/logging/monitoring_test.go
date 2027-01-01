@@ -494,7 +494,7 @@ func TestMonitoringTestLogKeepsItsOwnFailure(t *testing.T) {
 			case <-stop:
 				return
 			default:
-				monitor.logs.accepted()
+				monitor.logs.Load().accepted()
 			}
 		}
 	})

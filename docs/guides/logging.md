@@ -73,15 +73,20 @@ Set `OTEL_EXPORTER_OTLP_ENDPOINT` and every record goes to stdout *and*, except
 for lines from the standard `log` package, to the OTLP/HTTP endpoint, batched, and the server's metrics go to the same
 endpoint. Use `OTEL_EXPORTER_OTLP_LOGS_ENDPOINT` or
 `OTEL_EXPORTER_OTLP_METRICS_ENDPOINT` to send only one signal or to split the
-two. The exporters read the standard `OTEL_EXPORTER_OTLP_*` variables
-themselves, so vendor tokens go in `OTEL_EXPORTER_OTLP_HEADERS` — the CMS adds
-no settings of its own for them. The OTel resource carries `service.name` and
+two. The environment exporters read the standard `OTEL_EXPORTER_OTLP_*`
+variables themselves, so vendor tokens for them go in
+`OTEL_EXPORTER_OTLP_HEADERS`. The OTel resource carries `service.name` and
 `service.version`. On shutdown the exporters flush within 5 seconds. Without
-an endpoint nothing OpenTelemetry-related starts.
+an endpoint or stored connection, nothing is exported.
+
+A monitoring service can also be connected through the admin API; see
+[Connect a service in the admin](#connect-a-service-in-the-admin). Any
+`OTEL_EXPORTER_OTLP_ENDPOINT`, `OTEL_EXPORTER_OTLP_LOGS_ENDPOINT` or
+`OTEL_EXPORTER_OTLP_METRICS_ENDPOINT` wins over that stored connection.
 
 When the service doesn't accept an export, the server writes the warning `monitoring export problem` with the signal and one of the codes listed under [See whether it arrives](#see-whether-it-arrives). The warning goes to stdout only, so it can't cause another export, and it never includes the service's answer or the address.
 
-With a metrics endpoint set, the server exports these instruments:
+While metrics are sent, the server exports these instruments:
 
 | Instrument | Kind | Labels | Meaning |
 |---|---|---|---|
@@ -111,6 +116,12 @@ query with a five-second timeout; a failed query is logged as
 instruments. Pool observations read in-memory statistics.
 These collectors add no database queries to visitor requests.
 
+## Connect a service in the admin
+
+The admin API stores one monitoring-service connection: a label, a base address, one header name and key, and a switch each for logs and metrics, at least one of them on. Sill adds `/v1/logs` and `/v1/metrics` to the base address. Connecting or replacing first tries the connection, as does turning it or a signal on: one test log when logs are on, one empty metrics export when metrics are on, without retrying and for ten seconds at most. A refused try saves nothing and answers with one of the fixed failure codes. Connecting, changing and removing reach every API server without a restart, within a minute even when a server misses the database notice. The form on **Integrations → Monitoring** follows separately.
+
+The address is an absolute `https` URL without credentials, a query or a fragment, and it must be public. `MONITORING_ALLOW_PRIVATE_ADDRESSES=true` also allows plain `http` and loopback and private addresses for a collector on the same network; link-local and cloud metadata addresses stay refused. The header name is a valid HTTP field name, but not one HTTP or the exporter sets. The key is sealed in the database and the API only ever says `saved` or `unreadable`; no answer, log line, error or audit row carries the key or the service's answer. A stored connection follows no redirect and uses no proxy from the environment. When a server starts without `MONITORING_ALLOW_PRIVATE_ADDRESSES` and the stored address needs it, that server sends nothing and logs the warning `monitoring.address_refused`. A server whose `SESSION_ENCRYPTION_KEY` can't open the saved key also sends nothing and logs `monitoring.key_unreadable`; enter the key again. A restored database keeps the connection off until an administrator turns it on, which tries it again. When an endpoint variable configures monitoring, connecting through the admin answers `409` because the environment wins; a connection stored earlier can still be changed or removed. Turning it on tries it, but the server's logs and metrics keep going where the environment says.
+
 ## See whether it arrives
 
 Open **Integrations → Monitoring** as an administrator. The page reads the memory of the server that answers it; with more than one API server, each server keeps its own status.
@@ -119,7 +130,7 @@ For logs and metrics the page shows whether the signal is sent, the host and por
 
 **Send a test log** sends one log record at once through the server's log settings and waits for the service's answer, for ten seconds at most. Search for the message `Test log from Sill`, or for event `monitoring.test`. The record has info level and the same service name and version as the server's other logs, and says nothing about the person who sent it. Its result also changes the logs status on the page.
 
-Sill follows a redirect only when it keeps the request a POST on the same host, and never from HTTPS to HTTP, because the key headers would go along. Set the final address in `OTEL_EXPORTER_OTLP_ENDPOINT`.
+An environment-configured exporter follows a redirect only when it keeps the request a POST on the same host, and never from HTTPS to HTTP, because the key headers would go along. Set the final address in `OTEL_EXPORTER_OTLP_ENDPOINT`. A stored connection follows no redirect: a 3xx answer is `not_found`.
 
 A failure on the page is one of these fixed sentences:
 

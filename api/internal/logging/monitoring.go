@@ -16,15 +16,18 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/exporters/otlp/otlplog/otlploghttp"
 	apilog "go.opentelemetry.io/otel/log"
+	"go.opentelemetry.io/otel/metric"
 	otellog "go.opentelemetry.io/otel/sdk/log"
 	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
 	"go.opentelemetry.io/otel/sdk/metric/metricdata"
+	"go.opentelemetry.io/otel/sdk/resource"
 	collogpb "go.opentelemetry.io/proto/slim/otlp/collector/logs/v1"
 	colmetricpb "go.opentelemetry.io/proto/slim/otlp/collector/metrics/v1"
 	"google.golang.org/protobuf/proto"
@@ -61,16 +64,25 @@ var (
 
 // Monitor keeps the status of this server's log and metrics exports.
 type Monitor struct {
-	logs    signalStatus
-	metrics signalStatus
-	test    *monitorTest
+	// Every connection has its own status, so the last answer of a service that
+	// is being closed never shows as the next one's.
+	logs    atomic.Pointer[signalStatus]
+	metrics atomic.Pointer[signalStatus]
+	test    atomic.Pointer[monitorTest]
+
+	logState    atomic.Pointer[logExportState]
+	metricState atomic.Pointer[metricExportState]
+	resource    *resource.Resource
+
+	metricListenersMu sync.Mutex
+	metricListeners   []func(metric.MeterProvider) error
 }
 
 func newMonitor() *Monitor {
-	return &Monitor{
-		logs:    signalStatus{name: "logs", on: otlpLogsEndpointConfigured(), host: otlHost("LOGS")},
-		metrics: signalStatus{name: "metrics", on: otlpMetricsEndpointConfigured(), host: otlHost("METRICS")},
-	}
+	m := &Monitor{}
+	m.logs.Store(&signalStatus{name: "logs", on: otlpLogsEndpointConfigured(), host: otlHost("LOGS")})
+	m.metrics.Store(&signalStatus{name: "metrics", on: otlpMetricsEndpointConfigured(), host: otlHost("METRICS")})
+	return m
 }
 
 func otlHost(signal string) string {
@@ -93,38 +105,46 @@ func (m *Monitor) Status() MonitoringStatus {
 	if m == nil {
 		return MonitoringStatus{}
 	}
-	return MonitoringStatus{Logs: m.logs.snapshot(), Metrics: m.metrics.snapshot()}
+	return MonitoringStatus{Logs: m.logs.Load().snapshot(), Metrics: m.metrics.Load().snapshot()}
 }
 
 // TestLog sends one log record through the monitoring test exporter. It waits
 // for the service's answer, for ten seconds at most.
 func (m *Monitor) TestLog(ctx context.Context) (MonitoringTestResult, error) {
-	if m == nil || m.test == nil {
+	if m == nil {
 		return MonitoringTestResult{}, ErrMonitoringLogsOff
 	}
-	if !m.test.mu.TryLock() {
+	test := m.test.Load()
+	if test == nil {
+		return MonitoringTestResult{}, ErrMonitoringLogsOff
+	}
+	if !test.mu.TryLock() {
 		return MonitoringTestResult{}, ErrMonitoringTestRunning
 	}
-	defer m.test.mu.Unlock()
+	defer test.mu.Unlock()
 
 	testCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	m.test.processor.reset()
+	return emitMonitoringTestLog(testCtx, test)
+}
+
+func emitMonitoringTestLog(ctx context.Context, test *monitorTest) (MonitoringTestResult, error) {
+	test.processor.reset()
 	record := apilog.Record{}
 	record.SetTimestamp(time.Now())
 	record.SetSeverity(apilog.SeverityInfo)
 	record.SetSeverityText("INFO")
 	record.AddAttributes(attribute.String("event", "monitoring.test"))
 	record.SetBody(attribute.StringValue("Test log from Sill"))
-	m.test.logger.Emit(testCtx, record)
-	sent, err := m.test.processor.outcome()
+	test.logger.Emit(ctx, record)
+	sent, err := test.processor.outcome()
 	if !sent {
 		// After the shutdown, the provider drops the record without an error.
 		return MonitoringTestResult{}, ErrMonitoringLogsOff
 	}
 	result := MonitoringTestResult{Accepted: err == nil, AnsweredAt: time.Now().UTC()}
 	if err != nil {
-		result.Failure = m.test.processor.exporter.watcher.failureCode()
+		result.Failure = test.processor.exporter.watcher.failureCode()
 	}
 	return result, nil
 }

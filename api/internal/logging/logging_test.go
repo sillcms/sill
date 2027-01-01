@@ -306,8 +306,8 @@ func TestNoExporterWithoutEndpoint(t *testing.T) {
 	if !strings.Contains(buf.String(), "stdout only") {
 		t.Error("stdout did not get the record")
 	}
-	if MeterProvider() != nil {
-		t.Error("MeterProvider is non-nil without an OTLP metrics endpoint")
+	if MeterProvider() == nil {
+		t.Error("MeterProvider is nil; instruments must exist before a connection")
 	}
 }
 
@@ -486,5 +486,22 @@ func TestPathHidesPreviewTokensInEverySpelling(t *testing.T) {
 		if got := Path(path); got != path {
 			t.Errorf("Path(%q) = %q, want it unchanged", path, got)
 		}
+	}
+}
+
+func TestEnvironmentConfiguresMonitoringWithAnyOTLPMonitorEndpoint(t *testing.T) {
+	for _, key := range []string{"OTEL_EXPORTER_OTLP_ENDPOINT", "OTEL_EXPORTER_OTLP_LOGS_ENDPOINT", "OTEL_EXPORTER_OTLP_METRICS_ENDPOINT"} {
+		t.Run(key, func(t *testing.T) {
+			t.Setenv("OTEL_EXPORTER_OTLP_ENDPOINT", "")
+			t.Setenv("OTEL_EXPORTER_OTLP_LOGS_ENDPOINT", "")
+			t.Setenv("OTEL_EXPORTER_OTLP_METRICS_ENDPOINT", "")
+			if EnvironmentConfiguresMonitoring() {
+				t.Fatal("no endpoint configures monitoring")
+			}
+			t.Setenv(key, "http://collector.example")
+			if !EnvironmentConfiguresMonitoring() {
+				t.Fatal(key + " does not configure monitoring")
+			}
+		})
 	}
 }

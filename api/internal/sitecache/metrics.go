@@ -5,11 +5,13 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/gofiber/fiber/v3"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/metric"
+	"go.opentelemetry.io/otel/metric/noop"
 
 	"gocms/api/internal/botauth"
 	"gocms/api/internal/logging"
@@ -28,13 +30,16 @@ var requestMetricLanes = [...]string{"pages", "queries", "searches"}
 
 type frontDoorMetrics struct {
 	counts *requestCounts
-	// renderDuration is nil without a meter provider.
-	renderDuration metric.Float64Histogram
+	render atomic.Pointer[frontDoorRenderMetric]
+}
+
+type frontDoorRenderMetric struct {
+	instrument metric.Float64Histogram
 }
 
 // newFrontDoorMetrics counts requests in counter and reports them to provider.
 // Either may be nil; with neither it returns nil.
-func newFrontDoorMetrics(provider metric.MeterProvider, counter *HitCounter) (*frontDoorMetrics, error) {
+func newFrontDoorMetrics(provider metric.MeterProvider, counter *HitCounter, follow func(func(metric.MeterProvider) error) error) (*frontDoorMetrics, error) {
 	if provider == nil && counter == nil {
 		return nil, nil
 	}
@@ -44,6 +49,23 @@ func newFrontDoorMetrics(provider metric.MeterProvider, counter *HitCounter) (*f
 	}
 	if provider == nil {
 		return m, nil
+	}
+	if follow != nil {
+		if err := follow(m.Rebind); err != nil {
+			return nil, err
+		}
+	} else if err := m.Rebind(provider); err != nil {
+		return nil, err
+	}
+	return m, nil
+}
+
+// Rebind moves the front-door instruments to provider. The in-memory counts
+// stay, so a swap loses no request total; a nil or no-op provider collects
+// nothing and runs no callback.
+func (m *frontDoorMetrics) Rebind(provider metric.MeterProvider) error {
+	if provider == nil {
+		provider = noop.NewMeterProvider()
 	}
 	var observeOptions [len(requestMetricLanes)][len(requestMetricStatuses)]metric.ObserveOption
 	for lane := range observeOptions {
@@ -68,16 +90,16 @@ func newFrontDoorMetrics(provider metric.MeterProvider, counter *HitCounter) (*f
 			}
 			return nil
 		})); err != nil {
-		return nil, fmt.Errorf("front-door request counter: %w", err)
+		return fmt.Errorf("front-door request counter: %w", err)
 	}
 	renderDuration, err := meter.Float64Histogram("cms.frontdoor.render.duration",
 		metric.WithDescription("Origin render time"),
 		metric.WithUnit("ms"))
 	if err != nil {
-		return nil, fmt.Errorf("front-door render duration histogram: %w", err)
+		return fmt.Errorf("front-door render duration histogram: %w", err)
 	}
-	m.renderDuration = renderDuration
-	return m, nil
+	m.render.Store(&frontDoorRenderMetric{instrument: renderDuration})
+	return nil
 }
 
 func (m *frontDoorMetrics) middleware() fiber.Handler {
@@ -100,7 +122,13 @@ func (m *frontDoorMetrics) recordRequest(status, lane string) {
 }
 
 func (m *frontDoorMetrics) recordRender(ctx context.Context, elapsed time.Duration) {
-	m.renderDuration.Record(ctx, float64(elapsed)/float64(time.Millisecond))
+	if render := m.render.Load(); render != nil {
+		render.instrument.Record(ctx, float64(elapsed)/float64(time.Millisecond))
+	}
+}
+
+func (m *frontDoorMetrics) recordsRender() bool {
+	return m != nil && m.render.Load() != nil
 }
 
 // frontDoorLane takes the path the front door routes on, c.Path(), so every

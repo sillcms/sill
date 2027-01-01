@@ -17,7 +17,6 @@ import (
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/exporters/otlp/otlpmetric/otlpmetrichttp"
-	"go.opentelemetry.io/otel/metric"
 	otellog "go.opentelemetry.io/otel/sdk/log"
 	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
 	"go.opentelemetry.io/otel/sdk/resource"
@@ -89,47 +88,53 @@ func setup(cfg Config, stdout io.Writer) (func(context.Context) error, *Monitor,
 	}
 	otelResource := resource.NewWithAttributes(semconv.SchemaURL, resourceAttrs...)
 
-	handlers := []slog.Handler{contextHandler{next: stdoutHandler}}
-	var logProvider *otellog.LoggerProvider
+	monitor.resource = otelResource
+	swappable := newSwappableLogHandler(&monitor.logState)
+	handlers := []slog.Handler{contextHandler{next: stdoutHandler}, swappable}
 	if otlpLogsEndpointConfigured() {
 		exporter, watcher, err := newMonitoringLogExporter(context.Background(), true)
 		if err != nil {
 			return nil, nil, errLogsExporter
 		}
-		logProvider = otellog.NewLoggerProvider(
-			otellog.WithProcessor(otellog.NewBatchProcessor(&statusLogExporter{exporter: exporter, status: &monitor.logs, watcher: watcher})),
+		logProvider := otellog.NewLoggerProvider(
+			otellog.WithProcessor(otellog.NewBatchProcessor(&statusLogExporter{exporter: exporter, status: monitor.logs.Load(), watcher: watcher})),
 			otellog.WithResource(otelResource),
 		)
-		handlers = append(handlers, otelslog.NewHandler("gocms/api", otelslog.WithLoggerProvider(logProvider)))
 
 		testExporter, testWatcher, err := newMonitoringLogExporter(context.Background(), false)
 		if err != nil {
 			return nil, nil, errLogsExporter
 		}
-		testProcessor := &captureProcessor{exporter: &statusLogExporter{exporter: testExporter, status: &monitor.logs, watcher: testWatcher}}
+		testProcessor := &captureProcessor{exporter: &statusLogExporter{exporter: testExporter, status: monitor.logs.Load(), watcher: testWatcher}}
 		testProvider := otellog.NewLoggerProvider(
 			otellog.WithProcessor(testProcessor),
 			otellog.WithResource(otelResource),
 		)
-		monitor.test = &monitorTest{
-			logger:    testProvider.Logger("gocms/api"),
-			processor: testProcessor,
-			provider:  testProvider,
+		state := &logExportState{
+			handler:  otelslog.NewHandler("gocms/api", otelslog.WithLoggerProvider(logProvider)),
+			provider: logProvider,
+			test: &monitorTest{
+				logger:    testProvider.Logger("gocms/api"),
+				processor: testProcessor,
+				provider:  testProvider,
+			},
 		}
+		monitor.logState.Store(state)
+		monitor.test.Store(state.test)
 	}
-	var meterProvider *sdkmetric.MeterProvider
 	if otlpMetricsEndpointConfigured() {
 		client, watcher := newOTLPHTTPClient("METRICS", metricsPartialSuccess)
 		exporter, err := otlpmetrichttp.New(context.Background(), otlpmetrichttp.WithHTTPClient(client))
 		if err != nil {
 			return nil, nil, errMetricsExporter
 		}
-		meterProvider = sdkmetric.NewMeterProvider(
-			sdkmetric.WithReader(sdkmetric.NewPeriodicReader(&statusMetricExporter{exporter: exporter, status: &monitor.metrics, watcher: watcher})),
+		meterProvider := sdkmetric.NewMeterProvider(
+			sdkmetric.WithReader(sdkmetric.NewPeriodicReader(&statusMetricExporter{exporter: exporter, status: monitor.metrics.Load(), watcher: watcher})),
 			sdkmetric.WithResource(otelResource),
 		)
-		otel.SetMeterProvider(meterProvider)
+		monitor.metricState.Store(&metricExportState{provider: meterProvider})
 	}
+	otel.SetMeterProvider(monitor.meterProvider())
 
 	var handler slog.Handler
 	if len(handlers) == 1 {
@@ -143,20 +148,16 @@ func setup(cfg Config, stdout io.Writer) (func(context.Context) error, *Monitor,
 	// uses it to report a broken answer of the monitoring service itself.
 	log.SetOutput(slog.NewLogLogger(stdoutOnly.Handler(), slog.LevelInfo).Writer())
 
+	processMonitor.Store(monitor)
 	return func(ctx context.Context) error {
 		shutdownCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 		defer cancel()
-		var errs []error
-		if logProvider != nil {
-			errs = append(errs, logProvider.Shutdown(shutdownCtx))
-		}
-		if meterProvider != nil {
-			errs = append(errs, meterProvider.Shutdown(shutdownCtx))
-		}
-		if monitor.test != nil {
-			errs = append(errs, monitor.test.provider.Shutdown(shutdownCtx))
-		}
-		return errors.Join(errs...)
+		logState := monitor.logState.Swap(nil)
+		monitor.test.Store(nil)
+		metricState := monitor.metricState.Swap(nil)
+		provider := monitor.meterProvider()
+		otel.SetMeterProvider(provider)
+		return errors.Join(monitor.tellMeterProvider(provider), shutdownLogState(shutdownCtx, logState), shutdownMetricState(shutdownCtx, metricState))
 	}, monitor, nil
 }
 
@@ -195,13 +196,11 @@ func otlpMetricsEndpointConfigured() bool {
 	return os.Getenv("OTEL_EXPORTER_OTLP_METRICS_ENDPOINT") != "" || os.Getenv("OTEL_EXPORTER_OTLP_ENDPOINT") != ""
 }
 
-// MeterProvider returns the process-wide meter provider when OTLP metrics
-// export is configured, and nil when recording should stay disabled.
-func MeterProvider() metric.MeterProvider {
-	if !otlpMetricsEndpointConfigured() {
-		return nil
-	}
-	return otel.GetMeterProvider()
+// EnvironmentConfiguresMonitoring reports whether any OTLP endpoint variable
+// chooses the monitoring service. Then the server keeps the environment's
+// exporters and a stored connection neither applies nor can connect.
+func EnvironmentConfiguresMonitoring() bool {
+	return otlpLogsEndpointConfigured() || otlpMetricsEndpointConfigured()
 }
 
 func buildVersion() string {

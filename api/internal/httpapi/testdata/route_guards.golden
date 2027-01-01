@@ -15,6 +15,7 @@ DELETE /api/v1/admin/invites/:id none=401 administrator=passed author=403 contri
 DELETE /api/v1/admin/media/:id none=401 administrator=passed author=passed contributor=403 editor=passed
 DELETE /api/v1/admin/media/folders/:id none=401 administrator=passed author=403 contributor=403 editor=passed
 DELETE /api/v1/admin/menus/:id none=401 administrator=passed author=403 contributor=403 editor=passed
+DELETE /api/v1/admin/monitoring/connection none=401 administrator=passed author=403 contributor=403 editor=403
 DELETE /api/v1/admin/oauth/grants/:clientID none=401 administrator=passed author=passed contributor=passed editor=passed
 DELETE /api/v1/admin/redirects/:id none=401 administrator=passed author=403 contributor=403 editor=passed
 DELETE /api/v1/admin/releases/:id none=401 administrator=passed author=passed contributor=passed editor=passed
@@ -183,6 +184,7 @@ PATCH /api/v1/admin/languages/:code none=401 administrator=passed author=403 con
 PATCH /api/v1/admin/me/preferences none=401 administrator=passed author=passed contributor=passed editor=passed
 PATCH /api/v1/admin/media/:id none=401 administrator=passed author=passed contributor=403 editor=passed
 PATCH /api/v1/admin/media/folders/:id none=401 administrator=passed author=403 contributor=403 editor=passed
+PATCH /api/v1/admin/monitoring/connection none=401 administrator=passed author=403 contributor=403 editor=403
 PATCH /api/v1/admin/notifications none=401 administrator=passed author=passed contributor=passed editor=passed
 PATCH /api/v1/admin/releases/:id none=401 administrator=passed author=passed contributor=passed editor=passed
 PATCH /api/v1/admin/security/passkeys/:id none=401 administrator=403 author=403 contributor=403 editor=403
@@ -321,6 +323,7 @@ PUT /api/v1/admin/me/preferences none=401 administrator=passed author=passed con
 PUT /api/v1/admin/media/:id/file none=401 administrator=passed author=passed contributor=403 editor=passed
 PUT /api/v1/admin/media/:id/translations/:lang none=401 administrator=passed author=passed contributor=403 editor=passed
 PUT /api/v1/admin/menus/:location/:lang none=401 administrator=passed author=403 contributor=403 editor=passed
+PUT /api/v1/admin/monitoring/connection none=401 administrator=passed author=403 contributor=403 editor=403
 PUT /api/v1/admin/redirects/:id none=401 administrator=passed author=403 contributor=403 editor=passed
 PUT /api/v1/admin/releases/:id/entries/:entryId none=401 administrator=passed author=passed contributor=passed editor=passed
 PUT /api/v1/admin/roles/:key none=401 administrator=passed author=403 contributor=403 editor=403

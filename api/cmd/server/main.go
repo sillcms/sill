@@ -45,6 +45,7 @@ import (
 	"gocms/api/internal/metrics"
 	"gocms/api/internal/model"
 	"gocms/api/internal/model/types"
+	monitoringconn "gocms/api/internal/monitoring"
 	"gocms/api/internal/notifications"
 	"gocms/api/internal/previews"
 	"gocms/api/internal/redirects"
@@ -103,9 +104,12 @@ func main() {
 	if err := db.Migrate(ctx, pool); err != nil {
 		fatal("migrate", err)
 	}
-	instruments, err := metrics.New(logging.MeterProvider())
+	instruments, err := metrics.New(nil)
 	if err != nil {
 		fatal("metrics", err)
+	}
+	if err := monitoring.OnMeterProvider(instruments.Rebind); err != nil {
+		fatal("metrics swap registration", err)
 	}
 	if err := instruments.ObserveJobs(pool); err != nil {
 		fatal("job metrics", err)
@@ -428,35 +432,47 @@ func main() {
 		}
 	}()
 
+	monitoringStore, err := monitoringconn.NewStore(pool, sessionSecret, cfg.MonitoringAllowPrivate)
+	if err != nil {
+		fatal("monitoring connection store", err)
+	}
+	monitoringEnvironment := logging.EnvironmentConfiguresMonitoring()
+	monitoringTransport := monitoringconn.ExportTransport(cfg.MonitoringAllowPrivate)
+	if !monitoringEnvironment {
+		follower := monitoringconn.NewFollower(monitoringStore, monitoring, monitoringTransport)
+		go func() { _ = follower.Run(ctx) }()
+	}
+
 	// The front door and the API share this key in memory, so the API can tell
 	// the door's own requests from direct callers.
 	siteKey := sitecache.NewSiteKey()
 	siteConfig := sitecache.Config{
-		SiteKey:        siteKey,
-		Origin:         cfg.RenderOriginURL,
-		APIOrigin:      cfg.CMSAPIURL,
-		SiteURL:        cfg.SiteURL,
-		MCPPublicURL:   cfg.MCPPublicURL,
-		Cache:          cacheStore,
-		PurgeGate:      purgeGate,
-		Redirects:      redirectLookup,
-		RedirectHits:   redirectHits,
-		BotSeen:        signedBots,
-		NotFound:       redirectStore,
-		PageTTL:        cfg.PageCacheTTL,
-		CDNTagHeader:   cdnTagHeader(cfg),
-		CDNPurgesByURL: slices.Contains(cfg.Publishers, "cdn") && cfg.CDNPurgeMode == "urls",
-		Media:          mediaDriver,
-		Noindex:        cfg.SiteNoindex,
-		PublicAPIRate:  cfg.PublicAPIRate,
-		PublicAPIOff:   cfg.PublicAPIRate == 0,
-		TrustedProxies: cfg.TrustedProxies,
-		LogRequests:    cfg.LogRequests,
-		ReadyCheck:     pool.Ping,
-		MeterProvider:  logging.MeterProvider(),
-		Hits:           cacheHits,
-		BotAuthKey:     signingKey,
-		DevRenderer:    cfg.Environment == "development",
+		SiteKey:             siteKey,
+		Origin:              cfg.RenderOriginURL,
+		APIOrigin:           cfg.CMSAPIURL,
+		SiteURL:             cfg.SiteURL,
+		MCPPublicURL:        cfg.MCPPublicURL,
+		Cache:               cacheStore,
+		PurgeGate:           purgeGate,
+		Redirects:           redirectLookup,
+		RedirectHits:        redirectHits,
+		BotSeen:             signedBots,
+		NotFound:            redirectStore,
+		PageTTL:             cfg.PageCacheTTL,
+		CDNTagHeader:        cdnTagHeader(cfg),
+		CDNPurgesByURL:      slices.Contains(cfg.Publishers, "cdn") && cfg.CDNPurgeMode == "urls",
+		Media:               mediaDriver,
+		Noindex:             cfg.SiteNoindex,
+		PublicAPIRate:       cfg.PublicAPIRate,
+		PublicAPIOff:        cfg.PublicAPIRate == 0,
+		TrustedProxies:      cfg.TrustedProxies,
+		LogRequests:         cfg.LogRequests,
+		ReadyCheck:          pool.Ping,
+		MeterProvider:       logging.MeterProvider(),
+		MeterProviderFollow: monitoring.OnMeterProvider,
+		Hits:                cacheHits,
+		BotAuthKey:          signingKey,
+		DevRenderer:         cfg.Environment == "development",
 
 		PublicInteractiveOrigin: cfg.PublicInteractiveOrigin,
 		SiteBehavior: func(ctx context.Context) (sitecache.SiteBehavior, error) {
@@ -616,6 +632,9 @@ func main() {
 		PublishingHostEnv:           publishingHostEnvironment(cfg),
 		PublishingUploadsConfigured: slices.Contains(cfg.Publishers, "static") && slices.Contains(cfg.Publishers, "pages"),
 		Monitoring:                  monitoring,
+		MonitoringConnections:       monitoringStore,
+		MonitoringEnvironment:       monitoringEnvironment,
+		MonitoringTransport:         monitoringTransport,
 	}
 	if hostConnections := hostConnectionsFor(cfg, pool); hostConnections != nil {
 		apiDeps.HostConnections = hostConnections

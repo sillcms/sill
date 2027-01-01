@@ -29,7 +29,9 @@ func (m *jobMiddleware) Work(ctx context.Context, job *rivertype.JobRow, next fu
 	// It stays "failed" when the worker panics: River recovers further out.
 	result := "failed"
 	defer func() {
-		m.instruments.jobs.Record(ctx, time.Since(start).Seconds(), metric.WithAttributes(attribute.String("kind", job.Kind), attribute.String("result", result)))
+		if set := m.instruments.current(); set != nil {
+			set.jobs.Record(ctx, time.Since(start).Seconds(), metric.WithAttributes(attribute.String("kind", job.Kind), attribute.String("result", result)))
+		}
 	}()
 	err := next(ctx)
 	var snooze *river.JobSnoozeError
