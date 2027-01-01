@@ -26,6 +26,9 @@ CREATE TABLE IF NOT EXISTS network_access_attempts (
 CREATE INDEX IF NOT EXISTS network_access_attempts_settings ON network_access_attempts (settings_id);
 CREATE INDEX IF NOT EXISTS network_access_attempts_last_at ON network_access_attempts (last_at);
 
+ALTER TABLE audit_log DROP CONSTRAINT audit_log_via_check;
+ALTER TABLE audit_log ADD CONSTRAINT audit_log_via_check CHECK (via IN ('admin', 'api_token', 'connected_app', 'mcp', 'system'));
+
 -- +goose Down
 DROP TABLE IF EXISTS network_access_attempts;
 DROP TABLE IF EXISTS network_access;

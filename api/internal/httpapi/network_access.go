@@ -89,7 +89,7 @@ func registerNetworkAccessRoutes(adm fiber.Router, d Deps) {
 				return err
 			}
 		}
-		noteAudit(c, auditNote{Action: "network_access.changed", ObjectName: state.Mode, Changes: len(state.Networks)})
+		noteAudit(c, auditNote{Action: "network_access.changed", ObjectID: "network-access", ObjectName: state.Mode, Changes: len(state.Networks)})
 		return view(c, state)
 	})
 	adm.Post(base+"/confirm", manage, refuseScopedToken, requireSecondStep(d), available, func(c fiber.Ctx) error {
@@ -113,7 +113,7 @@ func registerNetworkAccessRoutes(adm fiber.Router, d Deps) {
 				return err
 			}
 		}
-		noteAudit(c, auditNote{Action: "network_access.confirmed", ObjectName: state.Mode, Changes: len(state.Networks)})
+		noteAudit(c, auditNote{Action: "network_access.confirmed", ObjectID: "network-access", ObjectName: state.Mode, Changes: len(state.Networks)})
 		return view(c, state)
 	})
 	adm.Get(base+"/blocked", manage, refuseScopedToken, available, func(c fiber.Ctx) error {

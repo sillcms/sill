@@ -73,3 +73,36 @@ func TestStoreConfirmationDeadline(t *testing.T) {
 		t.Fatal("confirmed rule expired")
 	}
 }
+
+func TestStoreRevertAuditsSystem(t *testing.T) {
+	pool := testdb.Open(t)
+	now := time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC)
+	s := netaccess.NewStore(pool, func() time.Time { return now })
+	inputs := []netaccess.NetworkInput{{ID: "office", Name: "Office", Range: "192.0.2.0/24", Use: "all"}}
+	watch, err := s.Save(t.Context(), "watch", inputs, uuid.Nil, uuid.Nil, "192.0.2.1", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	inputs[0].Name = "New office"
+	on, err := s.Save(t.Context(), "on", inputs, watch.Version, uuid.Nil, "192.0.2.1", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now = now.Add(11 * time.Minute)
+	if _, err := s.Revert(t.Context(), on.Version); err != nil {
+		t.Fatal(err)
+	}
+	var actor *uuid.UUID
+	var via, objectID, objectName string
+	var changes int
+	err = pool.QueryRow(t.Context(), `SELECT user_id, via, object_id, object_name, changes FROM audit_log WHERE action = 'network_access.reverted'`).Scan(&actor, &via, &objectID, &objectName, &changes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if actor != nil {
+		t.Fatalf("reverted actor = %v, want the system", actor)
+	}
+	if via != "system" || objectID != "network-access" || objectName != "watch" || changes != 1 {
+		t.Fatalf("reverted audit = via %q object %q name %q changes %d", via, objectID, objectName, changes)
+	}
+}

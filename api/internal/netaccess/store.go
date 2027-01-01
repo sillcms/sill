@@ -10,6 +10,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"gocms/api/internal/audit"
 	"gocms/api/internal/db"
 )
 
@@ -144,7 +145,14 @@ func (s *Store) Revert(ctx context.Context, version uuid.UUID) (State, error) {
 		if current.ConfirmBy == nil || s.now().Before(*current.ConfirmBy) || current.Former == nil {
 			return State{}, ErrChanged
 		}
-		return writeState(ctx, tx, State{Rule: *current.Former}, uuid.Nil, s.now())
+		saved, err := writeState(ctx, tx, State{Rule: *current.Former}, uuid.Nil, s.now())
+		if err != nil {
+			return State{}, err
+		}
+		if err := audit.RecordSystemTx(ctx, tx, "network_access.reverted", "setting", "network-access", saved.Mode, len(saved.Networks)); err != nil {
+			return State{}, err
+		}
+		return saved, nil
 	})
 }
 

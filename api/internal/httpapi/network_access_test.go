@@ -422,3 +422,93 @@ func TestNetworkAccessBlockedList(t *testing.T) {
 		t.Fatalf("row = %+v", row)
 	}
 }
+
+func TestNetworkAccessAuditWrites(t *testing.T) {
+	var store *netaccess.Store
+	app, pool := newApp(t, func(d *httpapi.Deps) {
+		_, testPeer, _ := net.ParseCIDR("0.0.0.0/32")
+		d.TrustedProxies = []*net.IPNet{testPeer}
+		store = netaccess.NewStore(d.Pool, nil)
+		d.NetworkAccessStore = store
+	})
+	personWithPassword(t, pool, "network-audit@example.test")
+	if _, err := pool.Exec(t.Context(), `UPDATE users SET role = 'administrator' WHERE email = 'network-audit@example.test'`); err != nil {
+		t.Fatal(err)
+	}
+	cookie := sessionCookie(t, login(t, app, "network-audit@example.test", sessionPassword))
+	send := func(method, path, body string) (int, []byte) {
+		t.Helper()
+		req := httptest.NewRequest(method, path, strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set(auth.CSRFHeader, "1")
+		req.Header.Set("X-Forwarded-For", "192.0.2.5")
+		req.AddCookie(cookie)
+		resp, err := app.Test(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		out, err := io.ReadAll(resp.Body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return resp.StatusCode, out
+	}
+	const base = "/api/v1/admin/security/network-access"
+	status, body := send("PUT", base, `{"mode":"watch","networks":[{"id":"office","name":"Office","range":"192.0.2.0/24","use":"all"}]}`)
+	if status != 200 {
+		t.Fatalf("watch save = %d %s", status, body)
+	}
+	var saved struct {
+		Data struct {
+			Version uuid.UUID `json:"version"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(body, &saved); err != nil {
+		t.Fatal(err)
+	}
+	status, body = send("PUT", base, `{"mode":"on","networks":[{"id":"office","name":"Office","range":"192.0.2.0/24","use":"all"}],"version":"`+saved.Data.Version.String()+`"}`)
+	if status != 200 {
+		t.Fatalf("on save = %d %s", status, body)
+	}
+	if err := json.Unmarshal(body, &saved); err != nil {
+		t.Fatal(err)
+	}
+	status, body = send("POST", base+"/confirm", `{"version":"`+saved.Data.Version.String()+`"}`)
+	if status != 200 {
+		t.Fatalf("confirm = %d %s", status, body)
+	}
+	rows, err := pool.Query(t.Context(), `SELECT action, object_id, object_name, changes FROM audit_log WHERE action LIKE 'network_access.%' ORDER BY created_at, id`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	type row struct {
+		action, objectID, objectName string
+		changes                      int
+	}
+	var got []row
+	for rows.Next() {
+		var r row
+		if err := rows.Scan(&r.action, &r.objectID, &r.objectName, &r.changes); err != nil {
+			t.Fatal(err)
+		}
+		got = append(got, r)
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	want := []row{
+		{"network_access.changed", "network-access", "watch", 1},
+		{"network_access.changed", "network-access", "on", 1},
+		{"network_access.confirmed", "network-access", "on", 1},
+	}
+	if len(got) != len(want) {
+		t.Fatalf("audit rows = %+v, want %+v", got, want)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Errorf("audit row %d = %+v, want %+v", i, got[i], want[i])
+		}
+	}
+}
