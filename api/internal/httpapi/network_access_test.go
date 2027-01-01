@@ -488,7 +488,7 @@ func TestNetworkAccessAuditWrites(t *testing.T) {
 		return resp.StatusCode, out
 	}
 	const base = "/api/v1/admin/security/network-access"
-	status, body := send("PUT", base, `{"mode":"watch","networks":[{"id":"office","name":"Office","range":"192.0.2.0/24","use":"all"}]}`)
+	status, body := send("PUT", base, `{"mode":"watch","networks":[{"id":"office","name":"Office","range":"192.0.2.0/24","use":"all"},{"id":"backup","name":"Backup","range":"198.51.100.0/24","use":"all"}]}`)
 	if status != 200 {
 		t.Fatalf("watch save = %d %s", status, body)
 	}
@@ -500,7 +500,7 @@ func TestNetworkAccessAuditWrites(t *testing.T) {
 	if err := json.Unmarshal(body, &saved); err != nil {
 		t.Fatal(err)
 	}
-	status, body = send("PUT", base, `{"mode":"on","networks":[{"id":"office","name":"Office","range":"192.0.2.0/24","use":"all"}],"version":"`+saved.Data.Version.String()+`"}`)
+	status, body = send("PUT", base, `{"mode":"on","networks":[{"id":"office","name":"Office","range":"192.0.2.0/24","use":"all"},{"id":"backup","name":"Backup","range":"198.51.100.0/24","use":"all"}],"version":"`+saved.Data.Version.String()+`"}`)
 	if status != 200 {
 		t.Fatalf("on save = %d %s", status, body)
 	}
@@ -532,9 +532,9 @@ func TestNetworkAccessAuditWrites(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := []row{
-		{"network_access.changed", "network-access", "watch", 1},
-		{"network_access.changed", "network-access", "on", 1},
-		{"network_access.confirmed", "network-access", "on", 1},
+		{"network_access.changed", "network-access", "watch", 2},
+		{"network_access.changed", "network-access", "on", 2},
+		{"network_access.confirmed", "network-access", "on", 2},
 	}
 	if len(got) != len(want) {
 		t.Fatalf("audit rows = %+v, want %+v", got, want)
