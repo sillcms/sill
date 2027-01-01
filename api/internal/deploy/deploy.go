@@ -946,6 +946,11 @@ func (w *Worker) startRun(ctx context.Context, job *river.Job[StaticDeployArgs],
 			buildsStatic = false
 		}
 		desc := describeRun(job.Args.Reason, r.changes, r.tags)
+		// A run before this one can have taken the purge's work. Recorded as a
+		// publish, it would count as the upload that held updates wait for.
+		if len(r.changes) == 0 && payloadTagsOnly(r.addressPurge, r.tags) {
+			desc = Change{Kind: KindCachePurge, Summary: "Purged single addresses"}
+		}
 		r.actorID = desc.ActorID
 		r.impersonatorID = desc.ImpersonatorID
 		r.summary = desc.Summary

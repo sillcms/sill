@@ -263,6 +263,31 @@ func TestPublishStatusReadsOnlyTheSkippedRunAfterTheUpload(t *testing.T) {
 	}
 }
 
+func TestPublishStatusStaysHeldAfterAnAddressPurgeWithNothingLeft(t *testing.T) {
+	app, pool := staticStatusApp(t, uploadsConfigured)
+	var actor uuid.UUID
+	if err := pool.QueryRow(t.Context(), `SELECT id FROM users LIMIT 1`).Scan(&actor); err != nil {
+		t.Fatalf("read actor: %v", err)
+	}
+	connectStatusHost(t, pool, false)
+	insertFinishedPublish(t, pool, actor, "Published 'Waiting'", skippedPayload(heldChange(actor, "Published 'Waiting'")), true)
+	worker := deploy.NewWorker(pool, deploy.Settings{Debounce: time.Millisecond}, deploy.PublisherFunc(func(context.Context, deploy.PublishEvent) error { return nil }))
+	if err := worker.Work(t.Context(), &river.Job[deploy.StaticDeployArgs]{Args: deploy.StaticDeployArgs{Reason: "content_changed", AddressPurge: true}}); err != nil {
+		t.Fatalf("run the address purge: %v", err)
+	}
+	var kind, summary string
+	if err := pool.QueryRow(t.Context(), `SELECT kind, summary FROM deploys ORDER BY id DESC LIMIT 1`).Scan(&kind, &summary); err != nil {
+		t.Fatalf("read the run: %v", err)
+	}
+	if kind != deploy.KindCachePurge || summary != "Purged single addresses" {
+		t.Errorf("run = %q %q, want an address purge", kind, summary)
+	}
+	got := statusOf(t, app)
+	if got.State != "held" || got.Count != 1 || len(got.Changes) != 1 || got.Changes[0].Summary != "Published 'Waiting'" {
+		t.Fatalf("status = %+v, want the one update that is not uploaded yet", got)
+	}
+}
+
 func TestPublishStatusLinksAPublishedEntryByID(t *testing.T) {
 	app, _ := staticStatusApp(t)
 	status, body := request(t, app, http.MethodPost, "/api/v1/admin/entries", adminToken, `{"type":"post","slug":"linked","lang":"en","title":"Linked"}`)
