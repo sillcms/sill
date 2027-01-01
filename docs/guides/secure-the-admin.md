@@ -148,7 +148,13 @@ services:
             range: 203.0.113.0/28
 ```
 
-Use the file or the variable, not both. The server reads either one only when it starts, so restart it after every change; with Compose that is `docker compose restart api`. The API read then reports source `configuration`, saving through the API answers `409`, and checking an address and reading blocked attempts still work.
+Use the file or the variable, not both. The server reads either one only when it starts, so restart it after every change. With Compose, recreate the container because environment variables and mounts are fixed when it is created:
+
+```sh
+docker compose --profile app up -d --force-recreate api
+```
+
+The API read then reports source `configuration`, saving through the API answers `409`, and checking an address and reading blocked attempts still work.
 
 Terraform can produce the document without a Sill provider. This example needs no provider at all:
 
@@ -181,7 +187,7 @@ terraform output -raw yaml > network-access.yaml
 
 `terraform output -raw json` is accepted too. How the output reaches the host depends on the host: write it in a deployment step, or read it there and set `ADMIN_NETWORK_ACCESS`.
 
-If a wrong file stops the server or locks everyone out, set `ADMIN_NETWORK_ACCESS=off` and restart. That value wins even when `ADMIN_NETWORK_ACCESS_FILE` is still set, so the broken file is not read; it also turns every network rule off while `off` is set. Correct or remove the configuration, remove `off`, and restart again.
+If a wrong file stops the server or locks everyone out, set `ADMIN_NETWORK_ACCESS=off` and restart the server (with Compose, use the recreate command above). That value wins even when `ADMIN_NETWORK_ACCESS_FILE` is still set, so the broken file is not read; it also turns every network rule off while `off` is set. Correct or remove the configuration, remove `off`, and restart again.
 
 ## Give the admin no public address
 
