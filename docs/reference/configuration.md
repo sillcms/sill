@@ -138,7 +138,7 @@ The readiness check (`POST /api/v1/admin/agent-readiness/run`) is stricter: with
 
 ### Allowed networks in configuration
 
-`ADMIN_NETWORK_ACCESS_FILE` names a JSON or YAML file, and `ADMIN_NETWORK_ACCESS` holds the same document as text. JSON is read through the YAML parser, so either output of Terraform's `jsonencode` or `yamlencode` is accepted. The document is at most 256 KiB and exactly one document; anchors, aliases, merge keys and tags are refused, and so is a line break other than LF or CRLF. Unknown or duplicate keys, a missing or wrong `version`, a missing or wrong `mode`, wrong value types, an unreadable file and empty text stop startup. Errors normally name the line, and the network's position and name when the error belongs to one network.
+`ADMIN_NETWORK_ACCESS_FILE` names a JSON or YAML file, and `ADMIN_NETWORK_ACCESS` holds the same document as text. JSON is read through the YAML parser, so either output of Terraform's `jsonencode` or `yamlencode` is accepted. The document is UTF-8 text of at most 256 KiB and exactly one document; anchors, aliases, merge keys and tags are refused, and so is a line break other than LF or CRLF. Unknown or duplicate keys, a missing or wrong `version`, a missing or wrong `mode`, wrong value types, an unreadable file and empty text stop startup. Errors normally name the line, and the network's position and name when the error belongs to one network.
 
 ```yaml
 version: 1

@@ -7,6 +7,7 @@ import (
 	"os"
 	"strings"
 	"testing"
+	"unicode/utf16"
 
 	"gocms/api/internal/netaccess"
 )
@@ -97,6 +98,14 @@ func TestParseRuleReadsJSONAndYAML(t *testing.T) {
 	})
 }
 
+func utf16Text(text string) string {
+	out := []byte{0xff, 0xfe}
+	for _, unit := range utf16.Encode([]rune(text)) {
+		out = append(out, byte(unit), byte(unit>>8))
+	}
+	return string(out)
+}
+
 func TestParseRuleRefusals(t *testing.T) {
 	base := "version: 1\nmode: on\nnetworks:\n  - name: Office\n    range: 203.0.113.0/28\n"
 	large := append([]byte("version: 1\nmode: on\n# "), bytes.Repeat([]byte("x"), netaccess.MaxDocumentBytes)...)
@@ -125,6 +134,11 @@ func TestParseRuleRefusals(t *testing.T) {
 		{"alias without an anchor", "*secret-value\n", "aliases are not allowed", nil},
 		{"long unknown key", strings.Repeat("k", 50) + ": 1\n", `line 1: unknown key "` + strings.Repeat("k", 40) + `…"`, nil},
 		{"long network name", "version: 1\nmode: on\nnetworks:\n  - name: " + strings.Repeat("n", 50) + "\n", `line 4: networks[0] "` + strings.Repeat("n", 40) + `…": range is required`, nil},
+		{"standard tag on the list", "version: 1\nmode: off\nnetworks: !!seq []\n", "line 3: tags are not allowed", nil},
+		{"standard tag on the document", "!!map {version: 1, mode: off}\n", "line 1: tags are not allowed", nil},
+		{"standard tag on a value", "version: 1\nmode: !!str off\n", "line 2: tags are not allowed", nil},
+		{"tag on a key", "version: 1\n!!str mode: off\n", "line 2: tags are not allowed", nil},
+		{"UTF-16 with a hidden line break", utf16Text("version: 1\nmode: on\nnetworks:\n  # note\u2028  - {name: Hidden, range: 198.51.100.0/24}\n"), "line 1: the document must be UTF-8 text", nil},
 		{"merge key", "version: 1\nmode: off\n<<: {mode: on}\n", "line 3: merge keys are not allowed", nil},
 		{"unknown key", "version: 1\nmode: off\nnetwork: []\n", `line 3: unknown key "network"`, nil},
 		{"unknown network key", "version: 1\nmode: on\nnetworks:\n  - name: Office\n    range: 203.0.113.0/28\n    cidr: 203.0.113.0/28\n", `line 6: networks[0] "Office": unknown key "cidr"`, nil},

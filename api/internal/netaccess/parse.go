@@ -32,6 +32,10 @@ func ParseRule(data []byte, trusted []netip.Prefix) (Rule, error) {
 	if len(data) > MaxDocumentBytes {
 		return Rule{}, documentError(1, "network access document is larger than 256 KiB")
 	}
+	// The YAML parser reads UTF-16 too, which the checks below can't.
+	if !utf8.Valid(data) {
+		return Rule{}, documentError(1, "the document must be UTF-8 text")
+	}
 	if err := refuseHiddenLineBreaks(data); err != nil {
 		return Rule{}, err
 	}
@@ -259,9 +263,7 @@ func refuseYAMLReferences(document *yaml.Node) error {
 		{func(n *yaml.Node) bool { return n.Kind == yaml.AliasNode }, "aliases are not allowed"},
 		{func(n *yaml.Node) bool { return n.Tag == "!!merge" }, "merge keys are not allowed"},
 		{func(n *yaml.Node) bool { return n.Anchor != "" }, "anchors are not allowed"},
-		{func(n *yaml.Node) bool {
-			return n.Kind == yaml.MappingNode && n.ShortTag() != "!!map" || n.Kind == yaml.SequenceNode && n.ShortTag() != "!!seq"
-		}, "tags are not allowed"},
+		{func(n *yaml.Node) bool { return n.Style&yaml.TaggedStyle != 0 }, "tags are not allowed"},
 	} {
 		var walk func(*yaml.Node, string) error
 		walk = func(n *yaml.Node, prefix string) error {
