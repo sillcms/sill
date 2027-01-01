@@ -90,6 +90,10 @@ API compatibility follows [docs/api/versioning.md](docs/api/versioning.md): addi
 - **Archive for old log rows:** set `LOG_ARCHIVE_DIR` to a private directory, and the daily cleanup writes expired rows of the audit log, login history, redirect hits and not-found log to Parquet files before it deletes them. It reads each file back and deletes the rows only when they match. Login history files leave out the IP address and browser. `LOG_ARCHIVE_DAYS` deletes old files; by default they stay. A warning in the server log says when deleting old files ran out of time. Off by default, local disk only. See [Keep expired log rows as Parquet files](docs/guides/admin.md#keep-expired-log-rows-as-parquet-files).
 - **Connected accounts:** people connect and disconnect their own single sign-on account under **Account security**, with their password. Connecting asks the provider to show its account chooser; `OIDC_SELECT_ACCOUNT=false` turns that off for a provider that refuses it. A disconnect signs them out everywhere else single sign-on may have been used and ends their trust in every browser, and the last way to sign in can't be removed. The person gets an email about each change. **Security** shows how many users have an account of the provider connected.
 - **More than one single sign-on provider:** `OIDC_PROVIDERS` adds up to five providers beside the main one, each with its own sign-in button, callback address and **Connect** action. A further provider only signs in an already connected account: it creates none, links none by verified email, accepts no invite and starts managing no email address. **Security** shows how many users each provider has. See [Add further single sign-on providers](docs/guides/admin.md#add-further-single-sign-on-providers).
+- **Connect a monitoring service in the admin:** under **Integrations → Monitoring** an administrator connects one service that takes OpenTelemetry (OTLP over HTTP) and chooses logs, metrics or both. Sill tries the service before it saves, stores the key encrypted and never shows it again, and every server follows a change within a minute without a restart. The address must be public and use `https`; `MONITORING_ALLOW_PRIVATE_ADDRESSES=true` allows a collector on your own network. Endpoint variables in the server's environment still win, and a restored copy sends nothing until someone turns it on. See [Connect a service in the admin](docs/guides/logging.md#connect-a-service-in-the-admin).
+- **See whether logs and metrics arrive:** the same page shows for each whether the service accepts it, when it last did, and the cause in plain words when it doesn't. **Send a test log** sends one log and shows the service's answer. See [See whether it arrives](docs/guides/logging.md#see-whether-it-arrives).
+- **More metrics:** beside the front door, Sill exports API request times, publish runs, deploy hooks, mail, jobs, the job queue and the database pool. Labels hold no path, address, email or user id. See the [list of metrics](docs/guides/logging.md#opentelemetry-export).
+- **Guide for monitoring services:** what to enter for Grafana Cloud, groundcover, Datadog and Splunk, and how to run an OpenTelemetry Collector where a service needs one. None was tried with a real account yet. See [Send logs and metrics to a monitoring service](docs/guides/monitoring-services.md).
 
 ### Changed
 
@@ -260,6 +264,8 @@ API compatibility follows [docs/api/versioning.md](docs/api/versioning.md): addi
 - A site that goes back from live to static no longer shows the build from before it went live. The renderer serves the pages until a new build is ready.
 - A switch between live and static that is saved while a publish starts is published right after it. Until now it could be lost until the next change.
 - A visitor's request gets its page, headers and error page from one static build, also when that build is taken out of service at that moment.
+- A monitoring service that refuses the data, or sends stray bytes after its answer, no longer makes Sill log and send the same line again without end. A failed export gives one warning on standard output.
+- When logging can't start, the server names the settings to check and exits with code 1 instead of crashing.
 
 ### Security
 
@@ -295,3 +301,5 @@ API compatibility follows [docs/api/versioning.md](docs/api/versioning.md): addi
 - API tokens limited to `settings:manage` no longer see who last changed the mail settings.
 - A person whose authenticator app stopped counting under the two-step rules is still asked for its code at sign-in, until they set up a method that counts.
 - The sign-in code step keeps a person signed in only while the site allows **Keep me signed in**.
+- The API answers a request it can't read with fixed words instead of the parser's text, which quoted the request's headers.
+- Exports to a monitoring service follow a redirect only on the same host and never from HTTPS to HTTP, so the key headers can't reach another host. Neither the service's answer nor its full address is written to the log.
