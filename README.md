@@ -159,6 +159,7 @@ The API listener answers two probes. `GET /healthz` only proves the process is a
 | [Caching and publishing](docs/guides/caching-and-publishing.md) | Front door, cache tags, publishers, redirects |
 | [Media storage](docs/guides/media-storage.md) | Local, S3, R2, CORS and migration |
 | [Email](docs/guides/email.md) | Sender, DNS check, which notifications send mail, tests and failed mail |
+| [Monitoring services](docs/guides/monitoring-services.md) | Sending logs and metrics to Grafana Cloud, groundcover, Datadog, Splunk or a collector |
 | [Webhooks](docs/guides/webhooks.md) | Outgoing webhooks for publish, update, unpublish and delete |
 | [Backups](docs/guides/backups.md) | Database dumps, media backups and the restore drill |
 | [Hosting](docs/guides/hosting.md), [Docker](docs/guides/deploy-docker.md), [Railway](docs/guides/deploy-railway.md) | Recommended hosts, and how to deploy Sill on your own server |
