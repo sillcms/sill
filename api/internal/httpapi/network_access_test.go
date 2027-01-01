@@ -613,3 +613,63 @@ func TestNetworkAccessDoesNotCheckSignInPassword(t *testing.T) {
 		t.Fatalf("sessions before/after = %d/%d: the password was checked", before, after)
 	}
 }
+
+func TestNetworkAccessForwardedForChains(t *testing.T) {
+	pool := testdb.Open(t)
+	store := netaccess.NewStore(pool, nil)
+	if _, err := store.Save(t.Context(), "on", []netaccess.NetworkInput{{ID: "office", Name: "Office", Range: "192.0.2.0/24", Use: "all"}}, uuid.Nil, uuid.Nil, "192.0.2.1", nil); err != nil {
+		t.Fatal(err)
+	}
+	follower := netaccess.NewFollower(store, nil)
+	if err := follower.Refresh(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	_, testPeer, _ := net.ParseCIDR("0.0.0.0/32")
+	_, secondProxy, _ := net.ParseCIDR("192.0.2.2/32")
+	app, _ := newAppWithPool(t, pool, func(d *httpapi.Deps) {
+		d.TrustedProxies = []*net.IPNet{testPeer, secondProxy}
+		d.NetworkAccess = follower
+	})
+	for _, tt := range []struct {
+		name  string
+		lines []string
+		want  int
+	}{
+		{"single inside", []string{"192.0.2.9"}, 401},
+		{"single outside", []string{"198.51.100.30"}, 403},
+		{"chain of two inside", []string{"192.0.2.9, 192.0.2.2"}, 401},
+		{"chain of two outside", []string{"198.51.100.30, 192.0.2.2"}, 403},
+		{"forged inside before outside hop", []string{"192.0.2.9, 198.51.100.30, 192.0.2.2"}, 403},
+		{"several header lines", []string{"198.51.100.30", "192.0.2.2"}, 403},
+		{"malformed first address", []string{"junk, 192.0.2.2"}, 403},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			req := httptest.NewRequest("GET", "/api/v1/admin/me", nil)
+			for _, line := range tt.lines {
+				req.Header.Add("X-Forwarded-For", line)
+			}
+			resp, err := app.Test(req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			body, _ := io.ReadAll(resp.Body)
+			resp.Body.Close()
+			if resp.StatusCode != tt.want {
+				t.Fatalf("status = %d body %s, want %d", resp.StatusCode, body, tt.want)
+			}
+		})
+	}
+
+	untrusted, _ := newAppWithPool(t, pool, func(d *httpapi.Deps) { d.NetworkAccess = follower })
+	req := httptest.NewRequest("GET", "/api/v1/admin/me", nil)
+	req.Header.Set("X-Forwarded-For", "192.0.2.9")
+	resp, err := untrusted.Test(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if resp.StatusCode != 403 || !strings.Contains(string(body), `"code":"network_not_allowed"`) {
+		t.Fatalf("untrusted forwarded status = %d body %s, want network refusal", resp.StatusCode, body)
+	}
+}
