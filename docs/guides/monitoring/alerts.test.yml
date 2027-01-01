@@ -12,7 +12,7 @@ tests:
       - {series: 'cms_publish_runs_total{job="s",result="succeeded"}', values: '0+1x60'}
       - {series: 'cms_publish_hook_deliveries_total{job="s",result="failed"}', values: '0x60'}
       - {series: 'cms_jobs_count{job="s",state="waiting"}', values: '100x60'}
-      - {series: 'cms_jobs_count{job="s",state="discarded"}', values: '4x60'}
+      - {series: 'cms_jobs_discarded_total{job="s"}', values: '4x60'}
       - {series: 'cms_mail_messages_total{job="s",result="refused"}', values: '0x20 2x40'}
       - {series: 'cms_mail_messages_total{job="s",result="withheld"}', values: '0+5x60'}
       - {series: 'db_client_connection_count{job="s",db_client_connection_state="used"}', values: '8x60'}
@@ -31,6 +31,35 @@ tests:
       - {series: 'http_server_request_duration_seconds_count{job="s",http_response_status_code="200"}', values: '0+1x60'}
       - {series: 'http_server_request_duration_seconds_count{job="s",http_response_status_code="503"}', values: '0+1x60'}
     alert_rule_test: [{eval_time: 30m, alertname: SillAPIErrors, exp_alerts: []}]
+  - name: exactly three mails that failed stay silent
+    interval: 1m
+    input_series:
+      - {series: 'cms_mail_messages_total{job="s",result="failed"}', values: '7x10 8x5 9x5 10x40'}
+    alert_rule_test: [{eval_time: 30m, alertname: SillMailNotDelivered, exp_alerts: []}]
+  - name: four mails that failed raise the alert
+    interval: 1m
+    input_series:
+      - {series: 'cms_mail_messages_total{job="s",result="failed"}', values: '7x10 8x5 9x5 11x40'}
+    promql_expr_test:
+      - {expr: 'count(ALERTS{alertname="SillMailNotDelivered"})', eval_time: 30m, exp_samples: [{labels: '{}', value: 1}]}
+  - name: one server of two without free connections raises the alert
+    interval: 1m
+    input_series:
+      - {series: 'cms_publish_runs_total{job="s",instance="a",result="failed"}', values: '0x60'}
+      - {series: 'db_client_connection_count{job="s",instance="a",db_client_connection_state="used"}', values: '20x60'}
+      - {series: 'db_client_connection_limit{job="s",instance="a"}', values: '20x60'}
+      - {series: 'db_client_connection_count{job="s",instance="b",db_client_connection_state="used"}', values: '2x60'}
+      - {series: 'db_client_connection_limit{job="s",instance="b"}', values: '20x60'}
+    promql_expr_test:
+      - {expr: 'count by (instance) (ALERTS{alertname="SillDatabasePoolNearlyUsedUp",alertstate="firing"})', eval_time: 30m, exp_samples: [{labels: '{instance="a"}', value: 1}]}
+  - name: another program in the same Prometheus stays silent
+    interval: 1m
+    input_series:
+      - {series: 'http_server_request_duration_seconds_count{job="other",http_response_status_code="503"}', values: '0+25x60'}
+      - {series: 'db_client_connection_count{job="other",db_client_connection_state="used"}', values: '20x60'}
+      - {series: 'db_client_connection_limit{job="other"}', values: '20x60'}
+    promql_expr_test:
+      - {expr: 'count(ALERTS)', eval_time: 30m, exp_samples: []}
   - name: everything is wrong
     interval: 1m
     input_series:
@@ -40,7 +69,7 @@ tests:
       - {series: 'cms_publish_hook_deliveries_total{job="s",result="failed"}', values: '0x25 1x35'}
       - {series: 'cms_jobs_count{job="s",instance="a",state="waiting"}', values: '150x60'}
       - {series: 'cms_jobs_count{job="s",instance="b",state="waiting"}', values: '150x60'}
-      - {series: 'cms_jobs_count{job="s",state="discarded"}', values: '4x25 5x35'}
+      - {series: 'cms_jobs_discarded_total{job="s"}', values: '0x25 1x35'}
       - {series: 'cms_mail_messages_total{job="s",result="failed"}', values: '0x20 0+1x40'}
       - {series: 'db_client_connection_count{job="s",db_client_connection_state="used"}', values: '19x60'}
       - {series: 'db_client_connection_limit{job="s"}', values: '20x60'}

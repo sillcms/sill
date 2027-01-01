@@ -225,13 +225,13 @@ Two files show and watch the metrics once they reach a Prometheus or a service t
 
 | Alert | Raised when |
 | --- | --- |
-| `SillAPIErrors` | More than 5 % of the API requests get a 5xx answer for 5 minutes, and more than 5 in 5 minutes |
+| `SillAPIErrors` | More than 5 % of the API requests get a 5xx answer for 5 minutes, and there are more than about 5 in 5 minutes |
 | `SillPublishFailed` | A publish run failed in the last 15 minutes |
 | `SillDeployHookFailed` | A deploy hook failed after all its retries in the last 15 minutes |
 | `SillJobsPileUp` | More than 100 jobs wait for 10 minutes |
-| `SillJobDiscarded` | A job was given up in the last 15 minutes |
+| `SillJobDiscarded` | A job was given up after its last try in the last 15 minutes |
 | `SillMailNotDelivered` | More than 3 mails were refused or failed in 30 minutes |
-| `SillDatabasePoolNearlyUsedUp` | More than 90 % of the database connections are in use for 5 minutes |
+| `SillDatabasePoolNearlyUsedUp` | A server uses more than 90 % of its database connections for 5 minutes |
 
 The limits are starting points: change them to fit your site. No metric shows that the front door has lost its connection for clearing pages, so search the logs for that one. In Grafana with Loki: `{service_name="go-cms"} | event="cache.purge_listener_stopped"`.
 

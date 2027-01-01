@@ -34,12 +34,11 @@
           "uid": "${datasource}"
         },
         "query": {
-          "query": "label_values(db_client_connection_limit, job)",
+          "query": "label_values(cms_publish_runs_total, job)",
           "refId": "service"
         },
-        "definition": "label_values(db_client_connection_limit, job)",
+        "definition": "label_values(cms_publish_runs_total, job)",
         "includeAll": true,
-        "allValue": ".+",
         "multi": true,
         "current": {
           "text": [

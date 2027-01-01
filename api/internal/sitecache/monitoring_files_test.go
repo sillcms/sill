@@ -1,6 +1,7 @@
 package sitecache
 
 import (
+	"encoding/json"
 	"net/http/httptest"
 	"os"
 	"regexp"
@@ -10,6 +11,7 @@ import (
 
 	"github.com/gofiber/fiber/v3"
 	"go.opentelemetry.io/otel/sdk/metric/metricdata"
+	"go.yaml.in/yaml/v3"
 
 	"gocms/api/internal/metrics"
 	"gocms/api/internal/testdb"
@@ -37,6 +39,74 @@ func prometheusNames(data metricdata.ResourceMetrics) map[string]bool {
 		}
 	}
 	return names
+}
+
+// usedMetrics returns the metric names in a PromQL expression: what is left
+// without strings, label lists, functions, keywords and Grafana variables.
+func usedMetrics(expr string) []string {
+	for _, notMetric := range []string{
+		`"[^"]*"`, `\{[^}]*\}`, `\[[^\]]*\]`, `\$\w+`,
+		`\b(by|on|ignoring|without|group_left|group_right)\s*\([^)]*\)`,
+		`\b\w+\s*\(`, `\b(and|or|unless|offset|bool)\b`, `\b[\d.]+\w*`,
+	} {
+		expr = regexp.MustCompile(notMetric).ReplaceAllString(expr, " ")
+	}
+	return regexp.MustCompile(`[a-zA-Z_:][\w:]*`).FindAllString(expr, -1)
+}
+
+func dashboardQueries(t *testing.T) []string {
+	t.Helper()
+	content, err := os.ReadFile("../../../docs/guides/monitoring/grafana-dashboard.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var dashboard struct {
+		Panels []struct {
+			Targets []struct{ Expr string }
+		}
+		Templating struct {
+			List []struct{ Definition string }
+		}
+	}
+	if err := json.Unmarshal(content, &dashboard); err != nil {
+		t.Fatal(err)
+	}
+	var queries []string
+	for _, panel := range dashboard.Panels {
+		for _, target := range panel.Targets {
+			queries = append(queries, target.Expr)
+		}
+	}
+	for _, variable := range dashboard.Templating.List {
+		if name, ok := strings.CutPrefix(variable.Definition, "label_values("); ok {
+			name, _, _ = strings.Cut(name, ",")
+			queries = append(queries, name)
+		}
+	}
+	return queries
+}
+
+func alertQueries(t *testing.T) []string {
+	t.Helper()
+	content, err := os.ReadFile("../../../docs/guides/monitoring/alerts.yml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var file struct {
+		Groups []struct {
+			Rules []struct{ Expr string }
+		}
+	}
+	if err := yaml.Unmarshal(content, &file); err != nil {
+		t.Fatal(err)
+	}
+	var queries []string
+	for _, group := range file.Groups {
+		for _, rule := range group.Rules {
+			queries = append(queries, rule.Expr)
+		}
+	}
+	return queries
 }
 
 func TestTheDashboardAndAlertsUseOnlyExportedMetrics(t *testing.T) {
@@ -71,19 +141,19 @@ func TestTheDashboardAndAlertsUseOnlyExportedMetrics(t *testing.T) {
 	// Recorded only by a running job queue; internal/metrics tests its name.
 	exported["cms_jobs_duration_seconds_count"] = true
 
-	metric := regexp.MustCompile(`\b(?:cms|http|db)_[a-z_]+\{|\b(?:cms|http|db)_[a-z_]+\[|\bdb_client_connection_limit\b`)
-	for _, file := range []string{"grafana-dashboard.json", "alerts.yml"} {
-		content, err := os.ReadFile("../../../docs/guides/monitoring/" + file)
-		if err != nil {
-			t.Fatal(err)
+	for file, queries := range map[string][]string{"grafana-dashboard.json": dashboardQueries(t), "alerts.yml": alertQueries(t)} {
+		if len(queries) < 7 {
+			t.Errorf("%s: found only %d queries", file, len(queries))
 		}
-		used := metric.FindAllString(string(content), -1)
-		if len(used) < 5 {
-			t.Errorf("%s: found only %d metrics", file, len(used))
-		}
-		for _, name := range used {
-			if name = strings.TrimRight(name, "{["); !exported[name] {
-				t.Errorf("%s uses %s, which the server doesn't export", file, name)
+		for _, query := range queries {
+			used := usedMetrics(query)
+			if len(used) == 0 {
+				t.Errorf("%s: no metric found in %s", file, query)
+			}
+			for _, name := range used {
+				if !exported[name] {
+					t.Errorf("%s uses %s, which the server doesn't export", file, name)
+				}
 			}
 		}
 	}

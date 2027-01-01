@@ -1,4 +1,6 @@
 # Alert rules for Sill, in Prometheus format. See ../monitoring-services.md.
+# "and on (job) cms_publish_runs_total" leaves out other programs: only Sill
+# exports that counter, and always.
 groups:
   - name: sill
     rules:
@@ -7,6 +9,7 @@ groups:
           sum by (job) (rate(http_server_request_duration_seconds_count{http_response_status_code=~"5.."}[5m]))
             / sum by (job) (rate(http_server_request_duration_seconds_count[5m])) > 0.05
           and sum by (job) (increase(http_server_request_duration_seconds_count{http_response_status_code=~"5.."}[5m])) > 5
+          and on (job) cms_publish_runs_total
         for: 5m
         labels: { severity: critical }
         annotations:
@@ -32,23 +35,24 @@ groups:
           summary: Jobs wait longer than they should
           description: "{{ $value }} jobs have been due for a while. Mail, publishing and scheduled entries run late."
       - alert: SillJobDiscarded
-        expr: max by (job) (delta(cms_jobs_count{state="discarded"}[15m])) > 0
+        expr: sum by (job) (increase(cms_jobs_discarded_total[15m])) > 0
         labels: { severity: warning }
         annotations:
           summary: A job was given up after all its retries
           description: Look for the log records of that time with level error.
       - alert: SillMailNotDelivered
-        expr: sum by (job) (increase(cms_mail_messages_total{result=~"refused|failed"}[30m])) > 3
+        expr: round(sum by (job) (increase(cms_mail_messages_total{result=~"refused|failed"}[30m]))) > 3
         labels: { severity: warning }
         annotations:
           summary: Mail isn't delivered
           description: The mail server refused or failed several tries within 30 minutes. Invitations and password resets may be missing.
       - alert: SillDatabasePoolNearlyUsedUp
         expr: |
-          sum by (job) (db_client_connection_count{db_client_connection_state="used"})
-            / sum by (job) (db_client_connection_limit) > 0.9
+          db_client_connection_count{db_client_connection_state="used"}
+            / ignoring (db_client_connection_state) db_client_connection_limit > 0.9
+          and on (job) cms_publish_runs_total
         for: 5m
         labels: { severity: warning }
         annotations:
           summary: Nearly all database connections are in use
-          description: "{{ $value | humanizePercentage }} of the connections of {{ $labels.job }} are in use, so requests start to wait."
+          description: "{{ $value | humanizePercentage }} of the connections of one server of {{ $labels.job }} are in use, so its requests start to wait."
