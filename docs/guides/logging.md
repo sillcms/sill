@@ -77,8 +77,13 @@ endpoint. Use `OTEL_EXPORTER_OTLP_LOGS_ENDPOINT` or
 two. The environment exporters read the standard `OTEL_EXPORTER_OTLP_*`
 variables themselves, so vendor tokens for them go in
 `OTEL_EXPORTER_OTLP_HEADERS`. The OTel resource carries `service.name` and
-`service.version`. On shutdown the exporters flush within 5 seconds. Without
-an endpoint or stored connection, nothing is exported.
+`service.version`. For the environment's connection, exports are compressed
+with gzip by default. `OTEL_EXPORTER_OTLP_COMPRESSION=none` turns compression
+off; `OTEL_EXPORTER_OTLP_LOGS_COMPRESSION` and
+`OTEL_EXPORTER_OTLP_METRICS_COMPRESSION` apply to one signal and win over the
+general variable. A connection stored in the admin always uses gzip. On shutdown
+the exporters flush within 5 seconds. Without an endpoint or stored connection,
+nothing is exported.
 
 A monitoring service can also be connected in the admin; see
 [Connect a service in the admin](#connect-a-service-in-the-admin). Any
