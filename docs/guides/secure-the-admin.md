@@ -10,8 +10,9 @@ This guide helps an administrator decide who can reach the admin and how people 
 4. **Keep at least two administrators**, each with their own second step. One can then [help the other](admin.md#help-someone-who-lost-their-device) after a lost phone.
 5. **Give each person the smallest role that fits their work**, and each program its own API token.
 6. **Remove access when someone leaves.** Deactivate the account in Sill as well as at your single sign-on provider: Sill doesn't ask the provider again while a session is open.
-7. **Shorten the sessions** on the **Security** page if people use shared computers, and turn off **Allow people to stay signed in**.
-8. **Look at Login history** from time to time. It lists each attempt on your account with its address. Administrators see changes by everyone in the [audit log](admin.md#read-the-audit-log).
+7. **Revoke API tokens nobody uses.** The **API tokens** page shows when each one was last used. [`TOKEN_MAX_LIFETIME`](../reference/configuration.md) sets a limit for all of them.
+8. **Shorten the sessions** on the **Security** page if people use shared computers, and turn off **Allow people to stay signed in**.
+9. **Look at Login history** from time to time. It lists each attempt on your account with its address. Administrators see changes by everyone in the [audit log](admin.md#read-the-audit-log).
 
 ## Choose who can reach the admin
 
@@ -49,6 +50,7 @@ Ask your network team for the address your VPN uses **on the internet**, often c
 
 - **It must be fixed and belong to your company.** Many VPN services share one address between customers; allowing it lets in those customers as well.
 - **It is not your computer's own address.** Addresses that start with `10.` or `192.168.`, and `172.16.` to `172.31.`, exist only inside a network. Use them only when the server is in that network too.
+- **Be careful with addresses from `100.64.` to `100.127.`** This range, `100.64.0.0/10`, is [shared by internet providers](https://www.rfc-editor.org/rfc/rfc6598.html) for their own networks, so it doesn't identify a company. [Tailscale gives devices addresses from it](https://tailscale.com/docs/concepts/tailscale-ip-addresses) too. Allow it only when nothing but your tailnet can reach the admin's port.
 - **All admin traffic must go through the VPN.** With a split tunnel, a person's browser may reach the admin from their home address and be refused.
 - **Home and mobile addresses change**, so they make a poor list.
 
