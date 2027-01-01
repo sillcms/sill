@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/google/uuid"
 	"go.opentelemetry.io/contrib/bridges/otelslog"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
@@ -82,7 +83,11 @@ func setup(cfg Config, stdout io.Writer) (func(context.Context) error, *Monitor,
 	}))
 
 	monitor := newMonitor()
-	resourceAttrs := []attribute.KeyValue{semconv.ServiceName(service)}
+	instanceID := configuredInstanceID()
+	if instanceID == "" {
+		instanceID = uuid.NewString()
+	}
+	resourceAttrs := []attribute.KeyValue{semconv.ServiceName(service), semconv.ServiceInstanceID(instanceID)}
 	if version != "" {
 		resourceAttrs = append(resourceAttrs, semconv.ServiceVersion(version))
 	}
@@ -163,6 +168,19 @@ func setup(cfg Config, stdout io.Writer) (func(context.Context) error, *Monitor,
 		otel.SetMeterProvider(provider)
 		return errors.Join(monitor.tellMeterProvider(provider), shutdownLogState(shutdownCtx, logState), shutdownMetricState(shutdownCtx, metricState))
 	}, monitor, nil
+}
+
+func configuredInstanceID() string {
+	environment, err := resource.New(context.Background(), resource.WithFromEnv())
+	if err != nil && !errors.Is(err, resource.ErrPartialResource) {
+		return ""
+	}
+	for _, attr := range environment.Attributes() {
+		if attr.Key == semconv.ServiceInstanceIDKey {
+			return strings.TrimSpace(attr.Value.AsString())
+		}
+	}
+	return ""
 }
 
 // The exporters' own errors hold the whole address, which may contain a key.

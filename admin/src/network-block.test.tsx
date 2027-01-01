@@ -49,10 +49,11 @@ afterEach(async () => {
 
 // The API as someone outside or inside the allowed networks sees it.
 function fakeApi(outside: boolean) {
-  const state = { outside, address: '192.0.2.44', down: false };
+  const state: { outside: boolean; address: string; down: boolean; gateway?: 'gateway_required' | 'gateway_unavailable' | undefined } = { outside, address: '192.0.2.44', down: false };
   globalThis.fetch = Object.assign(
     async (input: Parameters<typeof fetch>[0]) => {
       if (state.down) throw new TypeError('no connection');
+      if (state.gateway) return Response.json({ detail: 'refused', code: state.gateway }, { status: state.gateway === 'gateway_required' ? 403 : 503 });
       if (state.outside) {
         return Response.json({ detail: 'your network is not allowed', code: 'network_not_allowed', address: state.address }, { status: 403 });
       }
@@ -206,4 +207,48 @@ test('live updates refused outside the networks show the page, also when nothing
   server.outside = false;
   await press('Try again');
   await until(() => streams.length === 2, 'a new stream');
+});
+
+test('a request that did not come through the company gateway asks for the company sign-in, not for a VPN', async () => {
+  const server = fakeApi(false);
+  const queryClient = await mount();
+  await until(() => note() !== null, 'the note');
+  const field = note();
+  server.gateway = 'gateway_required';
+  await act(async () => queryClient.invalidateQueries({ queryKey: ['note'] }));
+  await until(() => blockedPage() !== null, 'the page');
+  expect(blockedPage()?.textContent).toContain("Open the admin through your company's sign-in");
+  expect(blockedPage()?.textContent).not.toMatch(/VPN|network|Your address/);
+  expect(note()).toBe(field);
+
+  await press('Try again');
+  await until(() => text().includes("This request didn't come through your company's sign-in either."), 'the answer');
+
+  server.gateway = undefined;
+  await press('Try again');
+  await until(() => blockedPage() === null, 'the admin');
+  expect(note()).toBe(field);
+});
+
+test('a gateway that cannot be checked says that it is not the person, and covers the page until it can', async () => {
+  const server = fakeApi(false);
+  server.gateway = 'gateway_unavailable';
+  await mount({ guarded: true });
+  await until(() => blockedPage() !== null, 'the page');
+  expect(blockedPage()?.textContent).toContain("Sill can't check your company's sign-in");
+  expect(blockedPage()?.textContent).toContain('Nothing is wrong with your account.');
+  server.gateway = undefined;
+  await press('Try again');
+  await until(() => blockedPage() === null && note()?.value === 'saved note', 'the admin');
+});
+
+test('the page follows the newest refusal: first the network, then the gateway', async () => {
+  const server = fakeApi(true);
+  await mount();
+  await until(() => text().includes('Connect to your company network'), 'the page about the network');
+  server.outside = false;
+  server.gateway = 'gateway_required';
+  await press('Try again');
+  await until(() => text().includes("Open the admin through your company's sign-in"), 'the page about the gateway');
+  expect(blockedPage()?.querySelector('[role="alert"]')?.textContent).toBe('');
 });

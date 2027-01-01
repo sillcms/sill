@@ -224,9 +224,20 @@ People still sign in to Sill. The pass only proves that the request came through
 
 A pass stays valid until the time written in it, also when the gateway has ended that person's session or removed them in the meantime. Keep the session time at the gateway short, and deactivate the person on **Users** too when somebody leaves.
 
-First put the gateway in front as described above. Then find the values Sill needs.
+First put the gateway in front as described above.
 
-### Cloudflare Access
+### Turn it on in the admin
+
+1. Open the admin through the gateway, at the address it protects.
+2. Open **Security** as an administrator and find **Company gateway**.
+3. Choose the gateway and enter its details. For Cloudflare Access that is the team domain and the application's Audience (AUD) tag, for Google the audience of the resource.
+4. Select **Check my request**. Sill checks the pass on the request you are sending at that moment and says what is wrong when it doesn't fit. Only a request that passed offers **Turn on**.
+5. Select **Watch only** first when programs use Sill too. Nobody is refused then, and the card lists who came without a pass during the last seven days.
+6. After watching, select **Check my request** again. Select **Turn on**, and then **Keep it on** within ten minutes. Without that answer, Sill goes back to the rule from before. When the allowed networks are set up too, every change of either waits for an answer as long as one of them is on, turning the gateway off included. Both cards then ask **Keep this change?**, and one answer is for the whole rule.
+
+The rule can also come from a file or a variable on the server, as below. The card then shows it and can't change it.
+
+### Cloudflare Access in the configuration
 
 1. Copy the team host name, `<team>.cloudflareaccess.com`, and the Access application's 64-character Application Audience tag. Cloudflare's [JWT validation guide](https://developers.cloudflare.com/cloudflare-one/access-controls/applications/http-apps/authorization-cookie/validating-json/) describes both the pass and the tag.
 2. Add a `gateway` mapping to the network access document with mode `watch`:
@@ -246,7 +257,7 @@ First put the gateway in front as described above. Then find the values Sill nee
 3. Restart Sill with `ADMIN_NETWORK_ACCESS_FILE` or `ADMIN_NETWORK_ACCESS`, as in [Keep the allowed networks in code](#keep-the-allowed-networks-in-code). In `watch` Sill lets requests through and counts a missing or bad pass with reason `gateway` in `GET /api/v1/admin/security/network-access/blocked`. Use the gateway for normal work and check that programs do the same.
 4. Change the gateway mode to `on` and restart again. A request through the gateway continues; a request that reaches Sill without its signed pass answers `403` with `gateway_required`. A rule from configuration has no ten-minute confirmation wait, so the `watch` step is the safeguard.
 
-### Google Identity-Aware Proxy
+### Google Identity-Aware Proxy in the configuration
 
 1. Turn on IAP for the HTTPS resource that serves the admin and give the people who administer the site access in IAP. Google's [signed-headers guide](https://docs.cloud.google.com/iap/docs/signed-headers-howto) describes the pass and the audience to check.
 2. Copy the audience exactly. It begins `/projects/<number>/` and continues with `global/backendServices/<id>`, `apps/<id>`, or `locations/<region>/services/<name>`.
@@ -273,11 +284,11 @@ A connected app that cannot send the gateway's pass stops working when gateway m
 
 ### Move to another gateway or application
 
-A pass is valid for one application only, so a gateway that is `on` can't be changed straight to another one: Sill refuses the new application's pass, and the save refuses the old one's. Set the stored gateway to `watch` first, open the admin through the new gateway, and then save the new settings with mode `on`. In `watch` Sill lets requests without a pass through, so keep the allowed networks on or the server's own address closed until the new gateway is `on`.
+A pass is valid for one application only, so a gateway that is `on` can't be changed straight to another one: Sill refuses the new application's pass, and the save refuses the old one's. Select **Watch only** under **Company gateway** first, open the admin through the new gateway, enter the new details, check your request and select **Turn on**. When Sill asks **Keep this change?** after **Watch only**, answer it, or the old gateway comes back after ten minutes. In the configuration, set `mode: watch` in the same way before you change the values. In watch mode Sill lets requests without a pass through, so keep the allowed networks on or the server's own address closed until the new gateway is `on`.
 
 ### The way back in
 
-If the gateway settings are wrong and nobody can get in, set `ADMIN_NETWORK_ACCESS=off` on every server of the site and restart Sill. When the rule itself is in `ADMIN_NETWORK_ACCESS`, replace the whole document with `off`. The stored or configured rule is not applied while `off` is set. Turn the stored gateway off or correct the document, remove `off`, and restart again. Saving a gateway that is `on` still needs a request through it.
+If the gateway settings are wrong and nobody can get in, set `ADMIN_NETWORK_ACCESS=off` on every server of the site and restart Sill. When the rule itself is in `ADMIN_NETWORK_ACCESS`, replace the whole document with `off`. The stored or configured rule is not applied while `off` is set. Select **Turn off** under **Company gateway** or correct the document, remove `off`, and restart again. Saving a gateway that is `on` still needs a request through it.
 
 This check was built and tested with locally signed passes that follow the providers' published formats. It was not yet tried with a real Cloudflare Access or Google IAP account.
 
@@ -297,6 +308,8 @@ Never trust a whole network in `TRUSTED_PROXIES`. Every computer in it could the
 | --- | --- | --- |
 | "Connect to your company network", with their address | Their address isn't in the list in Sill | Connect to the VPN and select **Try again**. If it is on, compare the address shown with your VPN's. An administrator adds it only if it belongs to your company |
 | The proxy's `403` text | Their address isn't in the list at the proxy | Connect to the VPN. If it is on, compare its exit address with the list |
+| "Open the admin through your company's sign-in" | Their request reached Sill without the gateway's pass | Open the admin at the address the gateway protects. If they came that way, their sign-in there has ended: open the admin in a new tab, sign in again, then select **Try again** |
+| "Sill can't check your company's sign-in" | The server could not get the gateway's public keys | Wait a minute and try again. If it stays, check that the server can reach the internet |
 | The gateway's sign-in page again and again | The gateway's policy doesn't include them | Change the policy at the gateway |
 | Sill's sign-in page refuses them | The network is fine; the account isn't | See [Help someone who lost their device](admin.md#help-someone-who-lost-their-device) |
 | The admin opens, but passkeys fail | The address they opened isn't in `WEBAUTHN_ORIGINS` | Correct it and restart Sill |
