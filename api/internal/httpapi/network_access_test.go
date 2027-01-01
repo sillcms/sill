@@ -512,3 +512,104 @@ func TestNetworkAccessAuditWrites(t *testing.T) {
 		}
 	}
 }
+
+func TestNetworkAccessWalksEveryRoute(t *testing.T) {
+	pool := testdb.Open(t)
+	store := netaccess.NewStore(pool, nil)
+	if _, err := store.Save(t.Context(), "on", []netaccess.NetworkInput{{ID: "office", Name: "Office", Range: "192.0.2.0/24", Use: "all"}}, uuid.Nil, uuid.Nil, "192.0.2.1", nil); err != nil {
+		t.Fatal(err)
+	}
+	follower := netaccess.NewFollower(store, nil)
+	if err := follower.Refresh(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	app, _ := newAppWithPool(t, pool, func(d *httpapi.Deps) {
+		_, testPeer, _ := net.ParseCIDR("0.0.0.0/32")
+		d.TrustedProxies = []*net.IPNet{testPeer}
+		d.NetworkAccess = follower
+	})
+	covered := func(method, pattern string) bool {
+		if method == http.MethodPost && strings.HasPrefix(pattern, "/api/v1/admin/integrations/email/webhooks/") {
+			return false
+		}
+		return pattern == "/api/v1/admin" || strings.HasPrefix(pattern, "/api/v1/admin/") || pattern == "/mcp" || pattern == "/oauth/authorize" || pattern == "/oauth/token"
+	}
+	walked := 0
+	for _, route := range app.GetRoutes() {
+		walked++
+		segs := strings.Split(route.Path, "/")
+		for i, segment := range segs {
+			if strings.HasPrefix(segment, ":") {
+				segs[i] = uuid.NewString()
+			}
+		}
+		target := strings.Join(segs, "/")
+		req := httptest.NewRequest(route.Method, target, strings.NewReader(`{}`))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Authorization", "Bearer invalid")
+		req.Header.Set("X-Forwarded-For", "198.51.100.20")
+		resp, err := app.Test(req)
+		if err != nil {
+			t.Fatalf("%s %s: %v", route.Method, route.Path, err)
+		}
+		body, err := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		if err != nil {
+			t.Fatalf("%s %s: %v", route.Method, route.Path, err)
+		}
+		isRefusal := resp.StatusCode == 403 && resp.Header.Get("Cache-Control") == "no-store" &&
+			(route.Method == http.MethodHead || strings.Contains(string(body), `"code":"network_not_allowed"`) || target == "/oauth/authorize")
+		if covered(route.Method, route.Path) && !isRefusal {
+			t.Errorf("%s %s = %d %q, want a network refusal", route.Method, route.Path, resp.StatusCode, body)
+		}
+		if !covered(route.Method, route.Path) && strings.Contains(string(body), `"code":"network_not_allowed"`) {
+			t.Errorf("uncovered %s %s was network-refused", route.Method, route.Path)
+		}
+	}
+	if walked < 100 {
+		t.Fatalf("walked %d routes, want the registered table", walked)
+	}
+}
+
+func TestNetworkAccessDoesNotCheckSignInPassword(t *testing.T) {
+	pool := testdb.Open(t)
+	store := netaccess.NewStore(pool, nil)
+	if _, err := store.Save(t.Context(), "on", []netaccess.NetworkInput{{ID: "office", Name: "Office", Range: "192.0.2.0/24", Use: "all"}}, uuid.Nil, uuid.Nil, "192.0.2.1", nil); err != nil {
+		t.Fatal(err)
+	}
+	follower := netaccess.NewFollower(store, nil)
+	if err := follower.Refresh(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	app, _ := newAppWithPool(t, pool, func(d *httpapi.Deps) {
+		_, testPeer, _ := net.ParseCIDR("0.0.0.0/32")
+		d.TrustedProxies = []*net.IPNet{testPeer}
+		d.NetworkAccess = follower
+	})
+	personWithPassword(t, pool, "outside@example.test")
+	countSessions := func() int {
+		t.Helper()
+		var n int
+		if err := pool.QueryRow(t.Context(), `SELECT count(*) FROM admin_sessions`).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	before := countSessions()
+	req := httptest.NewRequest("POST", "/api/v1/admin/session", strings.NewReader(`{"email":"outside@example.test","password":"`+sessionPassword+`"}`))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set(auth.CSRFHeader, "1")
+	req.Header.Set("X-Forwarded-For", "198.51.100.21")
+	resp, err := app.Test(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if resp.StatusCode != 403 || !strings.Contains(string(body), `"code":"network_not_allowed"`) {
+		t.Fatalf("sign-in = %d %s, want network refusal", resp.StatusCode, body)
+	}
+	if after := countSessions(); after != before {
+		t.Fatalf("sessions before/after = %d/%d: the password was checked", before, after)
+	}
+}
