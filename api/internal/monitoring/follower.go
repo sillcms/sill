@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -20,13 +21,15 @@ import (
 // write transaction's NOTIFY and checks the version often enough to recover a
 // missed one.
 type Follower struct {
-	Store         *Store
-	Monitor       *logging.Monitor
-	Transport     http.RoundTripper
+	Store     *Store
+	Monitor   *logging.Monitor
+	Transport http.RoundTripper
+	// CheckInterval is how often the version is compared; zero means 30 seconds.
 	CheckInterval time.Duration
 
-	applied   uuid.UUID
-	loaded    bool
+	// applied is the version this server runs, uuid.Nil for no connection, and nil
+	// before the first read and during a switch.
+	applied   atomic.Pointer[uuid.UUID]
 	nextCheck time.Time
 }
 
@@ -34,7 +37,7 @@ func NewFollower(store *Store, monitor *logging.Monitor, transport http.RoundTri
 	if transport == nil {
 		transport = ExportTransport(false)
 	}
-	return &Follower{Store: store, Monitor: monitor, Transport: transport, CheckInterval: 30 * time.Second}
+	return &Follower{Store: store, Monitor: monitor, Transport: transport}
 }
 
 // ExportTransport is the base transport for a stored connection. It uses no
@@ -133,21 +136,27 @@ func (f *Follower) syncWhenDue(ctx context.Context) {
 
 func (f *Follower) syncNow(ctx context.Context) {
 	_ = f.sync(ctx)
-	f.nextCheck = time.Now().Add(f.CheckInterval)
+	interval := f.CheckInterval
+	if interval <= 0 {
+		interval = 30 * time.Second
+	}
+	f.nextCheck = time.Now().Add(interval)
+}
+
+// Follows reports whether this server has taken over the given version, with
+// uuid.Nil for no stored connection. It says nothing about whether data is sent.
+func (f *Follower) Follows(version uuid.UUID) bool {
+	applied := f.applied.Load()
+	return applied != nil && *applied == version
 }
 
 func (f *Follower) sync(ctx context.Context) error {
 	credentials, err := f.Store.Credentials(ctx)
 	if errors.Is(err, ErrNoConnection) {
-		if f.loaded && f.applied == uuid.Nil {
+		if f.Follows(uuid.Nil) {
 			return nil
 		}
-		if err := f.Monitor.Swap(ctx, nil); err != nil {
-			return err
-		}
-		f.applied = uuid.Nil
-		f.loaded = true
-		return nil
+		return f.switchTo(ctx, uuid.Nil, nil)
 	}
 	// An unreadable key belongs to a row this server hasn't applied, so what runs
 	// now may go to a service that was replaced or switched off.
@@ -155,7 +164,8 @@ func (f *Follower) sync(ctx context.Context) error {
 	if err != nil && !unreadable {
 		return err
 	}
-	if f.loaded && f.applied == credentials.Connection.Version {
+	version := credentials.Connection.Version
+	if f.Follows(version) {
 		return nil
 	}
 	var config *logging.ExporterConfig
@@ -181,10 +191,14 @@ func (f *Follower) sync(ctx context.Context) error {
 			Transport:  f.Transport,
 		}
 	}
+	return f.switchTo(ctx, version, config)
+}
+
+func (f *Follower) switchTo(ctx context.Context, version uuid.UUID, config *logging.ExporterConfig) error {
+	f.applied.Store(nil)
 	if err := f.Monitor.Swap(ctx, config); err != nil {
 		return err
 	}
-	f.applied = credentials.Connection.Version
-	f.loaded = true
+	f.applied.Store(&version)
 	return nil
 }

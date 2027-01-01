@@ -579,7 +579,7 @@ test('a refused key shows the API field message beside the key and keeps it only
   const account = dialog().querySelector<HTMLInputElement>('input[name="account_id"]');
   if (!key || !account) throw new Error('missing key or account field');
   expect(key.type).toBe('password');
-  expect(key.autocomplete).toBe('off');
+  expect(key.autocomplete).toBe('new-password');
   await fill(key, 'cf-secret-key');
   await fill(account, 'account-1');
   await act(async () => {
@@ -1034,7 +1034,7 @@ test('replace key sends only the new key with the version shown when the dialog 
 
   const key = dialog().querySelector<HTMLInputElement>('input[type="password"]');
   if (!key) throw new Error('no replacement key field');
-  expect(key.autocomplete).toBe('off');
+  expect(key.autocomplete).toBe('new-password');
   await fill(key, 'cf-replacement-secret');
   const replace = [...dialog().querySelectorAll('button')].find((b) => b.textContent === 'Replace Cloudflare Pages key');
   await act(async () => replace?.click());

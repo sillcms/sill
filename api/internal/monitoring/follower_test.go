@@ -2,15 +2,22 @@ package monitoring_test
 
 import (
 	"context"
+	"errors"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/google/uuid"
+	"go.opentelemetry.io/otel/metric"
 
 	"gocms/api/internal/logging"
 	"gocms/api/internal/monitoring"
@@ -299,8 +306,9 @@ func TestFollowerSendsNothingToAnAddressThisServerDoesNotAllow(t *testing.T) {
 	follower.CheckInterval = 30 * time.Millisecond
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
+	refused := waitForEvent(t, "monitoring.address_refused")
 	go func() { _ = follower.Run(ctx) }()
-	time.Sleep(200 * time.Millisecond)
+	refused()
 	if status := monitor.Status().Logs; status.On {
 		t.Fatalf("status = %+v, want plain http off without the setting", status)
 	}
@@ -309,4 +317,193 @@ func TestFollowerSendsNothingToAnAddressThisServerDoesNotAllow(t *testing.T) {
 		t.Fatal(err)
 	}
 	waitForStatus(t, monitor, true, "otel.example.test")
+}
+
+func TestFollowerWithoutAnIntervalChecksLikeTheServer(t *testing.T) {
+	pool := testdb.Open(t)
+	store, err := monitoring.NewStore(pool, "test session encryption key", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	input := monitoring.Input{Label: "Operations", Address: "https://otel.example.test", HeaderName: "x-api-key", Key: logging.Secret("key"), Logs: true}
+	if _, err := store.Connect(t.Context(), input, testdb.User(t, pool, "administrator")); err != nil {
+		t.Fatal(err)
+	}
+	monitor := testMonitor(t)
+	follower := monitoring.NewFollower(store, monitor, nil)
+	follower.CheckInterval = 0
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	go func() { _ = follower.Run(ctx) }()
+	waitForStatus(t, monitor, true, "otel.example.test")
+	// No notice is sent for this, so only a check can find it.
+	if _, err := pool.Exec(t.Context(), `DELETE FROM monitoring_connections`); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(1500 * time.Millisecond)
+	if !monitor.Status().Logs.On {
+		t.Fatal("the row was read again after a second, want the 30 seconds of the server")
+	}
+}
+
+// waitForEvent watches the process log; the returned function blocks until a
+// record with the event was written.
+func waitForEvent(t *testing.T, event string) func() {
+	t.Helper()
+	seen := make(chan struct{}, 1)
+	previous := slog.Default()
+	slog.SetDefault(slog.New(eventHandler{Handler: slog.DiscardHandler, event: event, seen: seen}))
+	t.Cleanup(func() { slog.SetDefault(previous) })
+	return func() {
+		t.Helper()
+		select {
+		case <-seen:
+		case <-time.After(3 * time.Second):
+			t.Fatalf("no %s record was written", event)
+		}
+	}
+}
+
+type eventHandler struct {
+	slog.Handler
+	event string
+	seen  chan<- struct{}
+}
+
+func (eventHandler) Enabled(context.Context, slog.Level) bool { return true }
+
+func (h eventHandler) Handle(_ context.Context, record slog.Record) error {
+	record.Attrs(func(attr slog.Attr) bool {
+		if attr.Key == "event" && attr.Value.String() == h.event {
+			select {
+			case h.seen <- struct{}{}:
+			default:
+			}
+		}
+		return true
+	})
+	return nil
+}
+
+func TestFollowerTellsWhichVersionItFollows(t *testing.T) {
+	pool := testdb.Open(t)
+	store, err := monitoring.NewStore(pool, "test session encryption key", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	follower := monitoring.NewFollower(store, testMonitor(t), nil)
+	if follower.Follows(uuid.Nil) {
+		t.Fatal("a follower that has not read the row yet says it follows it")
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	go func() { _ = follower.Run(ctx) }()
+	wait := func(version uuid.UUID) {
+		t.Helper()
+		for deadline := time.Now().Add(3 * time.Second); !follower.Follows(version); time.Sleep(10 * time.Millisecond) {
+			if time.Now().After(deadline) {
+				t.Fatalf("the follower never followed version %s", version)
+			}
+		}
+	}
+	wait(uuid.Nil)
+	input := monitoring.Input{Label: "Operations", Address: "https://otel.example.test", HeaderName: "x-api-key", Key: logging.Secret("key"), Logs: true}
+	connection, err := store.Connect(t.Context(), input, testdb.User(t, pool, "administrator"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	wait(connection.Version)
+	if follower.Follows(uuid.Nil) {
+		t.Fatal("the follower still says it follows no connection")
+	}
+	off := false
+	connection, err = store.Update(t.Context(), connection.ID, connection.Version, monitoring.Settings{Enabled: &off})
+	if err != nil {
+		t.Fatal(err)
+	}
+	wait(connection.Version)
+}
+
+func TestFollowerFollowsNoVersionWhileItSwitches(t *testing.T) {
+	pool := testdb.Open(t)
+	store, err := monitoring.NewStore(pool, "test session encryption key", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	follower := monitoring.NewFollower(store, testMonitor(t), monitoring.ExportTransport(true))
+	arrived, leave := make(chan struct{}, 16), make(chan struct{})
+	slow := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+		arrived <- struct{}{}
+		<-leave
+	}))
+	t.Cleanup(slow.Close)
+	t.Cleanup(sync.OnceFunc(func() { close(leave) }))
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	go func() { _ = follower.Run(ctx) }()
+	input := monitoring.Input{Label: "Operations", Address: slow.URL, HeaderName: "x-api-key", Key: logging.Secret("key"), Logs: true}
+	first, err := store.Connect(t.Context(), input, testdb.User(t, pool, "administrator"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for deadline := time.Now().Add(3 * time.Second); !follower.Follows(first.Version); time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("the first connection was never followed")
+		}
+	}
+	// Flushed to the old service, which doesn't answer, while the new one already runs.
+	slog.Info("held back until the switch")
+	input.Address = acceptingCollector(t).URL
+	second, err := store.Replace(t.Context(), first.ID, first.Version, input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-arrived:
+	case <-time.After(3 * time.Second):
+		t.Fatal("nothing was flushed to the old service")
+	}
+	if follower.Follows(first.Version) || follower.Follows(second.Version) {
+		t.Fatal("the follower names a version in the middle of a switch")
+	}
+}
+
+func TestFollowerFollowsNoVersionAfterAFailedSwitch(t *testing.T) {
+	pool := testdb.Open(t)
+	store, err := monitoring.NewStore(pool, "test session encryption key", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	monitor := testMonitor(t)
+	var failing atomic.Bool
+	// Fails after the new exporters already run.
+	if err := monitor.OnMeterProvider(func(metric.MeterProvider) error {
+		if failing.Load() {
+			return errors.New("rebind failed")
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	follower := monitoring.NewFollower(store, monitor, monitoring.ExportTransport(true))
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	go func() { _ = follower.Run(ctx) }()
+	for deadline := time.Now().Add(3 * time.Second); !follower.Follows(uuid.Nil); time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("the empty state was never followed")
+		}
+	}
+	failing.Store(true)
+	connection, err := store.Connect(t.Context(), monitoring.Input{
+		Label: "Operations", Address: acceptingCollector(t).URL, HeaderName: "x-api-key", Key: logging.Secret("key"), Logs: true,
+	}, testdb.User(t, pool, "administrator"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitForStatus(t, monitor, true, "")
+	time.Sleep(50 * time.Millisecond)
+	if follower.Follows(uuid.Nil) || follower.Follows(connection.Version) {
+		t.Fatal("the follower names a version after a failed switch")
+	}
 }

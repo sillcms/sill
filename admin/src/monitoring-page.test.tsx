@@ -6,7 +6,7 @@ import { createMemoryHistory, createRouter, RouterProvider } from '@tanstack/rea
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { type Profile, sessionQuery } from './api';
-import { MONITORING_FAILURE_TEXT, monitoringKeys, type MonitoringStatus } from './monitoring';
+import { monitoringFailureText, monitoringKeys, type MonitoringFailure, type MonitoringOverview } from './monitoring';
 import { routeTree } from './routeTree.gen';
 import { profileFor } from './test-capabilities';
 
@@ -26,17 +26,17 @@ afterEach(() => {
 });
 
 type Call = { method: string; path: string };
-type Answer = { accepted: true } | { accepted: false; failure: keyof typeof MONITORING_FAILURE_TEXT };
+type Answer = { accepted: true } | { accepted: false; failure: MonitoringFailure };
 
-function signal(over: Partial<MonitoringStatus['logs']> = {}): MonitoringStatus['logs'] {
+function signal(over: Partial<MonitoringOverview['logs']> = {}): MonitoringOverview['logs'] {
   return { on: true, host: 'otlp.example.com:4318', last_accepted_at: null, last_failed_at: null, failure: '', ...over };
 }
 
-function status(logs: MonitoringStatus['logs'], metrics: MonitoringStatus['metrics']): MonitoringStatus {
-  return { logs, metrics };
+function status(logs: MonitoringOverview['logs'], metrics: MonitoringOverview['metrics']): MonitoringOverview {
+  return { logs, metrics, source: logs.on || metrics.on ? 'environment' : '', connection: null, up_to_date: true };
 }
 
-function fakeApi(start: MonitoringStatus, testAnswer: Answer | undefined = undefined) {
+function fakeApi(start: MonitoringOverview, testAnswer: Answer | undefined = undefined) {
   let current = start;
   let down = false;
   let stalled: Promise<void> | undefined;
@@ -118,17 +118,18 @@ async function click(el: Element) {
 }
 const text = () => document.body.textContent ?? '';
 
-test('the failure sentences are the fixed table from the monitoring guide', () => {
-  expect(MONITORING_FAILURE_TEXT).toEqual({
-    key_refused: 'The service refused the key. Check the key in OTEL_EXPORTER_OTLP_HEADERS.',
-    not_found: 'The service has nothing at this address. Check OTEL_EXPORTER_OTLP_ENDPOINT.',
-    rejected: 'The service refused the data.',
-    rate_limited: 'The service gets more than it allows.',
-    service_error: 'The service had an error of its own.',
-    unreachable: "Sill can't reach the service.",
-    certificate: "Sill doesn't trust the service's certificate.",
-    timeout: "The service didn't answer in time.",
-  });
+test.each([
+  ['key_refused', 'The service refused the key. Check the key in OTEL_EXPORTER_OTLP_HEADERS.', 'The service refused the key. Check the key and the header name.'],
+  ['not_found', 'The service has nothing at this address. Check OTEL_EXPORTER_OTLP_ENDPOINT.', 'The service has nothing at this address. Check the address.'],
+  ['rejected', 'The service refused the data.', 'The service refused the data.'],
+  ['rate_limited', 'The service gets more than it allows.', 'The service gets more than it allows.'],
+  ['service_error', 'The service had an error of its own.', 'The service had an error of its own.'],
+  ['unreachable', "Sill can't reach the service.", "Sill can't reach the service. Check the address."],
+  ['certificate', "Sill doesn't trust the service's certificate.", "Sill doesn't trust the service's certificate."],
+  ['timeout', "The service didn't answer in time.", "The service didn't answer in time."],
+] as const)('the sentences for %s are those of the monitoring guide', (code, environment, connection) => {
+  expect(monitoringFailureText(code, 'environment')).toBe(environment);
+  expect(monitoringFailureText(code, 'admin')).toBe(connection);
 });
 
 test('an accepted signal shows accepted, its host and the last accepted time', async () => {
@@ -165,11 +166,11 @@ test('a failed signal shows not accepted and the fixed sentence for its code', a
   }
 });
 
-test('when both signals are off the page says how to turn them on and links the logging guide', async () => {
+test('with nothing connected the page offers to connect and links the logging guide', async () => {
   fakeApi(status(signal({ on: false, host: '' }), signal({ on: false, host: '' })));
   const page = await mount('administrator');
   try {
-    await until(() => text().includes('Nothing is sent. Set OTEL_EXPORTER_OTLP_ENDPOINT on the server and restart Sill.'), 'the empty state');
+    await until(() => text().includes('Nothing is sent. Connect the monitoring service you use.'), 'the empty state');
     const link = [...document.querySelectorAll('a')].find((a) => a.textContent === 'Logging guide');
     expect(link?.getAttribute('href')).toBe('https://github.com/sillcms/sill/blob/main/docs/guides/logging.md');
     expect(link?.getAttribute('target')).toBe('_blank');

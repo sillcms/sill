@@ -10876,9 +10876,20 @@
       "post": {
         "operationId": "sendMonitoringTestLog",
         "summary": "Send a monitoring test log",
-        "description": "Sends one log record with message \"Test log from Sill\" and event monitoring.test through this server's OTLP logs configuration, without retrying and waiting at most ten seconds. The answer is accepted true, or accepted false with the fixed failure code. It also updates this server's logs status. 409 when logs are not being sent or another test is already running on this server. Ten tests per user in ten minutes. Needs integrations:manage.",
+        "description": "Sends one log record with message \"Test log from Sill\" and event monitoring.test through this server's OTLP logs configuration, without retrying and waiting at most ten seconds. The answer is accepted true, or accepted false with the fixed failure code. It also updates this server's logs status. If-Match names the version of the stored connection, and only a server that runs that version sends the test; it is not needed when the environment sets the monitoring service. 409 when logs are not being sent, another test is already running on this server, or this server is taking over a change of the connection; when that began during the test, the record may have been sent. Ten tests per user in ten minutes. Needs integrations:manage.",
         "tags": [
           "integrations"
+        ],
+        "parameters": [
+          {
+            "name": "If-Match",
+            "in": "header",
+            "required": false,
+            "description": "The version of the stored connection to test, in quotes. Required unless the environment sets the monitoring service.",
+            "schema": {
+              "type": "string"
+            }
+          }
         ],
         "responses": {
           "200": {
@@ -10899,6 +10910,9 @@
               }
             }
           },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
           "401": {
             "$ref": "#/components/responses/Unauthorized"
           },
@@ -10907,6 +10921,16 @@
           },
           "409": {
             "$ref": "#/components/responses/Conflict"
+          },
+          "428": {
+            "description": "If-Match is missing",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
           },
           "429": {
             "$ref": "#/components/responses/TooManyRequests"
@@ -27888,7 +27912,8 @@
           "logs",
           "metrics",
           "source",
-          "connection"
+          "connection",
+          "up_to_date"
         ],
         "properties": {
           "logs": {
@@ -27915,6 +27940,10 @@
                 "type": "null"
               }
             ]
+          },
+          "up_to_date": {
+            "type": "boolean",
+            "description": "false while the server that answers has not taken over the latest change of the stored connection yet; until then logs and metrics describe what it ran before, which may still send to the earlier service. Always true when the environment configures monitoring."
           }
         }
       },

@@ -16,7 +16,7 @@ import (
 
 type monitoringSource interface {
 	Status() logging.MonitoringStatus
-	TestLog(context.Context) (logging.MonitoringTestResult, error)
+	TestLogIf(context.Context, func() bool) (logging.MonitoringTestResult, error)
 }
 
 type monitoringConnectionStore interface {
@@ -127,15 +127,13 @@ type monitoringStatusAnswer struct {
 	Metrics    logging.SignalStatus   `json:"metrics"`
 	Source     string                 `json:"source"`
 	Connection *monitoring.Connection `json:"connection"`
+	UpToDate   bool                   `json:"up_to_date"`
 }
 
 func registerMonitoringRoutes(adm fiber.Router, d Deps) {
 	adm.Get("/monitoring", auth.Require(auth.CapIntegrationsManage), func(c fiber.Ctx) error {
-		var runtime logging.MonitoringStatus
-		if d.Monitoring != nil {
-			runtime = d.Monitoring.Status()
-		}
-		answer := monitoringStatusAnswer{Logs: runtime.Logs, Metrics: runtime.Metrics}
+		var answer monitoringStatusAnswer
+		version := uuid.Nil
 		if d.MonitoringConnections != nil {
 			connection, err := d.MonitoringConnections.Connection(c.Context())
 			if err != nil && !errors.Is(err, monitoring.ErrNoConnection) {
@@ -143,8 +141,18 @@ func registerMonitoringRoutes(adm fiber.Router, d Deps) {
 			}
 			if err == nil {
 				answer.Connection = &connection
+				version = connection.Version
 			}
 		}
+		// Asked on both sides of the read: a switch in between would pair this
+		// version with another one's status.
+		follows := func() bool { return d.MonitoringFollows == nil || d.MonitoringFollows(version) }
+		before := follows()
+		if d.Monitoring != nil {
+			runtime := d.Monitoring.Status()
+			answer.Logs, answer.Metrics = runtime.Logs, runtime.Metrics
+		}
+		answer.UpToDate = before && follows()
 		switch {
 		case d.MonitoringEnvironment:
 			answer.Source = "environment"
@@ -215,7 +223,11 @@ func registerMonitoringRoutes(adm fiber.Router, d Deps) {
 		if err != nil {
 			return err
 		}
-		noteAudit(c, auditNote{ObjectID: connection.ID.String(), ObjectName: connection.Label})
+		note := auditNote{ObjectID: connection.ID.String(), ObjectName: connection.Label}
+		if exists {
+			note.Action = "monitoring.connection_change"
+		}
+		noteAudit(c, note)
 		return sendData(c, fiber.StatusOK, connection)
 	})
 
@@ -302,8 +314,20 @@ func registerMonitoringRoutes(adm fiber.Router, d Deps) {
 		if d.Monitoring == nil {
 			return fiber.NewError(fiber.StatusConflict, "logs are not being sent")
 		}
-		result, err := d.Monitoring.TestLog(c.Context())
+		// What the environment sets has no version.
+		runsShown := func() bool { return true }
+		if d.MonitoringFollows != nil || c.Get(fiber.HeaderIfMatch) != "" {
+			shown, err := ifMatchMonitoringVersion(c)
+			if err != nil {
+				return err
+			}
+			runsShown = func() bool { return d.MonitoringFollows != nil && d.MonitoringFollows(shown) }
+		}
+		otherVersion := fiber.NewError(fiber.StatusConflict, "The server that answered is taking over a change of this connection. Try again in a minute.")
+		result, err := d.Monitoring.TestLogIf(c.Context(), runsShown)
 		switch {
+		case errors.Is(err, logging.ErrMonitoringSwitched), !runsShown():
+			return otherVersion
 		case errors.Is(err, logging.ErrMonitoringLogsOff):
 			return fiber.NewError(fiber.StatusConflict, "logs are not being sent")
 		case errors.Is(err, logging.ErrMonitoringTestRunning):

@@ -466,7 +466,7 @@ function ReplaceKeyForm({ host, open, version, onClose, onConflict }: { host: Re
         {host.keyPage && <a href={host.keyPage} target="_blank" rel="noreferrer">Open API tokens at {host.keyHost}</a>}
       </p>
       <Field label="New API token" error={errors.key?.message} description="Stored encrypted and never shown again.">
-        <Input type="password" autoComplete="off" spellCheck={false} {...register('key')} />
+        <Input type="password" autoComplete="new-password" spellCheck={false} {...register('key')} />
       </Field>
       <div className="pg-row">
         <Button variant="primary" onClick={() => void submit()} busy={busy}>
@@ -615,7 +615,7 @@ function ConnectHostForm({ host, open, onClose, onConflict }: { host: Publishing
         <div className="pb-step-body">
           <h3>Paste the key</h3>
           <Field label="API token" error={errors.key?.message} description="Stored encrypted and never shown again. You can replace or remove it at any time.">
-            <Input type="password" autoComplete="off" spellCheck={false} {...register('key', { onChange: discardCheck })} />
+            <Input type="password" autoComplete="new-password" spellCheck={false} {...register('key', { onChange: discardCheck })} />
           </Field>
           {host.accountId && <Field label="Account ID" error={errors.account_id?.message} description={host.accountHelp}>
             <Input autoComplete="off" autoCapitalize="none" spellCheck={false} {...register('account_id', { onChange: discardCheck })} />

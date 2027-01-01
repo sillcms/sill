@@ -125,7 +125,7 @@ func NormalizeAddress(raw string, allowPrivate bool) (string, error) {
 	address := strings.TrimSuffix(raw, "/")
 	host := u.Hostname()
 	if metadataAddress(host) {
-		return "", ValidationError{Msg: "address must not point to cloud metadata", Field: "address"}
+		return "", ValidationError{Msg: "address must be the address of a monitoring service, not an internal address of the cloud provider", Field: "address"}
 	}
 	if !allowPrivate && !botauth.PublicHost(host) {
 		return "", ValidationError{Msg: "address must point to a public address", Field: "address"}
@@ -145,9 +145,37 @@ var metadataAddresses = []netip.Addr{
 }
 
 var (
-	nat64     = netip.MustParsePrefix("64:ff9b::/96")
-	sixToFour = netip.MustParsePrefix("2002::/16")
+	compatible = netip.MustParsePrefix("::/96")
+	translated = netip.MustParsePrefix("::ffff:0:0:0/96")
+	nat64      = netip.MustParsePrefix("64:ff9b::/96")
+	localNAT64 = netip.MustParsePrefix("64:ff9b:1::/48")
+	sixToFour  = netip.MustParsePrefix("2002::/16")
 )
+
+// carriedIPv4 returns the IPv4 addresses a gateway may read out of ip. The
+// local NAT64 range leaves the place to the network: RFC 6052 puts the address
+// around byte 8 for a /48, /56 or /64 and at the end for a /96.
+func carriedIPv4(ip netip.Addr) []netip.Addr {
+	if !ip.Is6() {
+		return nil
+	}
+	b := ip.As16()
+	last := netip.AddrFrom4([4]byte(b[12:16]))
+	switch {
+	case compatible.Contains(ip), translated.Contains(ip), nat64.Contains(ip):
+		return []netip.Addr{last}
+	case localNAT64.Contains(ip):
+		return []netip.Addr{
+			netip.AddrFrom4([4]byte{b[6], b[7], b[9], b[10]}),
+			netip.AddrFrom4([4]byte{b[7], b[9], b[10], b[11]}),
+			netip.AddrFrom4([4]byte(b[9:13])),
+			last,
+		}
+	case sixToFour.Contains(ip):
+		return []netip.Addr{netip.AddrFrom4([4]byte(b[2:6]))}
+	}
+	return nil
+}
 
 // metadataAddress also covers every link-local address: clouds answer on
 // several of them, and a collector has no reason to use one.
@@ -157,11 +185,7 @@ func metadataAddress(host string) bool {
 		return false
 	}
 	ip = ip.Unmap().WithZone("")
-	// NAT64 and 6to4 addresses carry an IPv4 address that a gateway reaches.
-	if bytes := ip.As16(); ip.Is6() && nat64.Contains(ip) {
-		ip = netip.AddrFrom4([4]byte(bytes[12:16]))
-	} else if ip.Is6() && sixToFour.Contains(ip) {
-		ip = netip.AddrFrom4([4]byte(bytes[2:6]))
-	}
-	return ip.IsLinkLocalUnicast() || slices.Contains(metadataAddresses, ip)
+	return slices.ContainsFunc(append(carriedIPv4(ip), ip), func(ip netip.Addr) bool {
+		return ip.IsLinkLocalUnicast() || slices.Contains(metadataAddresses, ip)
+	})
 }
