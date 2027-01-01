@@ -26,7 +26,7 @@ Upgrade note: set `SESSION_ENCRYPTION_KEY` before deploying this version, or the
 | `ADMIN_SEARCH_RATE` | `120` | Admin search requests per signed-in user per minute; `0` means unlimited. Counted per API instance |
 | `ENTRY_SAVE_RATE` | `120` | Entry creates, duplicates, saves and autosaves, and calls of MCP tools that write, per signed-in user per minute (the editor autosaves at most every 2 seconds); `0` means unlimited. Counted per API instance |
 | `TOKEN_MAX_LIFETIME` | empty | Maximum API token lifetime (Go duration, at least `1s`, e.g. `720h`). New tokens without an expiry or with a later one get expiry capped to it, and tokens older than it stop authenticating; empty turns it off |
-| `ADMIN_NETWORK_ACCESS` | empty | The [allowed networks](#allowed-networks-in-configuration) as one JSON or YAML document, in place of the list in the admin; or `off`, the way back in after a wrong list. With `off` no list is applied to admin, sign-in, MCP or OAuth requests, and the stored one can still be changed. Set it on every server of the site: a list saved through a server with `off` needs no confirmation and applies at once on servers without it |
+| `ADMIN_NETWORK_ACCESS` | empty | The [network access rule](#network-access-in-configuration) as one JSON or YAML document, in place of the rule in the admin; or `off`, the way back in after a wrong rule. With `off` no network or sign-in gateway rule is applied to admin, sign-in, MCP or OAuth requests, and the stored one can still be changed. Set it on every server of the site: a rule saved through a server with `off` needs no confirmation and applies at once on servers without it |
 | `ADMIN_NETWORK_ACCESS_FILE` | empty | Path of the same JSON or YAML document in a file. Setting it with a document in `ADMIN_NETWORK_ACCESS` refuses startup; `ADMIN_NETWORK_ACCESS=off` wins and the file is not read |
 | `TRUSTED_PROXIES` | empty | Comma-separated proxy CIDRs whose `X-Forwarded-For` values are trusted when the server reads the caller address for rate limits and allowed networks; empty trusts none |
 | `PAGE_CACHE` | `memory` | Page cache driver: `memory`, `redis` or `off`. `redis` shares one cache between API instances |
@@ -136,7 +136,7 @@ If `SITE_URL` carries credentials (`https://user:password@staging.example.com`),
 
 The readiness check (`POST /api/v1/admin/agent-readiness/run`) is stricter: with `APP_ENV=production` it refuses a `SITE_URL` that is or resolves to a private address, and one with credentials. With `APP_ENV=development` it fetches any private `SITE_URL`, so use `development` only on your own computer.
 
-### Allowed networks in configuration
+### Network access in configuration
 
 `ADMIN_NETWORK_ACCESS_FILE` names a JSON or YAML file, and `ADMIN_NETWORK_ACCESS` holds the same document as text. JSON is read through the YAML parser, so either output of Terraform's `jsonencode` or `yamlencode` is accepted. The document is UTF-8 text of at most 256 KiB and exactly one document; anchors, aliases, merge keys and tags are refused (a lone `!` has no effect and is ignored), and so is a line break other than LF or CRLF. Unknown or duplicate keys, a missing or wrong `version`, a missing or wrong `mode`, wrong value types, an unreadable file and empty text stop startup. Errors normally name the line, and the network's position and name when the error belongs to one network.
 
@@ -153,9 +153,21 @@ networks:
 
 `version` must be the number `1`. `mode` is `off`, `watch` or `on`; quote `on` and `off` or leave them unquoted, but the booleans `true` and `false` are refused. `networks` may be empty. Each network needs `name` and `range`; `use` is `all` or `tokens`, with `all` when absent. A network in the file has no `id`: the server derives a stable one from the normalized range and use. Normalizing widens an address with a prefix to its whole range: `10.1.2.3/8` becomes `10.0.0.0/8`. The same range width, network count and `TRUSTED_PROXIES` limits as an admin-saved rule apply, and validation errors stop startup.
 
-A configured rule replaces the stored rule as soon as the server starts. Set it on every server of the site: a server without it applies the stored rule, which may be `off`, and accepts changes to it. It is not read again and does not use the database, so changing the file or variable has no effect until a restart. The stored rule is not changed and applies again after the configuration is removed and the server restarts. While the configuration is present, reads report source `configuration`, configured networks have `last_used_at` null, and writes through the API answer `409` with `network_access_configured`. Mode `on` without an `all` network logs one startup warning because people cannot sign in through it.
+An optional `gateway` mapping asks Sill to check the signed pass of Cloudflare Access or Google Identity-Aware Proxy. It has `mode` (`off`, `watch` or `on`), `provider` (`cloudflare_access` or `google_iap`), `team_domain` and `audience`. Mode `off` can stand alone. In `watch` or `on`, Cloudflare Access needs one lower-case team host name such as `team.cloudflareaccess.com` and its 64-character lower-case hexadecimal Application Audience tag; Google IAP needs no `team_domain` and needs an audience of `/projects/<number>/global/backendServices/<id>`, `/projects/<number>/apps/<id>` or `/projects/<number>/locations/<region>/services/<name>`, at most 512 characters. A pasted `https://` before the Cloudflare host name, and one slash after it, are accepted; the server stores the bare host name. An absent `gateway` means `off`.
 
-`ADMIN_NETWORK_ACCESS=off` is the recovery setting, not a document. It wins over `ADMIN_NETWORK_ACCESS_FILE`, keeps the stored rule editable, and stops every network rule from being applied until the variable is removed and the server restarts.
+```yaml
+gateway:
+  mode: on
+  provider: cloudflare_access
+  team_domain: team.cloudflareaccess.com
+  audience: 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+```
+
+The example audience is documentation text, not a real tag.
+
+A configured rule, its gateway included, replaces the stored rule as soon as the server starts. Set it on every server of the site: a server without it applies the stored rule, which may be `off`, and accepts changes to it. It is not read again and does not use the database, so changing the file or variable has no effect until a restart. The stored rule is not changed and applies again after the configuration is removed and the server restarts. While the configuration is present, reads report source `configuration`, configured networks have `last_used_at` null, and writes through the API answer `409` with `network_access_configured`. Mode `on` without an `all` network logs one startup warning because people cannot sign in through it.
+
+`ADMIN_NETWORK_ACCESS=off` is the recovery setting, not a document. It wins over `ADMIN_NETWORK_ACCESS_FILE`, keeps the stored rule editable, and stops every network and sign-in gateway rule from being applied until the variable is removed and the server restarts.
 
 ## Database connections
 
