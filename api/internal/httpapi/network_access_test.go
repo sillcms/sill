@@ -10,6 +10,7 @@ import (
 
 	"github.com/google/uuid"
 	"gocms/api/internal/auth"
+	"gocms/api/internal/config"
 	"gocms/api/internal/httpapi"
 	"gocms/api/internal/netaccess"
 	"gocms/api/internal/testdb"
@@ -62,6 +63,25 @@ func TestNetworkAccessRefusesBeforeCredentials(t *testing.T) {
 			}
 			if strings.Contains(string(body), "Office") || strings.Contains(string(body), "secret") {
 				t.Fatalf("private detail in %s", body)
+			}
+		})
+	}
+}
+
+func TestNetworkAccessEnvironment(t *testing.T) {
+	t.Setenv("DATABASE_URL", "postgres://localhost/test")
+	for _, tt := range []struct {
+		value      string
+		off, valid bool
+	}{{"", false, true}, {"off", true, true}, {"on", false, false}, {"OFF", false, false}} {
+		t.Run(tt.value, func(t *testing.T) {
+			t.Setenv("ADMIN_NETWORK_ACCESS", tt.value)
+			cfg, err := config.Load()
+			if (err == nil) != tt.valid {
+				t.Fatalf("Load = %v, want valid %v", err, tt.valid)
+			}
+			if err == nil && cfg.AdminNetworkAccessOff != tt.off {
+				t.Fatalf("off = %v, want %v", cfg.AdminNetworkAccessOff, tt.off)
 			}
 		})
 	}

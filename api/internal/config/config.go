@@ -29,6 +29,7 @@ type DeployHook struct {
 }
 
 type Config struct {
+	AdminNetworkAccessOff  bool
 	DatabaseURL            logging.Secret
 	ListenAddr             string
 	SiteListenAddr         string
@@ -171,7 +172,12 @@ func LoadPasskeyConfig() (enabled bool, rpID string, origins []string, err error
 }
 
 func Load() (Config, error) {
+	networkAccess := os.Getenv("ADMIN_NETWORK_ACCESS")
+	if networkAccess != "" && networkAccess != "off" {
+		return Config{}, fmt.Errorf("ADMIN_NETWORK_ACCESS must be empty or off")
+	}
 	c := Config{
+		AdminNetworkAccessOff:  networkAccess == "off",
 		DatabaseURL:            logging.Secret(os.Getenv("DATABASE_URL")),
 		ListenAddr:             getenv("LISTEN_ADDR", ":8795"),
 		SiteListenAddr:         getenv("SITE_LISTEN_ADDR", ":8080"),
