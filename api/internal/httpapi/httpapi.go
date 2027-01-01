@@ -255,9 +255,7 @@ func New(d Deps) *fiber.App {
 	app.Use(requestIDMiddleware)
 	app.Use(admitBodyHeaders(d))
 
-	if d.LogRequests != logging.RequestLogNone {
-		app.Use(logging.RequestLogger(d.LogRequests))
-	}
+	app.Use(logging.RequestLogger(d.LogRequests))
 	app.Use(networkAccess(d))
 	app.Use(admitBody(d))
 
