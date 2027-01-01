@@ -108,7 +108,7 @@ The connection is to one Cloudflare project, not to its name. Sill checks the pr
 
 When the card says that the project no longer exists or is not the one that was connected, creating it at Cloudflare is not enough: the new project has another id. Create it or pick another one, choose **Disconnect**, connect again as described above, and use **Publish now**.
 
-**Replace key** checks a new token before it replaces the saved one. **Disconnect** first asks for confirmation; it deletes the saved token and stops publishing, while the files already on Cloudflare stay online until you remove them there. After either one, delete the old token at Cloudflare too: it keeps working there, which matters most when it may have leaked.
+**Replace key** checks a new token before it replaces the saved one. **Disconnect** first asks for confirmation; it deletes the saved token and stops publishing, while the files already on Cloudflare stay online until you remove them there. After either one, delete the old token at Cloudflare too if it is still active: neither step ends it there, which matters most when it may have leaked.
 
 After a backup restore, from the admin or with `scripts/restore.sh`, publishing stays off until an administrator turns it on again from the card. This makes sure a restored token is not used before someone checks the connection.
 

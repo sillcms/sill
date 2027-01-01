@@ -9,9 +9,9 @@ The upload is tested against Netlify's published API description with a local st
 1. Create an empty site at Netlify and copy its site id (also called App ID or Project ID) and HTTPS address.
 2. In your Netlify user settings, open **Applications > Personal access tokens** and choose **New access token**.
 3. Give the token a description and an expiry date. Copy it while Netlify shows it.
-4. If the team requires single sign-on, sign in to that team through SSO and grant the token access to it when creating the token.
+4. If the team requires single sign-on, sign in to that team through it and grant the token access to it when creating the token.
 
-A key acts for the person who created it. It reaches everything in every team they belong to, except teams that require single sign-on and that they did not grant; it cannot be restricted to one team or to publishing this site. Resetting the Netlify password invalidates all earlier keys. After a reset or expiry, create a replacement and replace the saved key in Sill.
+A key acts for the person who created it. It reaches everything in every team they belong to, except teams that require single sign-on and that they did not allow; it cannot be restricted to one team or to publishing this site. Resetting the Netlify password invalidates all earlier keys. After a reset or expiry, create a replacement and replace the saved key in Sill.
 
 A site that prevents non-Git production deploys cannot receive Sill uploads. Sill checks the site's `prevent_non_git_prod_deploys` flag and refuses it without creating a test deploy. Unlock publishing at Netlify if a deploy reaches ready but does not become the published deploy.
 
@@ -28,12 +28,12 @@ No Netlify environment setting is needed. An existing Cloudflare environment con
 Sign in to Sill as an administrator after [configuring Sill](#configure-sill).
 
 1. Open **Publishing** and choose **Connect Netlify** under **Connect a host**.
-2. Follow the key steps in the dialog: open **User settings > Applications > Personal access tokens** at Netlify, choose **New access token**, and give it a name and an expiry date. If your team signs in through SSO, allow the token for that team. The key reaches everything in every team you belong to, except teams with SSO that you did not allow; Netlify offers no narrower one.
+2. Follow the key steps in the dialog: open **User settings > Applications > Personal access tokens** at Netlify, choose **New access token**, and give it a name and an expiry date. If a team requires single sign-on, allow the token for that team. The key reaches everything in every team you belong to, except teams that require single sign-on and that you did not allow; Netlify offers no narrower one.
 3. Paste the key and choose **Check key**. No account ID is needed. Sill keeps the key in the field if the check fails, with the error above the form or beside the field.
 4. When Netlify accepts the key, choose the site and **Connect**. The list shows each site's address, and no site is chosen for you: publishing replaces what is online at all of that site's addresses. If the account has no site, create an empty one at Netlify, then choose **Check again**.
 5. Choose **Publish now**. The first successful publish by hand turns on **Publish changes automatically**; you can switch it off on the card.
 
-The Netlify card shows publishing progress and explains failures with a next step. **Replace key** opens a dialog for a replacement Netlify token; **Disconnect** deletes the saved key and stops uploading, but leaves the published copy at Netlify. After either one, delete the old token at Netlify too: it keeps working there, which matters most when it may have leaked.
+The Netlify card shows publishing progress and explains failures with a next step. **Replace key** opens a dialog for a replacement Netlify token; **Disconnect** deletes the saved key and stops uploading, but leaves the published copy at Netlify. After either one, delete the old token at Netlify too if it is still active: neither step ends it there, which matters most when it may have leaked.
 
 ## Connect through the API
 
