@@ -224,8 +224,8 @@ func TestNetworkAccessSettings(t *testing.T) {
 		return r.StatusCode, b
 	}
 	status, body = put(`{"mode":"watch","networks":[]}`)
-	if status != http.StatusOK {
-		t.Fatalf("save = %d %s", status, body)
+	if status != http.StatusOK || !strings.Contains(string(body), `"applied":false`) {
+		t.Fatalf("save = %d %s, want the stored rule marked unapplied", status, body)
 	}
 	var saved struct {
 		Data netaccess.State `json:"data"`
