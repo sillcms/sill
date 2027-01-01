@@ -248,7 +248,7 @@ function ConnectionForm({ saving, connection, onSaved, onClose, onConflict }: { 
   // The form belongs to the version it was opened with, also after the status refreshed behind it.
   const [saved] = useState(connection);
   const [schema] = useState(() => connectionSchema(saved));
-  // Navigation can unmount the form before its save finishes.
+  // The form can be gone before the page has the new status, or after leaving the page during a save.
   const open = useRef(false);
   useEffect(() => {
     open.current = true;
@@ -279,32 +279,30 @@ function ConnectionForm({ saving, connection, onSaved, onClose, onConflict }: { 
   const submit = handleSubmit(async ({ key, ...details }) => {
     saving.current = true;
     try {
-      try {
-        await saveMonitoringConnection({ ...details, ...(key && { key }), ...(saved && { version: saved.version }) });
-      } catch (error) {
-        if (isConflict(error)) {
-          onConflict();
-          if (open.current) onClose();
-          await queryClient.invalidateQueries({ queryKey: monitoringKeys.status() });
-          return;
-        }
-        const failure = refusedTry(error);
-        if (!failure) {
-          applyServerErrors(error, setError, connectionFields);
-          return;
-        }
-        const field = FAILURE_FIELD[failure];
-        const message = monitoringFailureText(failure, 'admin');
-        if (field) setError(field, { type: 'server', message }, { shouldFocus: true });
-        else setError('root.server', { type: 'server', message: `${message} Nothing was saved.` });
+      await saveMonitoringConnection({ ...details, ...(key && { key }), ...(saved && { version: saved.version }) }).finally(() => {
+        saving.current = false;
+      });
+    } catch (error) {
+      if (isConflict(error)) {
+        onConflict();
+        if (open.current) onClose();
+        await queryClient.invalidateQueries({ queryKey: monitoringKeys.status() });
         return;
       }
-      if (open.current) onSaved?.();
-      await queryClient.invalidateQueries({ queryKey: monitoringKeys.status() });
-      if (open.current) onClose();
-    } finally {
-      saving.current = false;
+      const failure = refusedTry(error);
+      if (!failure) {
+        applyServerErrors(error, setError, connectionFields);
+        return;
+      }
+      const field = FAILURE_FIELD[failure];
+      const message = monitoringFailureText(failure, 'admin');
+      if (field) setError(field, { type: 'server', message }, { shouldFocus: true });
+      else setError('root.server', { type: 'server', message: `${message} Nothing was saved.` });
+      return;
     }
+    if (open.current) onSaved?.();
+    await queryClient.invalidateQueries({ queryKey: monitoringKeys.status() });
+    if (open.current) onClose();
   });
 
   return (

@@ -47,13 +47,17 @@ function fakeApi(start: MonitoringOverview) {
   let current = start;
   let refusal: Refusal | undefined;
   let held: Promise<void> | undefined;
+  let heldStatus: Promise<void> | undefined;
   const tests: (string | null)[] = [];
   let testRefused = false;
   const writes: Write[] = [];
   const fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = new URL(String(input), 'http://localhost');
     const method = init?.method ?? 'GET';
-    if (url.pathname === '/api/v1/admin/monitoring') return Response.json({ data: current });
+    if (url.pathname === '/api/v1/admin/monitoring') {
+      await heldStatus;
+      return Response.json({ data: current });
+    }
     if (url.pathname === '/api/v1/admin/monitoring/connection') {
       const body = typeof init?.body === 'string' ? JSON.parse(init.body) : undefined;
       writes.push({ method, body, ifMatch: new Headers(init?.headers).get('If-Match') });
@@ -87,6 +91,11 @@ function fakeApi(start: MonitoringOverview) {
     hold: () => {
       const { promise, resolve } = Promise.withResolvers<void>();
       held = promise;
+      return resolve;
+    },
+    holdStatus: () => {
+      const { promise, resolve } = Promise.withResolvers<void>();
+      heldStatus = promise;
       return resolve;
     },
     become: (next: MonitoringOverview) => { current = next; },
@@ -479,6 +488,21 @@ test.each([['Connect', 'Escape'], ['Connect', 'outside'], ['Save', 'Escape'], ['
   expect(dialog()?.textContent).toContain('The service refused the key.');
   await act(async () => dialog()?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })));
   await until(() => dialog() === null, 'the closed form after refusal');
+});
+
+test('a saved form can be closed while the page still waits for the new status', async () => {
+  const api = fakeApi(connected());
+  await using _page = await mount();
+  await shows('KeySaved and hidden');
+  await press('Change');
+  const status = api.holdStatus();
+  const answer = api.hold();
+  await pressInDialog('Save');
+  await until(() => api.writes.length === 1, 'the pending save');
+  await act(async () => answer());
+  await act(async () => dialog()?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })));
+  await until(() => dialog() === null, 'the closed form');
+  await act(async () => status());
 });
 
 test('the keyboard focus goes on to the new card after connecting and after removing', async () => {
