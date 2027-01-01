@@ -48,6 +48,8 @@ export function Pressable({ busy = false, disabled, onClick, onFocus, onBlur, on
       if (document.activeElement === el) hold(el);
       return;
     }
+    // Its own press left it nothing to do, as Discard does in a settings card.
+    if (!holding.current && off && document.activeElement === el) holding.current = true;
     if (!holding.current) return;
     if (document.activeElement !== el && document.activeElement !== document.body) holding.current = false;
     else if (off) {

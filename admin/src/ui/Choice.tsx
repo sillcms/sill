@@ -3,7 +3,7 @@ import { Radio as BaseRadio } from '@base-ui/react/radio';
 import { RadioGroup as BaseRadioGroup } from '@base-ui/react/radio-group';
 import { Switch as BaseSwitch } from '@base-ui/react/switch';
 import { Check, Minus } from 'lucide-react';
-import type { ReactNode } from 'react';
+import { type ReactNode, useLayoutEffect, useRef, useState } from 'react';
 import { cx } from './cx';
 
 type Toggle = {
@@ -98,9 +98,23 @@ function groupProps({
   };
 }
 
-export function RadioGroup({ label, className, children, ...props }: Group) {
+export function RadioGroup({ label, className, children, onValueChange, ...props }: Group) {
+  const group = useRef<HTMLDivElement>(null);
+  const known = useRef(props.value);
+  const [round, setRound] = useState(0);
+  // Base UI makes the checked option the one Tab reaches only when the group
+  // appears. A value put back from outside, as Discard does, needs a new group.
+  useLayoutEffect(() => {
+    if (props.value === known.current || group.current?.contains(document.activeElement)) return;
+    known.current = props.value;
+    setRound((n) => n + 1);
+  }, [props.value]);
+  const choose = (next: string) => {
+    known.current = next;
+    onValueChange?.(next);
+  };
   return (
-    <BaseRadioGroup aria-label={label} className={cx('ui-radio-group', className)} {...groupProps(props)}>
+    <BaseRadioGroup key={round} ref={group} aria-label={label} className={cx('ui-radio-group', className)} {...groupProps({ ...props, onValueChange: choose })}>
       {children}
     </BaseRadioGroup>
   );
