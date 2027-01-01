@@ -16,7 +16,6 @@ import (
 	"gocms/api/internal/adminevents"
 	"gocms/api/internal/auth"
 	"gocms/api/internal/backups"
-	"gocms/api/internal/netaccess"
 	"gocms/api/internal/sitecache"
 )
 
@@ -79,6 +78,7 @@ func registerEventStreamRoute(app *fiber.App, d Deps, secureCookie bool) {
 		backupStore := d.Backups
 		networkFollower := d.NetworkAccess
 		networkOff := d.NetworkAccessOff
+		trustedProxies := d.TrustedProxies
 		networkAddress := sitecache.ClientIP(c, d.TrustedProxies)
 		networkBearer := networkBearerEligible(c)
 		heartbeatInterval := d.EventHeartbeat
@@ -119,7 +119,7 @@ func registerEventStreamRoute(app *fiber.App, d Deps, secureCookie bool) {
 				case <-heartbeat.C:
 					if networkFollower != nil && !networkOff {
 						rule, ready := networkFollower.Current()
-						if !ready || rule.Mode == "on" && !netaccess.Check(networkAddress, networkBearer, rule).Allowed {
+						if !ready || rule.Mode == "on" && !sitecache.CheckNetwork(networkAddress, trustedProxies, networkBearer, rule).Allowed {
 							return
 						}
 					}

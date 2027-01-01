@@ -2,6 +2,7 @@ package netaccess
 
 import (
 	"context"
+	"net/netip"
 	"sync"
 	"time"
 
@@ -40,10 +41,24 @@ func NewCounter(pool *pgxpool.Pool) *Counter {
 	return &Counter{pool: pool, attempts: make(map[attemptKey]attemptCount), used: make(map[string]time.Time)}
 }
 
+// attemptAddress is the address an attempt is counted under. A caller usually
+// holds a whole IPv6 /64, and could fill the table by changing addresses in it.
+func attemptAddress(address string) string {
+	addr, err := netip.ParseAddr(address)
+	if err != nil {
+		return address
+	}
+	addr = addr.WithZone("").Unmap()
+	if addr.Is4() {
+		return addr.String()
+	}
+	return netip.PrefixFrom(addr, 64).Masked().String()
+}
+
 func (c *Counter) Record(a Attempt) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	key := attemptKey{a.Address, a.Kind, a.Subject, a.At.UTC().Format("2006-01-02")}
+	key := attemptKey{attemptAddress(a.Address), a.Kind, a.Subject, a.At.UTC().Format("2006-01-02")}
 	if _, exists := c.attempts[key]; !exists && len(c.attempts) >= 999 {
 		key = attemptKey{"other", "other", "", "1970-01-01"}
 	}

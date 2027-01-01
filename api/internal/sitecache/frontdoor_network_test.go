@@ -72,13 +72,13 @@ func TestOAuthNetworkAccessCountsAttemptsOnce(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	api := httpapi.New(httpapi.Deps{NetworkAccess: follower, NetworkAccessCounter: counter, SiteKey: "network-test-key"})
+	api := httpapi.New(httpapi.Deps{NetworkAccess: follower, NetworkAccessCounter: counter, NetworkKey: "network-test-key"})
 	door, err := sitecache.NewApp(sitecache.Config{
 		Origin: "http://renderer.invalid", APIOrigin: "http://api.invalid",
 		OAuthAPITransport: sitecache.NewInProcessAPITransport(api), NetworkAccess: follower,
-		NetworkAccessCounter: counter, NetworkAccessAuth: authStore, NetworkAccessSubjectLookup: auth.NewRateLimiter(5, time.Second),
-		SiteKey: "network-test-key",
-		Cache:   sitecache.NewMemoryStore(1 << 20), Timeout: time.Second,
+		NetworkAccessCounter: counter, NetworkAccessSubjects: netaccess.NewSubjects(authStore, nil),
+		NetworkKey: "network-test-key",
+		Cache:      sitecache.NewMemoryStore(1 << 20), Timeout: time.Second,
 		TrustedProxies: []string{"192.0.2.1/32"},
 	})
 	if err != nil {
@@ -105,7 +105,7 @@ func TestOAuthNetworkAccessCountsAttemptsOnce(t *testing.T) {
 		t.Fatal(err)
 	}
 	var count, blocked int
-	if err := pool.QueryRow(t.Context(), `SELECT count, blocked_count FROM network_access_attempts WHERE address = '2001:db8::1235' AND kind = 'oauth' AND subject = 'counted'`).Scan(&count, &blocked); err != nil {
+	if err := pool.QueryRow(t.Context(), `SELECT count, blocked_count FROM network_access_attempts WHERE address = '2001:db8::/64' AND kind = 'oauth' AND subject = 'counted'`).Scan(&count, &blocked); err != nil {
 		t.Fatal(err)
 	}
 	if count != 1 || blocked != 0 {
@@ -131,7 +131,7 @@ func TestOAuthNetworkAccessCountsAttemptsOnce(t *testing.T) {
 	if err := counter.Flush(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	if err := pool.QueryRow(t.Context(), `SELECT count, blocked_count FROM network_access_attempts WHERE address = '2001:db8::1235' AND kind = 'oauth' AND subject = 'counted'`).Scan(&count, &blocked); err != nil {
+	if err := pool.QueryRow(t.Context(), `SELECT count, blocked_count FROM network_access_attempts WHERE address = '2001:db8::/64' AND kind = 'oauth' AND subject = 'counted'`).Scan(&count, &blocked); err != nil {
 		t.Fatal(err)
 	}
 	if count != 2 || blocked != 1 {
@@ -153,12 +153,12 @@ func TestOAuthNetworkAccessMatchesPathsTheWayTheRouterDoes(t *testing.T) {
 	if err := follower.Refresh(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	api := httpapi.New(httpapi.Deps{NetworkAccess: follower, SiteKey: "network-test-key"})
+	api := httpapi.New(httpapi.Deps{NetworkAccess: follower, NetworkKey: "network-test-key"})
 	door, err := sitecache.NewApp(sitecache.Config{
 		Origin: "http://renderer.invalid", APIOrigin: "http://api.invalid",
 		OAuthAPITransport: sitecache.NewInProcessAPITransport(api), NetworkAccess: follower,
-		SiteKey: "network-test-key",
-		Cache:   sitecache.NewMemoryStore(1 << 20), Timeout: time.Second,
+		NetworkKey: "network-test-key",
+		Cache:      sitecache.NewMemoryStore(1 << 20), Timeout: time.Second,
 		TrustedProxies: []string{"192.0.2.1/32"},
 	})
 	if err != nil {
@@ -214,6 +214,54 @@ func TestOAuthNetworkAccessMatchesPathsTheWayTheRouterDoes(t *testing.T) {
 		}
 		if status == http.StatusForbidden && strings.Contains(body, "network_not_allowed") {
 			t.Errorf("OAuth metadata path %s got the network refusal", tt.target)
+		}
+	}
+}
+
+func TestOAuthNetworkAccessTokenExchangeIsAProgramsRequest(t *testing.T) {
+	pool := testdb.Open(t)
+	store := netaccess.NewStore(pool, nil)
+	if _, err := store.Save(t.Context(), "on", []netaccess.NetworkInput{
+		{ID: "people", Name: "People", Range: "203.0.113.0/24", Use: "all"},
+		{ID: "proxy", Name: "Proxy", Range: "192.0.2.0/24", Use: "all"},
+		{ID: "ci", Name: "CI", Range: "198.51.100.0/24", Use: "tokens"},
+	}, uuid.Nil, uuid.Nil, "203.0.113.1", nil); err != nil {
+		t.Fatal(err)
+	}
+	follower := netaccess.NewFollower(store, nil)
+	if err := follower.Refresh(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	api := httpapi.New(httpapi.Deps{NetworkAccess: follower, NetworkKey: "network-test-key"})
+	door, err := sitecache.NewApp(sitecache.Config{
+		Origin: "http://renderer.invalid", APIOrigin: "http://api.invalid",
+		OAuthAPITransport: sitecache.NewInProcessAPITransport(api), NetworkAccess: follower, NetworkKey: "network-test-key",
+		Cache: sitecache.NewMemoryStore(1 << 20), Timeout: time.Second, TrustedProxies: []string{"192.0.2.1/32"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	handler := adaptor.FiberApp(door)
+	for _, tt := range []struct {
+		forwarded, bearer string
+		want              int
+	}{
+		{"198.51.100.4", "", 400},
+		{"198.51.100.4", "Bearer made-up", 400},
+		{"100.64.0.4", "Bearer made-up", 403},
+		// The proxy was trusted after its range was allowed.
+		{"unknown", "", 403},
+	} {
+		req := httptest.NewRequest(http.MethodPost, "/oauth/token", strings.NewReader("grant_type=nonsense"))
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		req.Header.Set("X-Forwarded-For", tt.forwarded)
+		if tt.bearer != "" {
+			req.Header.Set("Authorization", tt.bearer)
+		}
+		resp := httptest.NewRecorder()
+		handler.ServeHTTP(resp, req)
+		if resp.Code != tt.want {
+			t.Errorf("%s with %q = %d %s, want %d", tt.forwarded, tt.bearer, resp.Code, resp.Body.String(), tt.want)
 		}
 	}
 }

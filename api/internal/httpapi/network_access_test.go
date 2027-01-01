@@ -3,6 +3,7 @@ package httpapi_test
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -443,7 +444,7 @@ func TestNetworkAccessRefusalDoesNotWaitForSignInBody(t *testing.T) {
 	})
 	conn := dialApp(t, app)
 	conn.send(t, requestHead("POST", "/api/v1/admin/session", "", "Content-Type: application/json", "Transfer-Encoding: chunked")+
-		"a\\r\\n{\"email\":")
+		"a\r\n{\"email\":")
 	resp, body := conn.answer(t)
 	if resp.StatusCode != 403 || !strings.Contains(body, `"code":"network_not_allowed"`) {
 		t.Fatalf("blocked sign-in with an unfinished body = %d %s, want the network refusal", resp.StatusCode, body)
@@ -635,20 +636,16 @@ func TestNetworkAccessLooksUpAtMostFiveSubjectsASecond(t *testing.T) {
 		t.Fatal(err)
 	}
 	counter := netaccess.NewCounter(pool)
-	limiter := auth.NewRateLimiter(5, time.Second)
-	now := time.Now()
-	limiter.Now = func() time.Time { return now }
 	app, _ := newAppWithPool(t, pool, func(d *httpapi.Deps) {
 		_, testPeer, _ := net.ParseCIDR("0.0.0.0/32")
 		d.TrustedProxies = []*net.IPNet{testPeer}
 		d.NetworkAccess = follower
 		d.NetworkAccessCounter = counter
-		d.NetworkAccessSubjectLookup = limiter
 	})
-	for range 6 {
+	for i := range 6 {
 		req := httptest.NewRequest("GET", "/api/v1/admin/me", nil)
 		req.Header.Set("Authorization", "Bearer "+adminToken)
-		req.Header.Set("X-Forwarded-For", "198.51.100.30")
+		req.Header.Set("X-Forwarded-For", fmt.Sprintf("198.51.100.%d", 30+i))
 		resp, err := app.Test(req)
 		if err != nil {
 			t.Fatal(err)
@@ -665,11 +662,53 @@ func TestNetworkAccessLooksUpAtMostFiveSubjectsASecond(t *testing.T) {
 	if err := pool.QueryRow(t.Context(), `SELECT
 		coalesce(sum(count) FILTER (WHERE subject = 'test'), 0),
 		coalesce(sum(count) FILTER (WHERE subject = ''), 0)
-		FROM network_access_attempts WHERE address = '198.51.100.30'`).Scan(&named, &unnamed); err != nil {
+		FROM network_access_attempts WHERE address LIKE '198.51.100.3%'`).Scan(&named, &unnamed); err != nil {
 		t.Fatal(err)
 	}
 	if named != 5 || unnamed != 1 {
 		t.Fatalf("subject lookups named/unnamed = %d/%d, want 5/1", named, unnamed)
+	}
+}
+
+func TestNetworkAccessOneAddressLeavesNameLookupsForOthers(t *testing.T) {
+	pool := testdb.Open(t)
+	store := netaccess.NewStore(pool, nil)
+	if _, err := store.Save(t.Context(), "on", officeNetwork, uuid.Nil, uuid.Nil, "192.0.2.1", nil); err != nil {
+		t.Fatal(err)
+	}
+	follower := netaccess.NewFollower(store, nil)
+	if err := follower.Refresh(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	counter := netaccess.NewCounter(pool)
+	app, _ := newAppWithPool(t, pool, trustEveryProxy, func(d *httpapi.Deps) {
+		d.NetworkAccess = follower
+		d.NetworkAccessCounter = counter
+	})
+	send := func(address, token string) {
+		t.Helper()
+		req := httptest.NewRequest("GET", "/api/v1/admin/me", nil)
+		req.Header.Set("Authorization", "Bearer "+token)
+		req.Header.Set("X-Forwarded-For", address)
+		resp, err := app.Test(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = resp.Body.Close()
+	}
+	for i := range 10 {
+		send(fmt.Sprintf("2001:db8::%d", i+1), "cms_made-up")
+	}
+	send("198.51.100.40", adminToken)
+	if err := counter.Flush(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	var subject string
+	if err := pool.QueryRow(t.Context(), `SELECT subject FROM network_access_attempts WHERE address = '198.51.100.40'`).Scan(&subject); err != nil {
+		t.Fatal(err)
+	}
+	if subject != "test" {
+		t.Fatalf("subject = %q after another address sent made-up tokens, want the token's name", subject)
 	}
 }
 
@@ -846,18 +885,211 @@ func TestNetworkAccessMatchesPathsTheWayTheRouterDoes(t *testing.T) {
 		target string
 		want   int
 	}{
-		// The router itself is case-sensitive, strict about a trailing slash and
-		// does not decode these bytes into another route. Its doubled-slash path
-		// reaches the admin group's unauthenticated refusal, not the webhook.
+		// Each of these reaches the webhook route, which answers 404 because no
+		// provider secret is set.
 		{"/API/V1/ADMIN/INTEGRATIONS/EMAIL/WEBHOOKS/mailgun", http.StatusNotFound},
 		{"/api/v1/admin/integrations/email/webhooks/mailgun/", http.StatusNotFound},
-		{"/api/v1/admin/integrations/email//webhooks/mailgun", http.StatusUnauthorized},
 		{"/api/v1/admin/integrations/email/%77ebhooks/mailgun", http.StatusNotFound},
 	} {
 		status, body := send(http.MethodPost, tt.target)
 		if status != tt.want || status == http.StatusForbidden && strings.Contains(body, `"code":"network_not_allowed"`) {
 			t.Errorf("excepted webhook path %s = %d %s, want %d and never the network refusal", tt.target, status, body, tt.want)
 		}
+	}
+}
+
+// A spelling that the router doesn't send to the webhook lands in the admin
+// group, where a credential is checked, so it isn't excepted.
+func TestNetworkAccessExceptsOnlyPathsTheRouterSendsToTheWebhook(t *testing.T) {
+	pool := testdb.Open(t)
+	store := netaccess.NewStore(pool, nil)
+	if _, err := store.Save(t.Context(), "on", officeNetwork, uuid.Nil, uuid.Nil, "192.0.2.1", nil); err != nil {
+		t.Fatal(err)
+	}
+	follower := netaccess.NewFollower(store, nil)
+	if err := follower.Refresh(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	app, _ := newAppWithPool(t, pool, func(d *httpapi.Deps) { d.NetworkAccess = follower })
+	for _, target := range []string{
+		"/api/v1/admin/integrations/email//webhooks/mailgun",
+		"/api/v1/admin//integrations/email/webhooks/mailgun",
+		"//api/v1/admin/integrations/email/webhooks/mailgun",
+	} {
+		conn := dialApp(t, app)
+		conn.send(t, requestHead("POST", target, adminToken, "Content-Length: 0"))
+		resp, body := conn.answer(t)
+		if resp.StatusCode != 403 || !strings.Contains(body, `"code":"network_not_allowed"`) {
+			t.Errorf("%s with a valid token = %d %s, want the network refusal", target, resp.StatusCode, body)
+		}
+	}
+}
+
+var officeNetwork = []netaccess.NetworkInput{{ID: "office", Name: "Office", Range: "192.0.2.0/24", Use: "all"}}
+
+// The token exchange carries its secret in the body. It counts as a program's
+// request with or without a bearer header, so a made-up header changes nothing.
+func TestNetworkAccessTokenExchangeIsAProgramsRequest(t *testing.T) {
+	pool := testdb.Open(t)
+	store := netaccess.NewStore(pool, nil)
+	if _, err := store.Save(t.Context(), "on", append([]netaccess.NetworkInput{{ID: "ci", Name: "CI", Range: "198.51.100.0/24", Use: "tokens"}}, officeNetwork...), uuid.Nil, uuid.Nil, "192.0.2.1", nil); err != nil {
+		t.Fatal(err)
+	}
+	follower := netaccess.NewFollower(store, nil)
+	if err := follower.Refresh(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	app, _ := newAppWithPool(t, pool, func(d *httpapi.Deps) {
+		_, testPeer, _ := net.ParseCIDR("0.0.0.0/32")
+		d.TrustedProxies = []*net.IPNet{testPeer}
+		d.NetworkAccess = follower
+	})
+	for _, tt := range []struct {
+		address, bearer string
+		want            int
+	}{
+		{"198.51.100.4", "", 400}, {"198.51.100.4", "Bearer made-up", 400},
+		{"203.0.113.4", "", 403}, {"203.0.113.4", "Bearer made-up", 403},
+	} {
+		req := httptest.NewRequest("POST", "/oauth/token", strings.NewReader("grant_type=nonsense"))
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		req.Header.Set("X-Forwarded-For", tt.address)
+		if tt.bearer != "" {
+			req.Header.Set("Authorization", tt.bearer)
+		}
+		resp, err := app.Test(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = resp.Body.Close()
+		if resp.StatusCode != tt.want {
+			t.Errorf("%s with %q = %d, want %d", tt.address, tt.bearer, resp.StatusCode, tt.want)
+		}
+	}
+}
+
+// A proxy trusted after the rule was saved may lie inside an allowed network.
+// An entry that can't be read then names the proxy, not the caller.
+func TestNetworkAccessNeverAdmitsATrustedProxysOwnAddress(t *testing.T) {
+	pool := testdb.Open(t)
+	store := netaccess.NewStore(pool, nil)
+	if _, err := store.Save(t.Context(), "on", []netaccess.NetworkInput{{ID: "wide", Name: "Wide", Range: "127.0.0.0/8", Use: "all"}}, uuid.Nil, uuid.Nil, "127.0.0.1", nil); err != nil {
+		t.Fatal(err)
+	}
+	follower := netaccess.NewFollower(store, nil)
+	if err := follower.Refresh(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	app, _ := newAppWithPool(t, pool, func(d *httpapi.Deps) {
+		_, loopback, _ := net.ParseCIDR("127.0.0.0/8")
+		d.TrustedProxies = []*net.IPNet{loopback}
+		d.NetworkAccess = follower
+	})
+	for _, forwarded := range []string{"unknown", "203.0.113.9:443", "127.0.0.9"} {
+		conn := dialApp(t, app)
+		conn.send(t, requestHead("GET", "/api/v1/admin/me", "", "X-Forwarded-For: "+forwarded))
+		if resp, body := conn.answer(t); resp.StatusCode != 403 {
+			t.Errorf("X-Forwarded-For %q = %d %s, want 403", forwarded, resp.StatusCode, body)
+		}
+	}
+}
+
+// A restore holds the tables that name a credential. A refused caller must not
+// collect the connections that the server's heartbeat needs.
+func TestNetworkAccessRefusalsHoldNoConnectionWhileTablesAreLocked(t *testing.T) {
+	for _, tt := range []struct {
+		name    string
+		stopped bool
+		within  time.Duration
+	}{{"reads stopped", true, 300 * time.Millisecond}, {"another lock", false, 2 * time.Second}} {
+		t.Run(tt.name, func(t *testing.T) {
+			pool := testdb.Open(t)
+			store := netaccess.NewStore(pool, nil)
+			if _, err := store.Save(t.Context(), "on", officeNetwork, uuid.Nil, uuid.Nil, "192.0.2.1", nil); err != nil {
+				t.Fatal(err)
+			}
+			follower := netaccess.NewFollower(store, nil)
+			if err := follower.Refresh(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			app, _ := newAppWithPool(t, pool, func(d *httpapi.Deps) {
+				d.NetworkAccess = follower
+				d.NetworkAccessCounter = netaccess.NewCounter(pool)
+				d.NetworkAccessSubjects = netaccess.NewSubjects(d.Auth, func() bool { return tt.stopped })
+			})
+			tx, err := pool.Begin(t.Context())
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = tx.Rollback(context.WithoutCancel(t.Context())) }()
+			if _, err := tx.Exec(t.Context(), `LOCK TABLE users, admin_sessions, api_tokens IN ACCESS EXCLUSIVE MODE`); err != nil {
+				t.Fatal(err)
+			}
+			start := time.Now()
+			status, body := request(t, app, "GET", "/api/v1/admin/me", adminToken, "")
+			if took := time.Since(start); status != 403 || took > tt.within {
+				t.Fatalf("refusal = %d %s after %s, want 403 within %s", status, body, took, tt.within)
+			}
+		})
+	}
+}
+
+// The change is committed by the time this server reads it back.
+func TestNetworkAccessChangeIsAuditedWhenTheReadBackFails(t *testing.T) {
+	pool := testdb.Open(t)
+	broken, err := pgxpool.NewWithConfig(t.Context(), pool.Config())
+	if err != nil {
+		t.Fatal(err)
+	}
+	broken.Close()
+	store := netaccess.NewStore(pool, nil)
+	app, _ := newAppWithPool(t, pool, func(d *httpapi.Deps) {
+		d.NetworkAccessStore = store
+		d.NetworkAccess = netaccess.NewFollower(netaccess.NewStore(broken, nil), nil)
+		d.NetworkAccessOff = true
+	})
+	personWithPassword(t, pool, "read-back@example.test")
+	if _, err := pool.Exec(t.Context(), `UPDATE users SET role = 'administrator' WHERE email = 'read-back@example.test'`); err != nil {
+		t.Fatal(err)
+	}
+	req := httptest.NewRequest("PUT", "/api/v1/admin/security/network-access", strings.NewReader(`{"mode":"off","networks":[]}`))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set(auth.CSRFHeader, "1")
+	req.AddCookie(sessionCookie(t, login(t, app, "read-back@example.test", sessionPassword)))
+	resp, err := app.Test(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+	var rows int
+	if err := pool.QueryRow(t.Context(), `SELECT count(*) FROM audit_log WHERE action = 'network_access.changed'`).Scan(&rows); err != nil {
+		t.Fatal(err)
+	}
+	if resp.StatusCode != 200 || rows != 1 {
+		t.Fatalf("committed change = %d with %d audit rows, want 200 with one", resp.StatusCode, rows)
+	}
+}
+
+// Past the deadline the former rule applies, so the settings show that one.
+func TestNetworkAccessShowsTheRuleThatApplies(t *testing.T) {
+	now := time.Now()
+	var store *netaccess.Store
+	app, _ := newApp(t, trustEveryProxy, func(d *httpapi.Deps) {
+		store = netaccess.NewStore(d.Pool, func() time.Time { return now })
+		d.NetworkAccessStore = store
+	})
+	if _, err := store.Save(t.Context(), "on", officeNetwork, uuid.Nil, uuid.Nil, "192.0.2.1", nil); err != nil {
+		t.Fatal(err)
+	}
+	now = now.Add(11 * time.Minute)
+	const base = "/api/v1/admin/security/network-access"
+	status, body := request(t, app, "GET", base, adminToken, "")
+	if status != 200 || !strings.Contains(string(body), `"mode":"off"`) || !strings.Contains(string(body), `"confirm_by":null`) {
+		t.Errorf("read past the deadline = %d %s, want the former rule", status, body)
+	}
+	status, body = request(t, app, "POST", base+"/check", adminToken, `{"address":"192.0.2.1"}`)
+	if status != 200 || !strings.Contains(string(body), `"allowed_for_people":false`) {
+		t.Errorf("check past the deadline = %d %s, want the former rule's answer", status, body)
 	}
 }
 
@@ -1034,7 +1266,8 @@ func TestNetworkAccessCheckedHeaderNeedsTheInMemoryKey(t *testing.T) {
 	}
 	app, _ := newAppWithPool(t, pool, func(d *httpapi.Deps) {
 		d.NetworkAccess = follower
-		d.SiteKey = "network-test-key"
+		d.SiteKey = "site-test-key"
+		d.NetworkKey = "network-test-key"
 	})
 	send := func(key string) int {
 		t.Helper()
@@ -1050,6 +1283,10 @@ func TestNetworkAccessCheckedHeaderNeedsTheInMemoryKey(t *testing.T) {
 	}
 	if status := send("forged"); status != http.StatusForbidden {
 		t.Fatalf("forged checked header status = %d, want the network refusal", status)
+	}
+	// The renderer receives the site key, so that key proves nothing here.
+	if status := send("site-test-key"); status != http.StatusForbidden {
+		t.Fatalf("site key as checked header status = %d, want the network refusal", status)
 	}
 	if status := send("network-test-key"); status != http.StatusBadRequest {
 		t.Fatalf("in-memory checked header status = %d, want the OAuth handler's 400", status)

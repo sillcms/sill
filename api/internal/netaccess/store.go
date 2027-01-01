@@ -24,11 +24,17 @@ type State struct {
 	Former    *Rule      `json:"-"`
 }
 
-func (s State) Effective(now time.Time) Rule {
+// Settled is the state that applies at now: past an unconfirmed deadline, the
+// former rule with nothing left to confirm.
+func (s State) Settled(now time.Time) State {
 	if s.ConfirmBy != nil && !now.Before(*s.ConfirmBy) && s.Former != nil {
-		return *s.Former
+		return State{Rule: *s.Former, Version: s.Version}
 	}
-	return s.Rule
+	return s
+}
+
+func (s State) Effective(now time.Time) Rule {
+	return s.Settled(now).Rule
 }
 
 type Store struct {
@@ -58,6 +64,16 @@ func (s *Store) Read(ctx context.Context) (State, error) {
 	return scanState(s.pool.QueryRow(ctx, `SELECT `+stateColumns+` FROM network_access WHERE id`))
 }
 
+// ReadSettled reads the state that applies now, also between a missed deadline
+// and the write that ends it.
+func (s *Store) ReadSettled(ctx context.Context) (State, error) {
+	state, err := s.Read(ctx)
+	if err != nil {
+		return State{}, err
+	}
+	return state.Settled(s.now()), nil
+}
+
 func (s *Store) Save(ctx context.Context, mode string, inputs []NetworkInput, version, actor uuid.UUID, address string, trusted []netip.Prefix) (State, error) {
 	rule, err := Validate(mode, inputs, trusted)
 	if err != nil {
@@ -72,7 +88,7 @@ func (s *Store) Save(ctx context.Context, mode string, inputs []NetworkInput, ve
 			return State{}, err
 		}
 		now := s.now()
-		next := State{Rule: rule}
+		next := State{Rule: withLastUse(rule, current.Effective(now))}
 		if mode == "on" {
 			former := current.Effective(now)
 			if current.ConfirmBy != nil && now.Before(*current.ConfirmBy) && current.Former != nil {
@@ -83,6 +99,18 @@ func (s *Store) Save(ctx context.Context, mode string, inputs []NetworkInput, ve
 		}
 		return writeState(ctx, tx, next, actor, now)
 	})
+}
+
+// withLastUse carries over when each unchanged range of former was last used.
+func withLastUse(rule, former Rule) Rule {
+	for i, network := range rule.Networks {
+		for _, old := range former.Networks {
+			if old.ID == network.ID && old.Range == network.Range {
+				rule.Networks[i].LastUsedAt = old.LastUsedAt
+			}
+		}
+	}
+	return rule
 }
 
 func lockState(ctx context.Context, tx pgx.Tx, version uuid.UUID) (State, error) {

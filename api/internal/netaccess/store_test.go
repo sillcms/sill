@@ -106,3 +106,33 @@ func TestStoreRevertAuditsSystem(t *testing.T) {
 		t.Fatalf("reverted audit = via %q object %q name %q changes %d", via, objectID, objectName, changes)
 	}
 }
+
+func TestStoreSaveKeepsWhenANetworkWasLastUsed(t *testing.T) {
+	pool := testdb.Open(t)
+	s := netaccess.NewStore(pool, nil)
+	in := []netaccess.NetworkInput{
+		{ID: "office", Name: "Office", Range: "192.0.2.0/24", Use: "all"},
+		{ID: "moved", Name: "Moved", Range: "198.51.100.0/24", Use: "all"},
+	}
+	state, err := s.Save(t.Context(), "watch", in, uuid.Nil, uuid.Nil, "192.0.2.1", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := netaccess.NewCounter(pool)
+	c.Used("office", time.Now())
+	c.Used("moved", time.Now())
+	if err := c.Flush(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	in[0].Name, in[1].Range = "Head office", "203.0.113.0/24"
+	state, err = s.Save(t.Context(), "on", in, state.Version, uuid.Nil, "192.0.2.1", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if state.Networks[0].LastUsedAt == nil {
+		t.Error("a renamed network lost its last use")
+	}
+	if state.Networks[1].LastUsedAt != nil {
+		t.Error("a network with another range kept the use of its former range")
+	}
+}

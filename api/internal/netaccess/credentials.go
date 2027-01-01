@@ -3,32 +3,64 @@ package netaccess
 import (
 	"context"
 	"strings"
+	"time"
 
 	"gocms/api/internal/auth"
 )
 
-// CredentialSubject names a valid credential without advancing its use times.
-// A bearer header wins over the session cookie, as authentication does.
-func CredentialSubject(ctx context.Context, credentials *auth.Store, authorization, cookie string) string {
+// Subjects names the person or token behind a refused request. The API and the
+// front door share one, so they share its limits.
+type Subjects struct {
+	credentials *auth.Store
+	stopped     func() bool
+	perAddress  *auth.RateLimiter
+	all         *auth.RateLimiter
+}
+
+// NewSubjects looks names up in credentials, except while stopped reports true.
+// A nil stopped never stops it.
+func NewSubjects(credentials *auth.Store, stopped func() bool) *Subjects {
+	return &Subjects{credentials: credentials, stopped: stopped, perAddress: auth.NewRateLimiter(2, time.Second), all: auth.NewRateLimiter(5, time.Second)}
+}
+
+// Name returns the name behind a valid credential without advancing its use
+// times, or "". A bearer header wins over the session cookie, as
+// authentication does.
+func (s *Subjects) Name(ctx context.Context, address, authorization, cookie string) string {
 	bearer, hasBearer := strings.CutPrefix(authorization, "Bearer ")
-	if !hasBearer && cookie == "" {
+	if s.credentials == nil || !hasBearer && cookie == "" {
 		return ""
 	}
+	// A restore holds the tables this reads. Waiting for them would take the
+	// connections that the server's heartbeat needs.
+	if s.stopped != nil && s.stopped() {
+		return ""
+	}
+	// One address gets part of the lookups, so made-up credentials from it
+	// don't use up the names of everyone else.
+	if allowed, _ := s.perAddress.Allow(attemptAddress(address)); !allowed {
+		return ""
+	}
+	if allowed, _ := s.all.Allow("all"); !allowed {
+		return ""
+	}
+	ctx, cancel := context.WithTimeout(ctx, 500*time.Millisecond)
+	defer cancel()
 	if hasBearer {
 		if strings.HasPrefix(bearer, auth.TokenPrefix) {
-			name, err := credentials.TokenNamePassive(ctx, bearer)
+			name, err := s.credentials.TokenNamePassive(ctx, bearer)
 			if err == nil {
 				return name
 			}
 			return ""
 		}
-		user, err := credentials.ResolveOAuthToken(ctx, bearer)
+		user, err := s.credentials.ResolveOAuthToken(ctx, bearer)
 		if err == nil {
 			return user.Name
 		}
 		return ""
 	}
-	name, err := credentials.SessionUserNamePassive(ctx, cookie)
+	name, err := s.credentials.SessionUserNamePassive(ctx, cookie)
 	if err != nil {
 		return ""
 	}

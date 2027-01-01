@@ -5171,7 +5171,7 @@ export interface paths {
         };
         /**
          * List counted network access attempts
-         * @description Lists the aggregated attempts from outside the rule, newest first. In watch mode blocked_count stays zero because nothing was refused. Rows expire after seven days. A scoped token is refused. Needs settings:manage.
+         * @description Lists the aggregated attempts from outside the rule, newest first. An IPv6 address is counted under its /64. In watch mode blocked_count stays zero because nothing was refused. Rows expire after seven days. A scoped token is refused. Needs settings:manage.
          */
         get: operations["listNetworkAccessAttempts"];
         put?: never;

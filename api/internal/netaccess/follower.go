@@ -13,13 +13,16 @@ type Follower struct {
 	store *Store
 	now   func() time.Time
 	state atomic.Pointer[State]
+	// reading lets one Refresh at a time read and store, so an older read never
+	// replaces a newer one.
+	reading chan struct{}
 }
 
 func NewFollower(store *Store, now func() time.Time) *Follower {
 	if now == nil {
 		now = time.Now
 	}
-	return &Follower{store: store, now: now}
+	return &Follower{store: store, now: now, reading: make(chan struct{}, 1)}
 }
 
 func (f *Follower) Current() (Rule, bool) {
@@ -33,18 +36,26 @@ func (f *Follower) Current() (Rule, bool) {
 }
 
 func (f *Follower) Refresh(ctx context.Context) error {
+	select {
+	case f.reading <- struct{}{}:
+		defer func() { <-f.reading }()
+	case <-ctx.Done():
+		return ctx.Err()
+	}
 	s, err := f.store.Read(ctx)
 	if err != nil {
 		return err
 	}
 	if s.ConfirmBy != nil && !f.now().Before(*s.ConfirmBy) {
 		reverted, err := f.store.Revert(ctx, s.Version)
-		if err != nil && !errors.Is(err, ErrChanged) {
+		if errors.Is(err, ErrChanged) {
+			// Somebody confirmed or saved meanwhile: follow what they stored.
+			reverted, err = f.store.Read(ctx)
+		}
+		if err != nil {
 			return err
 		}
-		if err == nil {
-			s = reverted
-		}
+		s = reverted
 	}
 	f.state.Store(&s)
 	return nil

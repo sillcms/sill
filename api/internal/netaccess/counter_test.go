@@ -3,6 +3,7 @@ package netaccess_test
 import (
 	"context"
 	"fmt"
+	"maps"
 	"testing"
 	"time"
 
@@ -164,5 +165,34 @@ func TestCounterRunFlushesAtShutdown(t *testing.T) {
 	}
 	if count != 1 {
 		t.Fatalf("count = %d, want 1", count)
+	}
+}
+
+// One caller usually holds a whole IPv6 /64, and could fill the table with it.
+func TestCounterGroupsIPv6ByNetwork(t *testing.T) {
+	pool := testdb.Open(t)
+	s := netaccess.NewStore(pool, nil)
+	if _, err := s.Save(t.Context(), "watch", nil, uuid.Nil, uuid.Nil, "192.0.2.1", nil); err != nil {
+		t.Fatal(err)
+	}
+	c := netaccess.NewCounter(pool)
+	now := time.Now().UTC()
+	for _, address := range []string{"2001:db8::1", "2001:db8::2", "2001:db8:0:1::1", "::ffff:192.0.2.7", "192.0.2.7"} {
+		c.Record(netaccess.Attempt{Address: address, Kind: "admin", At: now, Blocked: true})
+	}
+	if err := c.Flush(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	rows, err := s.ListAttempts(t.Context(), 50, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]int64{}
+	for _, row := range rows {
+		got[row.Address] = row.Count
+	}
+	want := map[string]int64{"2001:db8::/64": 2, "2001:db8:0:1::/64": 1, "192.0.2.7": 2}
+	if !maps.Equal(got, want) {
+		t.Fatalf("counts = %v, want %v", got, want)
 	}
 }

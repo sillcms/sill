@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"log/slog"
 	"net"
 	"net/netip"
 	"strings"
@@ -43,10 +44,20 @@ func registerNetworkAccessRoutes(adm fiber.Router, d Deps) {
 			Source  string `json:"source"`
 			Applied bool   `json:"applied"`
 			Proxy   string `json:"proxy,omitempty"`
-		}{state, address, netaccess.Check(address, networkBearerEligible(c), state.Rule).NetworkID, source, !d.NetworkAccessOff, untrustedNetworkProxy(c, d)})
+		}{state, address, sitecache.CheckNetwork(address, d.TrustedProxies, networkBearerEligible(c), state.Rule).NetworkID, source, !d.NetworkAccessOff, untrustedNetworkProxy(c, d)})
+	}
+	// The change is already committed, so a failed read here must not turn it
+	// into an error without an audit entry. The listener reads it again.
+	follow := func(c fiber.Ctx) {
+		if d.NetworkAccess == nil {
+			return
+		}
+		if err := d.NetworkAccess.Refresh(c.Context()); err != nil {
+			slog.WarnContext(c.Context(), "the changed network rule applies here after the next read", "event", "network_access.refresh_failed", "err", err)
+		}
 	}
 	adm.Get(base, manage, refuseScopedToken, available, func(c fiber.Ctx) error {
-		state, err := d.NetworkAccessStore.Read(c.Context())
+		state, err := d.NetworkAccessStore.ReadSettled(c.Context())
 		if err != nil {
 			return err
 		}
@@ -83,11 +94,7 @@ func registerNetworkAccessRoutes(adm fiber.Router, d Deps) {
 		if err != nil {
 			return err
 		}
-		if d.NetworkAccess != nil {
-			if err := d.NetworkAccess.Refresh(c.Context()); err != nil {
-				return err
-			}
-		}
+		follow(c)
 		noteAudit(c, auditNote{Action: "network_access.changed", ObjectID: "network-access", ObjectName: state.Mode, Changes: len(state.Networks)})
 		return view(c, state)
 	})
@@ -107,11 +114,7 @@ func registerNetworkAccessRoutes(adm fiber.Router, d Deps) {
 		if err != nil {
 			return err
 		}
-		if d.NetworkAccess != nil {
-			if err := d.NetworkAccess.Refresh(c.Context()); err != nil {
-				return err
-			}
-		}
+		follow(c)
 		noteAudit(c, auditNote{Action: "network_access.confirmed", ObjectID: "network-access", ObjectName: state.Mode, Changes: len(state.Networks)})
 		return view(c, state)
 	})
@@ -134,7 +137,7 @@ func registerNetworkAccessRoutes(adm fiber.Router, d Deps) {
 		if err != nil {
 			return err
 		}
-		state, err := d.NetworkAccessStore.Read(c.Context())
+		state, err := d.NetworkAccessStore.ReadSettled(c.Context())
 		if err != nil {
 			return err
 		}
@@ -181,7 +184,10 @@ var networkExceptions = []networkException{
 	{method: fiber.MethodPost, path: "/api/v1/admin/integrations/email/webhooks/:provider", reason: "mail providers cannot join a private network; their signature proves the report"},
 }
 
-func networkExcepted(method, p string) bool {
+// networkExcepted compares the path as the router does, without joining doubled
+// slashes: the router sends those to the admin group, which reads credentials.
+func networkExcepted(method, raw string) bool {
+	p := strings.ToLower(raw)
 	for _, exception := range networkExceptions {
 		if exception.method != "" && method != exception.method {
 			continue
@@ -207,18 +213,23 @@ func networkExcepted(method, p string) bool {
 }
 
 func networkCovered(method, raw string) bool {
-	p := networkPath(raw)
-	if networkExcepted(method, p) {
+	if networkExcepted(method, raw) {
 		return false
 	}
+	p := networkPath(raw)
 	return p == "/api/v1/admin" || strings.HasPrefix(p, "/api/v1/admin/") || p == "/mcp" || p == "/oauth/authorize" || p == "/oauth/token"
 }
 
+// networkBearerEligible reports whether a network for tokens may admit c.
 func networkBearerEligible(c fiber.Ctx) bool {
+	p := networkPath(c.Path())
+	if p == "/oauth/token" {
+		// A program's request: its secret is in the body, not in a header.
+		return true
+	}
 	if !strings.HasPrefix(c.Get(fiber.HeaderAuthorization), "Bearer ") {
 		return false
 	}
-	p := networkPath(c.Path())
 	if p == "/oauth/authorize" || p == "/api/v1/admin/email-change/confirm" {
 		return false
 	}
@@ -235,7 +246,7 @@ func networkAccess(d Deps) fiber.Handler {
 		if d.NetworkAccess == nil || d.NetworkAccessOff || !networkCovered(c.Method(), c.Path()) {
 			return c.Next()
 		}
-		if sitecache.NetworkChecked(c, d.SiteKey) {
+		if sitecache.NetworkChecked(c, d.NetworkKey) {
 			p := networkPath(c.Path())
 			if p == "/oauth/authorize" || p == "/oauth/token" {
 				return c.Next()
@@ -247,14 +258,14 @@ func networkAccess(d Deps) fiber.Handler {
 			return fiber.NewError(fiber.StatusServiceUnavailable, "network access is not ready")
 		}
 		address := sitecache.ClientIP(c, d.TrustedProxies)
-		decision := netaccess.Check(address, networkBearerEligible(c), rule)
+		decision := sitecache.CheckNetwork(address, d.TrustedProxies, networkBearerEligible(c), rule)
 		if d.NetworkAccessCounter != nil && (rule.Mode == "watch" || rule.Mode == "on") {
 			now := time.Now().UTC()
 			if decision.Allowed {
 				d.NetworkAccessCounter.Used(decision.NetworkID, now)
 			} else {
 				d.NetworkAccessCounter.Record(netaccess.Attempt{
-					Address: address, Kind: networkAttemptKind(c), Subject: networkAttemptSubject(c, d), At: now, Blocked: rule.Mode == "on",
+					Address: address, Kind: networkAttemptKind(c), Subject: d.NetworkAccessSubjects.Name(c.Context(), address, c.Get(fiber.HeaderAuthorization), c.Cookies(auth.SessionCookieName)), At: now, Blocked: rule.Mode == "on",
 				})
 			}
 		}
@@ -290,19 +301,4 @@ func networkAttemptKind(c fiber.Ctx) string {
 		return "token"
 	}
 	return "admin"
-}
-
-func networkAttemptSubject(c fiber.Ctx, d Deps) string {
-	authorization := c.Get(fiber.HeaderAuthorization)
-	cookie := ""
-	if !strings.HasPrefix(authorization, "Bearer ") {
-		cookie = c.Cookies(auth.SessionCookieName)
-	}
-	if !strings.HasPrefix(authorization, "Bearer ") && cookie == "" {
-		return ""
-	}
-	if allowed, _ := d.NetworkAccessSubjectLookup.Allow("network-access"); !allowed {
-		return ""
-	}
-	return netaccess.CredentialSubject(c.Context(), d.Auth, authorization, cookie)
 }

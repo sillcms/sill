@@ -103,18 +103,17 @@ type NotFoundRecorder interface {
 }
 
 type Config struct {
-	NetworkAccess              *netaccess.Follower
-	NetworkAccessCounter       *netaccess.Counter
-	NetworkAccessAuth          *auth.Store
-	NetworkAccessSubjectLookup *auth.RateLimiter
-	NetworkAccessOff           bool
-	Origin                     string
-	APIOrigin                  string
-	SiteURL                    string
-	MCPPublicURL               string
-	Cache                      Store
-	Redirects                  RedirectLookup
-	RedirectHits               RedirectHitRecorder
+	NetworkAccess         *netaccess.Follower
+	NetworkAccessCounter  *netaccess.Counter
+	NetworkAccessSubjects *netaccess.Subjects
+	NetworkAccessOff      bool
+	Origin                string
+	APIOrigin             string
+	SiteURL               string
+	MCPPublicURL          string
+	Cache                 Store
+	Redirects             RedirectLookup
+	RedirectHits          RedirectHitRecorder
 
 	PublicInteractiveOrigin string
 	// BotSeen, when set, is told about each request whose Web Bot Auth
@@ -129,7 +128,10 @@ type Config struct {
 	// limit allowed them, and on the anonymous comment form requests whose own
 	// limits passed. The API need not count those searches again. No other request carries it.
 	SiteKey string
-	Timeout time.Duration
+	// NetworkKey goes in NetworkCheckedHeader on OAuth requests to the API in
+	// this process, and nowhere else.
+	NetworkKey string
+	Timeout    time.Duration
 	// PageTTL is PAGE_CACHE_TTL, or zero when the server does not set it.
 	PageTTL        time.Duration
 	Now            func() time.Time
@@ -192,52 +194,52 @@ type SiteBehavior struct {
 }
 
 type frontDoor struct {
-	networkAccess              *netaccess.Follower
-	networkAccessCounter       *netaccess.Counter
-	networkAccessAuth          *auth.Store
-	networkAccessSubjectLookup *auth.RateLimiter
-	networkAccessOff           bool
-	origin                     *url.URL
-	apiOrigin                  *url.URL
-	cache                      Store
-	redirects                  RedirectLookup
-	redirectHits               RedirectHitRecorder
-	notFound                   NotFoundRecorder
-	client                     *http.Client
-	oauthClient                *http.Client
-	oauthInProcess             bool
-	siteKey                    string
-	timeout                    time.Duration
-	pageTTL                    time.Duration
-	rendererBuild              atomic.Pointer[seenBuild]
-	rendersAsked               atomic.Uint64
-	cdnTagHeader               string
-	cdnTagSep                  string
-	cdnPurgesByURL             bool
-	now                        func() time.Time
-	media                      storage.Driver
-	imagePublicBase            string
-	imageRenders               chan struct{}
-	static                     *staticFiles
-	group                      renderGroup
-	publicAPIRate              int
-	publicAPIOff               bool
-	publicAPILimiter           *publicAPIRateLimiter
-	searchLimiter              *publicAPIRateLimiter
-	imageLimiter               *publicAPIRateLimiter
-	beaconLimiter              *publicAPIRateLimiter
-	commentLimiter             *auth.RateLimiter
-	commentEntryLimiter        *auth.RateLimiter
-	commentSentLimiter         *auth.RateLimiter
-	trustedProxies             []*net.IPNet
-	siteURL                    string
-	botAuthKey                 *botauth.Key
-	botVerifier                *botauth.Verifier
-	botSeen                    BotRecorder
-	metrics                    *frontDoorMetrics
-	noindex                    bool
-	devRenderer                bool
-	siteBehavior               func(context.Context) (SiteBehavior, error)
+	networkAccess         *netaccess.Follower
+	networkAccessCounter  *netaccess.Counter
+	networkAccessSubjects *netaccess.Subjects
+	networkAccessOff      bool
+	origin                *url.URL
+	apiOrigin             *url.URL
+	cache                 Store
+	redirects             RedirectLookup
+	redirectHits          RedirectHitRecorder
+	notFound              NotFoundRecorder
+	client                *http.Client
+	oauthClient           *http.Client
+	oauthInProcess        bool
+	siteKey               string
+	networkKey            string
+	timeout               time.Duration
+	pageTTL               time.Duration
+	rendererBuild         atomic.Pointer[seenBuild]
+	rendersAsked          atomic.Uint64
+	cdnTagHeader          string
+	cdnTagSep             string
+	cdnPurgesByURL        bool
+	now                   func() time.Time
+	media                 storage.Driver
+	imagePublicBase       string
+	imageRenders          chan struct{}
+	static                *staticFiles
+	group                 renderGroup
+	publicAPIRate         int
+	publicAPIOff          bool
+	publicAPILimiter      *publicAPIRateLimiter
+	searchLimiter         *publicAPIRateLimiter
+	imageLimiter          *publicAPIRateLimiter
+	beaconLimiter         *publicAPIRateLimiter
+	commentLimiter        *auth.RateLimiter
+	commentEntryLimiter   *auth.RateLimiter
+	commentSentLimiter    *auth.RateLimiter
+	trustedProxies        []*net.IPNet
+	siteURL               string
+	botAuthKey            *botauth.Key
+	botVerifier           *botauth.Verifier
+	botSeen               BotRecorder
+	metrics               *frontDoorMetrics
+	noindex               bool
+	devRenderer           bool
+	siteBehavior          func(context.Context) (SiteBehavior, error)
 
 	publicInteractiveOrigin string
 }
@@ -326,14 +328,14 @@ func NewApp(cfg Config) (*fiber.App, error) {
 	if err != nil {
 		return nil, err
 	}
-	networkAccessSubjectLookup := cfg.NetworkAccessSubjectLookup
-	if networkAccessSubjectLookup == nil {
-		networkAccessSubjectLookup = auth.NewRateLimiter(5, time.Second)
+	networkAccessSubjects := cfg.NetworkAccessSubjects
+	if networkAccessSubjects == nil {
+		networkAccessSubjects = netaccess.NewSubjects(nil, nil)
 	}
 	door := &frontDoor{
 		origin: origin, apiOrigin: apiOrigin, cache: cache, redirects: cfg.Redirects, redirectHits: cfg.RedirectHits, notFound: notFound,
-		client: client, oauthClient: oauthClient, oauthInProcess: cfg.OAuthAPITransport != nil, siteKey: cfg.SiteKey,
-		networkAccess: cfg.NetworkAccess, networkAccessCounter: cfg.NetworkAccessCounter, networkAccessAuth: cfg.NetworkAccessAuth, networkAccessSubjectLookup: networkAccessSubjectLookup, networkAccessOff: cfg.NetworkAccessOff,
+		client: client, oauthClient: oauthClient, oauthInProcess: cfg.OAuthAPITransport != nil, siteKey: cfg.SiteKey, networkKey: cfg.NetworkKey,
+		networkAccess: cfg.NetworkAccess, networkAccessCounter: cfg.NetworkAccessCounter, networkAccessSubjects: networkAccessSubjects, networkAccessOff: cfg.NetworkAccessOff,
 		timeout: timeout, pageTTL: cfg.PageTTL,
 		cdnTagHeader: cfg.CDNTagHeader, cdnTagSep: cdnTagSeparator(cfg.CDNTagHeader), cdnPurgesByURL: cfg.CDNPurgesByURL,
 		now: now, media: cfg.Media, imagePublicBase: publicMediaBase(cfg.Media),
@@ -1567,14 +1569,15 @@ func (d *frontDoor) handleOAuthAPI(c fiber.Ctx) error {
 			return c.SendStatus(fiber.StatusServiceUnavailable)
 		}
 		address := ClientIP(c, d.trustedProxies)
-		bearer := strings.HasPrefix(c.Get(fiber.HeaderAuthorization), "Bearer ") && networkPath != "/oauth/authorize"
-		decision := netaccess.Check(address, bearer, rule)
+		// The token exchange is a program's request with or without a bearer
+		// header; the consent page is always a person's.
+		decision := CheckNetwork(address, d.trustedProxies, networkPath == "/oauth/token", rule)
 		if d.networkAccessCounter != nil && (rule.Mode == "watch" || rule.Mode == "on") {
 			if decision.Allowed {
 				d.networkAccessCounter.Used(decision.NetworkID, d.now().UTC())
 			} else {
 				d.networkAccessCounter.Record(netaccess.Attempt{
-					Address: address, Kind: "oauth", Subject: d.oauthAttemptSubject(c), At: d.now().UTC(), Blocked: rule.Mode == "on",
+					Address: address, Kind: "oauth", Subject: d.networkAccessSubjects.Name(c.Context(), address, c.Get(fiber.HeaderAuthorization), c.Cookies(auth.SessionCookieName)), At: d.now().UTC(), Blocked: rule.Mode == "on",
 				})
 			}
 		}
@@ -1593,24 +1596,6 @@ func (d *frontDoor) handleOAuthAPI(c fiber.Ctx) error {
 		return badGateway(c)
 	}
 	return writeOriginResponse(c, resp, c.Method() == http.MethodHead)
-}
-
-func (d *frontDoor) oauthAttemptSubject(c fiber.Ctx) string {
-	if d.networkAccessAuth == nil || d.networkAccessSubjectLookup == nil {
-		return ""
-	}
-	authorization := c.Get(fiber.HeaderAuthorization)
-	cookie := ""
-	if !strings.HasPrefix(authorization, "Bearer ") {
-		cookie = c.Cookies(auth.SessionCookieName)
-	}
-	if !strings.HasPrefix(authorization, "Bearer ") && cookie == "" {
-		return ""
-	}
-	if allowed, _ := d.networkAccessSubjectLookup.Allow("network-access"); !allowed {
-		return ""
-	}
-	return netaccess.CredentialSubject(c.Context(), d.networkAccessAuth, authorization, cookie)
 }
 
 // siteKeyLocal marks a request whose fetch may carry the site key. Only a
@@ -1668,8 +1653,8 @@ func (d *frontDoor) fetchPathFrom(origin *url.URL, c fiber.Ctx, method, requestP
 	if !preserveCredentials && d.siteKey != "" && c.Locals(siteKeyLocal{}) != nil {
 		req.Header.Set(SiteKeyHeader, d.siteKey)
 	}
-	if preserveCredentials && d.oauthInProcess && d.networkAccess != nil && !d.networkAccessOff && d.siteKey != "" {
-		req.Header.Set(NetworkCheckedHeader, d.siteKey)
+	if preserveCredentials && d.oauthInProcess && d.networkAccess != nil && !d.networkAccessOff && d.networkKey != "" {
+		req.Header.Set(NetworkCheckedHeader, d.networkKey)
 	}
 	commentForm := c.Locals(commentFormRequest{}) != nil
 	if !preserveCredentials && (method == http.MethodGet || method == http.MethodHead || commentForm) {

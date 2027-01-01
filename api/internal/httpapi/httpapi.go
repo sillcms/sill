@@ -50,21 +50,21 @@ import (
 )
 
 type Deps struct {
-	NetworkAccess              *netaccess.Follower
-	NetworkAccessStore         *netaccess.Store
-	NetworkAccessCounter       *netaccess.Counter
-	NetworkAccessSubjectLookup *auth.RateLimiter
-	NetworkAccessOff           bool
-	Metrics                    *metrics.Instruments
-	Pool                       *pgxpool.Pool
-	Store                      *content.Store
-	Comments                   *comments.Store
-	Releases                   *releases.Store
-	Redirects                  *redirects.Store
-	Auth                       *auth.Store
-	Deploys                    *deploy.Notifier
-	DeployHooks                *deploy.HookStore
-	SiteURL                    string
+	NetworkAccess         *netaccess.Follower
+	NetworkAccessStore    *netaccess.Store
+	NetworkAccessCounter  *netaccess.Counter
+	NetworkAccessSubjects *netaccess.Subjects
+	NetworkAccessOff      bool
+	Metrics               *metrics.Instruments
+	Pool                  *pgxpool.Pool
+	Store                 *content.Store
+	Comments              *comments.Store
+	Releases              *releases.Store
+	Redirects             *redirects.Store
+	Auth                  *auth.Store
+	Deploys               *deploy.Notifier
+	DeployHooks           *deploy.HookStore
+	SiteURL               string
 	// RenderOrigin is the renderer's internal address (RENDER_ORIGIN_URL),
 	// where the admin's section styles are read.
 	RenderOrigin string
@@ -109,7 +109,10 @@ type Deps struct {
 	// SiteKey marks requests from the site's own front door and renderer (see
 	// sitecache.FromSite). The door limits public search per visitor, so the
 	// API's per-client public-search limit skips them. Empty marks none.
-	SiteKey         string
+	SiteKey string
+	// NetworkKey proves that the front door already applied the network rule to
+	// an OAuth request. Unlike SiteKey, it never leaves the process.
+	NetworkKey      string
 	AdminSearchRate int
 	EntrySaveRate   int
 	// entrySaves counts EntrySaveRate per user. New makes it, so that the admin
@@ -225,8 +228,8 @@ func New(d Deps) *fiber.App {
 			d.MonitoringConnectionTester = tester
 		}
 	}
-	if d.NetworkAccessSubjectLookup == nil {
-		d.NetworkAccessSubjectLookup = auth.NewRateLimiter(5, time.Second)
+	if d.NetworkAccessSubjects == nil {
+		d.NetworkAccessSubjects = netaccess.NewSubjects(d.Auth, func() bool { return d.Backups != nil && d.Backups.ReadsStopped() })
 	}
 	d.entrySaves = newRateLimiter(d.EntrySaveRate)
 	app := fiber.New(fiber.Config{

@@ -380,7 +380,6 @@ func main() {
 		}
 	}()
 	networkAccessCounter := netaccess.NewCounter(pool)
-	networkAccessSubjectLookup := auth.NewRateLimiter(5, time.Second)
 	go networkAccessCounter.Run(ctx, time.Minute, func(err error) {
 		slog.Warn("network access count flush", "event", "netaccess.count_flush_failed", "err", err)
 	})
@@ -464,37 +463,38 @@ func main() {
 	// The front door and the API share this key in memory, so the API can tell
 	// the door's own requests from direct callers.
 	siteKey := sitecache.NewSiteKey()
+	networkKey := sitecache.NewSiteKey()
 	siteConfig := sitecache.Config{
-		NetworkAccess:              networkAccess,
-		NetworkAccessCounter:       networkAccessCounter,
-		NetworkAccessSubjectLookup: networkAccessSubjectLookup,
-		NetworkAccessOff:           cfg.AdminNetworkAccessOff,
-		SiteKey:                    siteKey,
-		Origin:                     cfg.RenderOriginURL,
-		APIOrigin:                  cfg.CMSAPIURL,
-		SiteURL:                    cfg.SiteURL,
-		MCPPublicURL:               cfg.MCPPublicURL,
-		Cache:                      cacheStore,
-		PurgeGate:                  purgeGate,
-		Redirects:                  redirectLookup,
-		RedirectHits:               redirectHits,
-		BotSeen:                    signedBots,
-		NotFound:                   redirectStore,
-		PageTTL:                    cfg.PageCacheTTL,
-		CDNTagHeader:               cdnTagHeader(cfg),
-		CDNPurgesByURL:             slices.Contains(cfg.Publishers, "cdn") && cfg.CDNPurgeMode == "urls",
-		Media:                      mediaDriver,
-		Noindex:                    cfg.SiteNoindex,
-		PublicAPIRate:              cfg.PublicAPIRate,
-		PublicAPIOff:               cfg.PublicAPIRate == 0,
-		TrustedProxies:             cfg.TrustedProxies,
-		LogRequests:                cfg.LogRequests,
-		ReadyCheck:                 pool.Ping,
-		MeterProvider:              logging.MeterProvider(),
-		MeterProviderFollow:        monitoring.OnMeterProvider,
-		Hits:                       cacheHits,
-		BotAuthKey:                 signingKey,
-		DevRenderer:                cfg.Environment == "development",
+		NetworkAccess:        networkAccess,
+		NetworkAccessCounter: networkAccessCounter,
+		NetworkAccessOff:     cfg.AdminNetworkAccessOff,
+		SiteKey:              siteKey,
+		NetworkKey:           networkKey,
+		Origin:               cfg.RenderOriginURL,
+		APIOrigin:            cfg.CMSAPIURL,
+		SiteURL:              cfg.SiteURL,
+		MCPPublicURL:         cfg.MCPPublicURL,
+		Cache:                cacheStore,
+		PurgeGate:            purgeGate,
+		Redirects:            redirectLookup,
+		RedirectHits:         redirectHits,
+		BotSeen:              signedBots,
+		NotFound:             redirectStore,
+		PageTTL:              cfg.PageCacheTTL,
+		CDNTagHeader:         cdnTagHeader(cfg),
+		CDNPurgesByURL:       slices.Contains(cfg.Publishers, "cdn") && cfg.CDNPurgeMode == "urls",
+		Media:                mediaDriver,
+		Noindex:              cfg.SiteNoindex,
+		PublicAPIRate:        cfg.PublicAPIRate,
+		PublicAPIOff:         cfg.PublicAPIRate == 0,
+		TrustedProxies:       cfg.TrustedProxies,
+		LogRequests:          cfg.LogRequests,
+		ReadyCheck:           pool.Ping,
+		MeterProvider:        logging.MeterProvider(),
+		MeterProviderFollow:  monitoring.OnMeterProvider,
+		Hits:                 cacheHits,
+		BotAuthKey:           signingKey,
+		DevRenderer:          cfg.Environment == "development",
 
 		PublicInteractiveOrigin: cfg.PublicInteractiveOrigin,
 		SiteBehavior: func(ctx context.Context) (sitecache.SiteBehavior, error) {
@@ -519,7 +519,8 @@ func main() {
 		fatal("trusted proxies", err)
 	}
 	authStore := auth.NewStore(pool)
-	siteConfig.NetworkAccessAuth = authStore
+	networkAccessSubjects := netaccess.NewSubjects(authStore, backupStore.ReadsStopped)
+	siteConfig.NetworkAccessSubjects = networkAccessSubjects
 	authStore.MaxTokenLifetime = cfg.TokenMaxLifetime
 	authStore.AdminURL = cfg.AdminURL
 	authStore.SetSignInAlertJobs(jobs)
@@ -605,7 +606,7 @@ func main() {
 		NetworkAccess:               networkAccess,
 		NetworkAccessStore:          networkAccessStore,
 		NetworkAccessCounter:        networkAccessCounter,
-		NetworkAccessSubjectLookup:  networkAccessSubjectLookup,
+		NetworkAccessSubjects:       networkAccessSubjects,
 		NetworkAccessOff:            cfg.AdminNetworkAccessOff,
 		Metrics:                     instruments,
 		Pool:                        pool,
@@ -633,6 +634,7 @@ func main() {
 		TrustedProxies:              trustedProxies,
 		PublicSearchRate:            cfg.PublicSearchRate,
 		SiteKey:                     siteKey,
+		NetworkKey:                  networkKey,
 		CommentTokens:               commentTokens,
 		AdminSearchRate:             cfg.AdminSearchRate,
 		EntrySaveRate:               cfg.EntrySaveRate,
