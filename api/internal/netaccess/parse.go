@@ -40,7 +40,7 @@ func ParseRule(data []byte, trusted []netip.Prefix) (Rule, error) {
 		return Rule{}, err
 	}
 	if json.Valid(data) {
-		data = joinSurrogateEscapes(data)
+		data = yamlEscapes(data)
 	}
 	decoder := yaml.NewDecoder(bytes.NewReader(data))
 	var document yaml.Node
@@ -199,9 +199,9 @@ func refuseHiddenLineBreaks(document []byte) error {
 	return nil
 }
 
-// joinSurrogateEscapes writes each pair of JSON escapes such as \ud83d\ude80 as
-// the character it stands for. YAML has no such pairs and refuses them.
-func joinSurrogateEscapes(document []byte) []byte {
+// yamlEscapes rewrites the two JSON escapes the YAML parser refuses: a pair such
+// as \ud83d\ude80 becomes the character it stands for, and \/ a plain slash.
+func yamlEscapes(document []byte) []byte {
 	out := make([]byte, 0, len(document))
 	for i := 0; i < len(document); {
 		if document[i] != '\\' {
@@ -212,6 +212,11 @@ func joinSurrogateEscapes(document []byte) []byte {
 		if joined := utf16.DecodeRune(unicodeEscape(document[i:]), unicodeEscape(document[min(i+6, len(document)):])); joined != utf8.RuneError {
 			out = utf8.AppendRune(out, joined)
 			i += 12
+			continue
+		}
+		if document[i+1] == '/' {
+			out = append(out, '/')
+			i += 2
 			continue
 		}
 		// The escaped character goes along, so a second backslash starts nothing.

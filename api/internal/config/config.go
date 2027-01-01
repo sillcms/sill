@@ -180,11 +180,12 @@ func LoadPasskeyConfig() (enabled bool, rpID string, origins []string, err error
 func Load() (Config, error) {
 	networkAccess := os.Getenv("ADMIN_NETWORK_ACCESS")
 	networkAccessFile := os.Getenv("ADMIN_NETWORK_ACCESS_FILE")
-	if networkAccess != "off" && networkAccess != "" && networkAccessFile != "" {
+	networkAccessOff := strings.TrimSpace(networkAccess) == "off"
+	if !networkAccessOff && networkAccess != "" && networkAccessFile != "" {
 		return Config{}, errors.New("ADMIN_NETWORK_ACCESS and ADMIN_NETWORK_ACCESS_FILE must not both be set")
 	}
 	c := Config{
-		AdminNetworkAccessOff:  networkAccess == "off",
+		AdminNetworkAccessOff:  networkAccessOff,
 		DatabaseURL:            logging.Secret(os.Getenv("DATABASE_URL")),
 		ListenAddr:             getenv("LISTEN_ADDR", ":8795"),
 		SiteListenAddr:         getenv("SITE_LISTEN_ADDR", ":8080"),

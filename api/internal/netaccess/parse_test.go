@@ -86,6 +86,15 @@ func TestParseRuleReadsJSONAndYAML(t *testing.T) {
 			t.Fatalf("name = %q, want <Office>", got)
 		}
 	})
+	t.Run("JSON with escaped slashes", func(t *testing.T) {
+		rule, err := netaccess.ParseRule([]byte(`{"version":1,"mode":"on","networks":[{"name":"A\/B \\/","range":"203.0.113.0\/28"}]}`), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := rule.Networks[0]; got.Name != `A/B \/` || got.Range.String() != "203.0.113.0/28" {
+			t.Fatalf("network = %+v, want the slashes without their escapes", got)
+		}
+	})
 	t.Run("JSON escapes for characters outside the basic plane", func(t *testing.T) {
 		document := "{\n\t\"version\": 1,\n\t\"mode\": \"on\",\n\t\"networks\": [{\"name\": \"Office \\uD83D\\uDE80 \\\\uD83D\\\\uDE80\", \"range\": \"203.0.113.0/28\"}]\n}"
 		rule, err := netaccess.ParseRule([]byte(document), nil)

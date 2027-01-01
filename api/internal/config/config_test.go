@@ -195,6 +195,18 @@ func TestLoadReadsNetworkAccessConfiguration(t *testing.T) {
 			t.Fatalf("off = %v rule %+v, want off without a configured rule", cfg.AdminNetworkAccessOff, cfg.AdminNetworkAccessRule)
 		}
 	})
+	// A YAML block such as "ADMIN_NETWORK_ACCESS: |" ends its value with a line break.
+	t.Run("off with a line break", func(t *testing.T) {
+		t.Setenv("ADMIN_NETWORK_ACCESS_FILE", filepath.Join(dir, "missing.yaml"))
+		t.Setenv("ADMIN_NETWORK_ACCESS", "off\n")
+		cfg, err := Load()
+		if err != nil {
+			t.Fatalf("Load off: %v", err)
+		}
+		if !cfg.AdminNetworkAccessOff {
+			t.Fatal("off with a line break did not turn the rule off")
+		}
+	})
 	t.Run("an oversized file is not read whole", func(t *testing.T) {
 		const size = 64 << 20
 		large := filepath.Join(dir, "large.yaml")

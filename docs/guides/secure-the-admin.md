@@ -189,7 +189,7 @@ terraform output -raw yaml > network-access.yaml
 
 `terraform output -raw json` is accepted too. How the output reaches the host depends on the host: write it in a deployment step, or read it there and set `ADMIN_NETWORK_ACCESS`.
 
-If a wrong file stops the server or locks everyone out, set `ADMIN_NETWORK_ACCESS=off` and restart the server (with Compose, use the recreate command above). If a Compose override holds the document in `ADMIN_NETWORK_ACCESS`, write `off` there in its place: the override wins over `.env`. That value wins even when `ADMIN_NETWORK_ACCESS_FILE` is still set, so the broken file is not read; it also turns every network rule off while `off` is set. Correct or remove the configuration, remove `off`, and restart again.
+If a wrong file stops the server or locks everyone out, set `ADMIN_NETWORK_ACCESS=off` and restart the server (with Compose, use the recreate command above). If a Compose override holds the document in `ADMIN_NETWORK_ACCESS`, replace the whole entry there, its `|` included, with `ADMIN_NETWORK_ACCESS: "off"`: the override wins over `.env`. That value wins even when `ADMIN_NETWORK_ACCESS_FILE` is still set, so the broken file is not read; it also turns every network rule off while `off` is set. Correct or remove the configuration, remove `off`, and restart again.
 
 ## Give the admin no public address
 
