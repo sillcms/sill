@@ -1,22 +1,36 @@
 package httpapi_test
 
 import (
+	"context"
 	"encoding/json"
 	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/gofiber/fiber/v3"
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
 	"gocms/api/internal/auth"
 	"gocms/api/internal/config"
 	"gocms/api/internal/httpapi"
 	"gocms/api/internal/netaccess"
 	"gocms/api/internal/testdb"
 )
+
+type networkAccessQueryCount struct{ atomic.Int64 }
+
+func (q *networkAccessQueryCount) TraceQueryStart(ctx context.Context, _ *pgx.Conn, _ pgx.TraceQueryStartData) context.Context {
+	q.Add(1)
+	return ctx
+}
+
+func (q *networkAccessQueryCount) TraceQueryEnd(context.Context, *pgx.Conn, pgx.TraceQueryEndData) {}
 
 func TestNetworkAccessRefusesBeforeCredentials(t *testing.T) {
 	pool := testdb.Open(t)
@@ -671,5 +685,57 @@ func TestNetworkAccessForwardedForChains(t *testing.T) {
 	resp.Body.Close()
 	if resp.StatusCode != 403 || !strings.Contains(string(body), `"code":"network_not_allowed"`) {
 		t.Fatalf("untrusted forwarded status = %d body %s, want network refusal", resp.StatusCode, body)
+	}
+}
+
+func TestNetworkAccessAddsNoRequestQuery(t *testing.T) {
+	seed := testdb.Open(t)
+	store := netaccess.NewStore(seed, nil)
+	if _, err := store.Save(t.Context(), "on", []netaccess.NetworkInput{{ID: "office", Name: "Office", Range: "192.0.2.0/24", Use: "all"}}, uuid.Nil, uuid.Nil, "192.0.2.1", nil); err != nil {
+		t.Fatal(err)
+	}
+	follower := netaccess.NewFollower(store, nil)
+	if err := follower.Refresh(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	cfg := seed.Config().Copy()
+	var queries networkAccessQueryCount
+	cfg.ConnConfig.Tracer = &queries
+	pool, err := pgxpool.NewWithConfig(t.Context(), cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(pool.Close)
+	_, testPeer, _ := net.ParseCIDR("0.0.0.0/32")
+	setup := func(off bool) (*fiber.App, string) {
+		app, _ := newAppWithPool(t, pool, func(d *httpapi.Deps) {
+			d.TrustedProxies = []*net.IPNet{testPeer}
+			d.NetworkAccess = follower
+			d.NetworkAccessOff = off
+		})
+		return app, adminToken
+	}
+	onApp, onToken := setup(false)
+	offApp, offToken := setup(true)
+	send := func(app *fiber.App, token string) int64 {
+		t.Helper()
+		queries.Store(0)
+		req := httptest.NewRequest("GET", "/api/v1/admin/users", nil)
+		req.Header.Set("Authorization", "Bearer "+token)
+		req.Header.Set("X-Forwarded-For", "192.0.2.9")
+		resp, err := app.Test(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		body, _ := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		if resp.StatusCode != 200 {
+			t.Fatalf("status = %d body %s, want 200", resp.StatusCode, body)
+		}
+		return queries.Load()
+	}
+	on, off := send(onApp, onToken), send(offApp, offToken)
+	if on == 0 || on != off {
+		t.Fatalf("queries on/off = %d/%d, want the same nonzero count", on, off)
 	}
 }
