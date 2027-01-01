@@ -13,9 +13,17 @@ type Network struct {
 	Use        string       `json:"use"`
 }
 
+type Gateway struct {
+	Mode       string `json:"mode"`
+	Provider   string `json:"provider,omitempty"`
+	TeamDomain string `json:"team_domain,omitempty"`
+	Audience   string `json:"audience,omitempty"`
+}
+
 type Rule struct {
 	Mode     string    `json:"mode"`
 	Networks []Network `json:"networks"`
+	Gateway  Gateway   `json:"gateway"`
 }
 
 type Decision struct {
