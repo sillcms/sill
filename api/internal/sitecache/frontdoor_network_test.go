@@ -9,6 +9,7 @@ import (
 
 	"github.com/gofiber/fiber/v3/middleware/adaptor"
 	"github.com/google/uuid"
+	"gocms/api/internal/auth"
 	"gocms/api/internal/httpapi"
 	"gocms/api/internal/netaccess"
 	"gocms/api/internal/sitecache"
@@ -50,5 +51,80 @@ func TestOAuthNetworkAccess(t *testing.T) {
 		if resp.Code != tt.want {
 			t.Fatalf("address %s: status %d, want %d, body %s", tt.address, resp.Code, tt.want, resp.Body.String())
 		}
+	}
+}
+
+func TestOAuthNetworkAccessCountsAttemptsOnce(t *testing.T) {
+	pool := testdb.Open(t)
+	store := netaccess.NewStore(pool, nil)
+	state, err := store.Save(t.Context(), "watch", []netaccess.NetworkInput{{ID: "office", Name: "Office", Range: "2001:db8::1234/128", Use: "all"}}, uuid.Nil, uuid.Nil, "2001:db8::1234", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	follower := netaccess.NewFollower(store, nil)
+	if err := follower.Refresh(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	counter := netaccess.NewCounter(pool)
+	authStore := auth.NewStore(pool)
+	user := testdb.User(t, pool, "administrator")
+	plainToken, _, err := authStore.CreateToken(t.Context(), user, "counted", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	api := httpapi.New(httpapi.Deps{NetworkAccess: follower, NetworkAccessCounter: counter, SiteKey: "network-test-key"})
+	door, err := sitecache.NewApp(sitecache.Config{
+		Origin: "http://renderer.invalid", APIOrigin: "http://api.invalid",
+		OAuthAPITransport: sitecache.NewInProcessAPITransport(api), NetworkAccess: follower,
+		NetworkAccessCounter: counter, NetworkAccessAuth: authStore, NetworkAccessSubjectLookup: auth.NewRateLimiter(5, time.Second),
+		SiteKey: "network-test-key",
+		Cache:   sitecache.NewMemoryStore(1 << 20), Timeout: time.Second,
+		TrustedProxies: []string{"192.0.2.1/32"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	handler := adaptor.FiberApp(door)
+	send := func() int {
+		t.Helper()
+		req := httptest.NewRequest(http.MethodPost, "/oauth/token", strings.NewReader("grant_type=nonsense"))
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		req.Header.Set("Authorization", "Bearer "+plainToken)
+		req.Header.Set("X-Forwarded-For", "2001:db8::1235")
+		resp := httptest.NewRecorder()
+		handler.ServeHTTP(resp, req)
+		return resp.Code
+	}
+	if got := send(); got != 400 {
+		t.Fatalf("watch status = %d, want the API's 400", got)
+	}
+	if err := counter.Flush(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	var count, blocked int
+	if err := pool.QueryRow(t.Context(), `SELECT count, blocked_count FROM network_access_attempts WHERE address = '2001:db8::1235' AND kind = 'oauth' AND subject = 'counted'`).Scan(&count, &blocked); err != nil {
+		t.Fatal(err)
+	}
+	if count != 1 || blocked != 0 {
+		t.Fatalf("watch row = count %d blocked %d, want one unblocked attempt", count, blocked)
+	}
+	state, err = store.Save(t.Context(), "on", []netaccess.NetworkInput{{ID: "office", Name: "Office", Range: "2001:db8::1234/128", Use: "all"}}, state.Version, uuid.Nil, "2001:db8::1234", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := follower.Refresh(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if got := send(); got != 403 {
+		t.Fatalf("on status = %d, want 403", got)
+	}
+	if err := counter.Flush(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if err := pool.QueryRow(t.Context(), `SELECT count, blocked_count FROM network_access_attempts WHERE address = '2001:db8::1235' AND kind = 'oauth' AND subject = 'counted'`).Scan(&count, &blocked); err != nil {
+		t.Fatal(err)
+	}
+	if count != 2 || blocked != 1 {
+		t.Fatalf("rows = count %d blocked %d, want two attempts of which one blocked", count, blocked)
 	}
 }

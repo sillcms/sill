@@ -190,6 +190,12 @@ func networkAccess(d Deps) fiber.Handler {
 		if d.NetworkAccess == nil || d.NetworkAccessOff || !networkCovered(c.Method(), c.Path()) {
 			return c.Next()
 		}
+		if sitecache.NetworkChecked(c, d.SiteKey) {
+			p := networkPath(c.Path())
+			if p == "/oauth/authorize" || p == "/oauth/token" {
+				return c.Next()
+			}
+		}
 		rule, ready := d.NetworkAccess.Current()
 		c.Set(fiber.HeaderCacheControl, "no-store")
 		if !ready {
@@ -241,34 +247,16 @@ func networkAttemptKind(c fiber.Ctx) string {
 }
 
 func networkAttemptSubject(c fiber.Ctx, d Deps) string {
-	bearer, hasBearer := strings.CutPrefix(c.Get(fiber.HeaderAuthorization), "Bearer ")
+	authorization := c.Get(fiber.HeaderAuthorization)
 	cookie := ""
-	if !hasBearer {
+	if !strings.HasPrefix(authorization, "Bearer ") {
 		cookie = c.Cookies(auth.SessionCookieName)
 	}
-	if !hasBearer && cookie == "" {
+	if !strings.HasPrefix(authorization, "Bearer ") && cookie == "" {
 		return ""
 	}
 	if allowed, _ := d.NetworkAccessSubjectLookup.Allow("network-access"); !allowed {
 		return ""
 	}
-	if hasBearer {
-		if strings.HasPrefix(bearer, auth.TokenPrefix) {
-			name, err := d.Auth.TokenNamePassive(c.Context(), bearer)
-			if err == nil {
-				return name
-			}
-			return ""
-		}
-		u, err := d.Auth.ResolveOAuthToken(c.Context(), bearer)
-		if err == nil {
-			return u.Name
-		}
-		return ""
-	}
-	name, err := d.Auth.SessionUserNamePassive(c.Context(), cookie)
-	if err == nil {
-		return name
-	}
-	return ""
+	return netaccess.CredentialSubject(c.Context(), d.Auth, authorization, cookie)
 }

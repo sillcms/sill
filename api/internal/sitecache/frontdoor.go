@@ -8,7 +8,6 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"gocms/api/internal/netaccess"
 	"io"
 	"math"
 	"mime"
@@ -35,6 +34,7 @@ import (
 	"gocms/api/internal/health"
 	"gocms/api/internal/logging"
 	"gocms/api/internal/mcpserver"
+	"gocms/api/internal/netaccess"
 	"gocms/api/internal/redirects"
 	"gocms/api/internal/storage"
 )
@@ -103,15 +103,18 @@ type NotFoundRecorder interface {
 }
 
 type Config struct {
-	NetworkAccess    *netaccess.Follower
-	NetworkAccessOff bool
-	Origin           string
-	APIOrigin        string
-	SiteURL          string
-	MCPPublicURL     string
-	Cache            Store
-	Redirects        RedirectLookup
-	RedirectHits     RedirectHitRecorder
+	NetworkAccess              *netaccess.Follower
+	NetworkAccessCounter       *netaccess.Counter
+	NetworkAccessAuth          *auth.Store
+	NetworkAccessSubjectLookup *auth.RateLimiter
+	NetworkAccessOff           bool
+	Origin                     string
+	APIOrigin                  string
+	SiteURL                    string
+	MCPPublicURL               string
+	Cache                      Store
+	Redirects                  RedirectLookup
+	RedirectHits               RedirectHitRecorder
 
 	PublicInteractiveOrigin string
 	// BotSeen, when set, is told about each request whose Web Bot Auth
@@ -189,49 +192,52 @@ type SiteBehavior struct {
 }
 
 type frontDoor struct {
-	networkAccess       *netaccess.Follower
-	networkAccessOff    bool
-	origin              *url.URL
-	apiOrigin           *url.URL
-	cache               Store
-	redirects           RedirectLookup
-	redirectHits        RedirectHitRecorder
-	notFound            NotFoundRecorder
-	client              *http.Client
-	oauthClient         *http.Client
-	oauthInProcess      bool
-	siteKey             string
-	timeout             time.Duration
-	pageTTL             time.Duration
-	rendererBuild       atomic.Pointer[seenBuild]
-	rendersAsked        atomic.Uint64
-	cdnTagHeader        string
-	cdnTagSep           string
-	cdnPurgesByURL      bool
-	now                 func() time.Time
-	media               storage.Driver
-	imagePublicBase     string
-	imageRenders        chan struct{}
-	static              *staticFiles
-	group               renderGroup
-	publicAPIRate       int
-	publicAPIOff        bool
-	publicAPILimiter    *publicAPIRateLimiter
-	searchLimiter       *publicAPIRateLimiter
-	imageLimiter        *publicAPIRateLimiter
-	beaconLimiter       *publicAPIRateLimiter
-	commentLimiter      *auth.RateLimiter
-	commentEntryLimiter *auth.RateLimiter
-	commentSentLimiter  *auth.RateLimiter
-	trustedProxies      []*net.IPNet
-	siteURL             string
-	botAuthKey          *botauth.Key
-	botVerifier         *botauth.Verifier
-	botSeen             BotRecorder
-	metrics             *frontDoorMetrics
-	noindex             bool
-	devRenderer         bool
-	siteBehavior        func(context.Context) (SiteBehavior, error)
+	networkAccess              *netaccess.Follower
+	networkAccessCounter       *netaccess.Counter
+	networkAccessAuth          *auth.Store
+	networkAccessSubjectLookup *auth.RateLimiter
+	networkAccessOff           bool
+	origin                     *url.URL
+	apiOrigin                  *url.URL
+	cache                      Store
+	redirects                  RedirectLookup
+	redirectHits               RedirectHitRecorder
+	notFound                   NotFoundRecorder
+	client                     *http.Client
+	oauthClient                *http.Client
+	oauthInProcess             bool
+	siteKey                    string
+	timeout                    time.Duration
+	pageTTL                    time.Duration
+	rendererBuild              atomic.Pointer[seenBuild]
+	rendersAsked               atomic.Uint64
+	cdnTagHeader               string
+	cdnTagSep                  string
+	cdnPurgesByURL             bool
+	now                        func() time.Time
+	media                      storage.Driver
+	imagePublicBase            string
+	imageRenders               chan struct{}
+	static                     *staticFiles
+	group                      renderGroup
+	publicAPIRate              int
+	publicAPIOff               bool
+	publicAPILimiter           *publicAPIRateLimiter
+	searchLimiter              *publicAPIRateLimiter
+	imageLimiter               *publicAPIRateLimiter
+	beaconLimiter              *publicAPIRateLimiter
+	commentLimiter             *auth.RateLimiter
+	commentEntryLimiter        *auth.RateLimiter
+	commentSentLimiter         *auth.RateLimiter
+	trustedProxies             []*net.IPNet
+	siteURL                    string
+	botAuthKey                 *botauth.Key
+	botVerifier                *botauth.Verifier
+	botSeen                    BotRecorder
+	metrics                    *frontDoorMetrics
+	noindex                    bool
+	devRenderer                bool
+	siteBehavior               func(context.Context) (SiteBehavior, error)
 
 	publicInteractiveOrigin string
 }
@@ -320,10 +326,14 @@ func NewApp(cfg Config) (*fiber.App, error) {
 	if err != nil {
 		return nil, err
 	}
+	networkAccessSubjectLookup := cfg.NetworkAccessSubjectLookup
+	if networkAccessSubjectLookup == nil {
+		networkAccessSubjectLookup = auth.NewRateLimiter(5, time.Second)
+	}
 	door := &frontDoor{
 		origin: origin, apiOrigin: apiOrigin, cache: cache, redirects: cfg.Redirects, redirectHits: cfg.RedirectHits, notFound: notFound,
 		client: client, oauthClient: oauthClient, oauthInProcess: cfg.OAuthAPITransport != nil, siteKey: cfg.SiteKey,
-		networkAccess: cfg.NetworkAccess, networkAccessOff: cfg.NetworkAccessOff,
+		networkAccess: cfg.NetworkAccess, networkAccessCounter: cfg.NetworkAccessCounter, networkAccessAuth: cfg.NetworkAccessAuth, networkAccessSubjectLookup: networkAccessSubjectLookup, networkAccessOff: cfg.NetworkAccessOff,
 		timeout: timeout, pageTTL: cfg.PageTTL,
 		cdnTagHeader: cfg.CDNTagHeader, cdnTagSep: cdnTagSeparator(cfg.CDNTagHeader), cdnPurgesByURL: cfg.CDNPurgesByURL,
 		now: now, media: cfg.Media, imagePublicBase: publicMediaBase(cfg.Media),
@@ -1557,7 +1567,13 @@ func (d *frontDoor) handleOAuthAPI(c fiber.Ctx) error {
 		}
 		address := ClientIP(c, d.trustedProxies)
 		bearer := strings.HasPrefix(c.Get(fiber.HeaderAuthorization), "Bearer ") && !strings.EqualFold(strings.TrimRight(c.Path(), "/"), "/oauth/authorize")
-		if rule.Mode == "on" && !netaccess.Check(address, bearer, rule).Allowed {
+		decision := netaccess.Check(address, bearer, rule)
+		if !decision.Allowed && d.networkAccessCounter != nil && (rule.Mode == "watch" || rule.Mode == "on") {
+			d.networkAccessCounter.Record(netaccess.Attempt{
+				Address: address, Kind: "oauth", Subject: d.oauthAttemptSubject(c), At: d.now().UTC(), Blocked: rule.Mode == "on",
+			})
+		}
+		if rule.Mode == "on" && !decision.Allowed {
 			if strings.EqualFold(strings.TrimRight(c.Path(), "/"), "/oauth/authorize") {
 				c.Set(fiber.HeaderContentType, "text/html; charset=utf-8")
 				return c.Status(fiber.StatusForbidden).SendString("<!doctype html><html lang=\"en\"><title>Network not allowed</title><h1>Network not allowed</h1><p>Connect to an allowed network to continue.</p></html>")
@@ -1571,6 +1587,24 @@ func (d *frontDoor) handleOAuthAPI(c fiber.Ctx) error {
 		return badGateway(c)
 	}
 	return writeOriginResponse(c, resp, c.Method() == http.MethodHead)
+}
+
+func (d *frontDoor) oauthAttemptSubject(c fiber.Ctx) string {
+	if d.networkAccessAuth == nil || d.networkAccessSubjectLookup == nil {
+		return ""
+	}
+	authorization := c.Get(fiber.HeaderAuthorization)
+	cookie := ""
+	if !strings.HasPrefix(authorization, "Bearer ") {
+		cookie = c.Cookies(auth.SessionCookieName)
+	}
+	if !strings.HasPrefix(authorization, "Bearer ") && cookie == "" {
+		return ""
+	}
+	if allowed, _ := d.networkAccessSubjectLookup.Allow("network-access"); !allowed {
+		return ""
+	}
+	return netaccess.CredentialSubject(c.Context(), d.networkAccessAuth, authorization, cookie)
 }
 
 // siteKeyLocal marks a request whose fetch may carry the site key. Only a
@@ -1622,10 +1656,14 @@ func (d *frontDoor) fetchPathFrom(origin *url.URL, c fiber.Ctx, method, requestP
 		req = req.WithContext(context.WithValue(req.Context(), frontDoorClientKeyContextKey{}, ClientIP(c, d.trustedProxies)))
 	}
 	copyRequestHeaders(req, c)
-	// Only this door sets the site key; a visitor's copy never passes.
+	// Only this door sets either in-memory proof; a visitor's copy never passes.
 	req.Header.Del(SiteKeyHeader)
+	req.Header.Del(NetworkCheckedHeader)
 	if !preserveCredentials && d.siteKey != "" && c.Locals(siteKeyLocal{}) != nil {
 		req.Header.Set(SiteKeyHeader, d.siteKey)
+	}
+	if preserveCredentials && d.oauthInProcess && d.networkAccess != nil && !d.networkAccessOff && d.siteKey != "" {
+		req.Header.Set(NetworkCheckedHeader, d.siteKey)
 	}
 	commentForm := c.Locals(commentFormRequest{}) != nil
 	if !preserveCredentials && (method == http.MethodGet || method == http.MethodHead || commentForm) {
