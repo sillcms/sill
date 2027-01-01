@@ -180,11 +180,12 @@
   margin: var(--sp-8) 0 0;
 }
 
-/* Stays on the page for screen readers, without the gap of an empty row. */
+/* Stay on the page for screen readers and for the focus, without the gap of an empty row. */
 .net-answers {
   overflow-wrap: anywhere;
 }
 
+.net-part:empty,
 .net-answers:empty {
   position: absolute;
 }
