@@ -60,7 +60,7 @@ func (w *CleanupWorker) Work(ctx context.Context, _ *river.Job[CleanupArgs]) err
 		if _, err := tx.Exec(ctx, `DELETE FROM sign_in_alerts WHERE last_failed_at < now() - make_interval(secs => $1)`, w.retention.Seconds()); err != nil {
 			return err
 		}
-		if _, err := tx.Exec(ctx, `DELETE FROM network_access_attempts WHERE day < current_date - 7`); err != nil {
+		if _, err := tx.Exec(ctx, `DELETE FROM network_access_attempts WHERE last_at < now() - interval '7 days'`); err != nil {
 			return err
 		}
 		for _, sweep := range []string{
