@@ -643,6 +643,45 @@ func (s *Store) HasSecondStepProof(ctx context.Context, sessionID, userID uuid.U
 	return fresh, err
 }
 
+// SessionUserNamePassive reads the name behind a session cookie without
+// advancing last_seen_at or rotating its token, for a security log on a
+// request the session itself may not use.
+func (s *Store) SessionUserNamePassive(ctx context.Context, plaintext string) (string, error) {
+	if !validHex64(plaintext) {
+		return "", ErrInvalidToken
+	}
+	hash := HashToken(plaintext)
+	var name string
+	err := s.pool.QueryRow(ctx, `SELECT u.name
+		FROM admin_sessions s JOIN users u ON u.id = s.user_id CROSS JOIN `+oneSessionPolicy+`
+		WHERE s.token_hash = $1 AND s.second_factor_state = 'verified' AND`+s.activeSession("$2"), hash[:], s.passkeyRP()).Scan(&name)
+	if err == nil {
+		return name, nil
+	}
+	if !errors.Is(err, pgx.ErrNoRows) {
+		return "", err
+	}
+	var sealed string
+	var currentHash []byte
+	err = s.pool.QueryRow(ctx, `SELECT u.name, g.successor, s.token_hash
+		FROM session_token_grace g
+		JOIN admin_sessions s ON s.id = g.session_id
+		JOIN users u ON u.id = s.user_id
+		CROSS JOIN `+oneSessionPolicy+`
+		WHERE g.token_hash = $1 AND g.expires_at > now() AND s.second_factor_state = 'verified' AND`+s.activeSession("$2"), hash[:], s.passkeyRP()).Scan(&name, &sealed, &currentHash)
+	if errors.Is(err, pgx.ErrNoRows) || s.sessionSealer == nil {
+		return "", ErrInvalidToken
+	}
+	if err != nil {
+		return "", err
+	}
+	next, err := s.sessionSealer.Open(sealed, hash)
+	if err != nil || HashToken(next) != ([32]byte)(currentHash) {
+		return "", ErrInvalidToken
+	}
+	return name, nil
+}
+
 // ResolveSession returns the user behind a session cookie. A session ends at
 // its absolute expiry or after the configured idle timeout; last_seen_at moves
 // forward at most once per minute. When the token is old enough and rotation is

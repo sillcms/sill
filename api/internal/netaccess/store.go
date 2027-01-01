@@ -1,0 +1,214 @@
+package netaccess
+
+import (
+	"context"
+	"errors"
+	"net/netip"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"gocms/api/internal/audit"
+	"gocms/api/internal/db"
+)
+
+var ErrChanged = db.Conflict("network access changed since it was read")
+var ErrWouldLockOut = errors.New("would_lock_out")
+
+type State struct {
+	Rule
+	Version   uuid.UUID  `json:"version"`
+	ConfirmBy *time.Time `json:"confirm_by"`
+	Former    *Rule      `json:"-"`
+}
+
+// Settled is the state that applies at now: past an unconfirmed deadline, the
+// former rule with nothing left to confirm.
+func (s State) Settled(now time.Time) State {
+	if s.ConfirmBy != nil && !now.Before(*s.ConfirmBy) && s.Former != nil {
+		return State{Rule: *s.Former, Version: s.Version}
+	}
+	return s
+}
+
+func (s State) Effective(now time.Time) Rule {
+	return s.Settled(now).Rule
+}
+
+type Store struct {
+	pool *pgxpool.Pool
+	now  func() time.Time
+}
+
+func NewStore(pool *pgxpool.Pool, now func() time.Time) *Store {
+	if now == nil {
+		now = time.Now
+	}
+	return &Store{pool: pool, now: now}
+}
+
+const stateColumns = `mode, networks, version, confirm_by, former`
+
+func scanState(row pgx.Row) (State, error) {
+	var s State
+	err := row.Scan(&s.Mode, &s.Networks, &s.Version, &s.ConfirmBy, &s.Former)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return State{Rule: Rule{Mode: "off", Networks: []Network{}}}, nil
+	}
+	return s, err
+}
+
+func (s *Store) Read(ctx context.Context) (State, error) {
+	return scanState(s.pool.QueryRow(ctx, `SELECT `+stateColumns+` FROM network_access WHERE id`))
+}
+
+// ReadSettled reads the state that applies now, also between a missed deadline
+// and the write that ends it.
+func (s *Store) ReadSettled(ctx context.Context) (State, error) {
+	state, err := s.Read(ctx)
+	if err != nil {
+		return State{}, err
+	}
+	return state.Settled(s.now()), nil
+}
+
+func (s *Store) Save(ctx context.Context, mode string, inputs []NetworkInput, version, actor uuid.UUID, address string, trusted []netip.Prefix) (State, error) {
+	rule, err := Validate(mode, inputs, trusted)
+	if err != nil {
+		return State{}, err
+	}
+	if mode == "on" && !Check(address, false, rule).Allowed {
+		return State{}, ErrWouldLockOut
+	}
+	return db.InTx(ctx, s.pool, func(tx pgx.Tx) (State, error) {
+		current, err := lockState(ctx, tx, version)
+		if err != nil {
+			return State{}, err
+		}
+		now := s.now()
+		next := State{Rule: withLastUse(rule, current.Effective(now))}
+		if mode == "on" {
+			former := current.Effective(now)
+			if current.ConfirmBy != nil && now.Before(*current.ConfirmBy) && current.Former != nil {
+				former = *current.Former
+			}
+			deadline := now.Add(10 * time.Minute)
+			next.ConfirmBy, next.Former = &deadline, &former
+		}
+		return writeState(ctx, tx, next, actor, now)
+	})
+}
+
+// withLastUse carries over when each unchanged range of former was last used.
+func withLastUse(rule, former Rule) Rule {
+	for i, network := range rule.Networks {
+		for _, old := range former.Networks {
+			if old.ID == network.ID && old.Range == network.Range {
+				rule.Networks[i].LastUsedAt = old.LastUsedAt
+			}
+		}
+	}
+	return rule
+}
+
+func lockState(ctx context.Context, tx pgx.Tx, version uuid.UUID) (State, error) {
+	if _, err := tx.Exec(ctx, `LOCK TABLE network_access IN EXCLUSIVE MODE`); err != nil {
+		return State{}, err
+	}
+	current, err := scanState(tx.QueryRow(ctx, `SELECT `+stateColumns+` FROM network_access WHERE id`))
+	if err != nil {
+		return State{}, err
+	}
+	if current.Version != version {
+		return State{}, ErrChanged
+	}
+	return current, nil
+}
+
+func writeState(ctx context.Context, tx pgx.Tx, state State, actor uuid.UUID, now time.Time) (State, error) {
+	var updatedBy *uuid.UUID
+	if actor != uuid.Nil {
+		updatedBy = &actor
+	}
+	saved, err := scanState(tx.QueryRow(ctx, `INSERT INTO network_access (id, mode, networks, confirm_by, former, updated_by, updated_at)
+		VALUES (true, $1, $2, $3, $4, $5, $6)
+		ON CONFLICT (id) DO UPDATE SET mode = EXCLUDED.mode, networks = EXCLUDED.networks,
+		confirm_by = EXCLUDED.confirm_by, former = EXCLUDED.former, updated_by = EXCLUDED.updated_by,
+		updated_at = EXCLUDED.updated_at, version = gen_random_uuid() RETURNING `+stateColumns,
+		state.Mode, state.Networks, state.ConfirmBy, state.Former, updatedBy, now))
+	if err != nil {
+		return State{}, err
+	}
+	if _, err := tx.Exec(ctx, `SELECT pg_notify('network_access', '')`); err != nil {
+		return State{}, err
+	}
+	return saved, nil
+}
+
+func (s *Store) Confirm(ctx context.Context, version uuid.UUID, address string, actor uuid.UUID) (State, error) {
+	return db.InTx(ctx, s.pool, func(tx pgx.Tx) (State, error) {
+		current, err := lockState(ctx, tx, version)
+		if err != nil {
+			return State{}, err
+		}
+		if current.ConfirmBy == nil || !s.now().Before(*current.ConfirmBy) {
+			return State{}, ErrChanged
+		}
+		if !Check(address, false, current.Rule).Allowed {
+			return State{}, ErrWouldLockOut
+		}
+		current.ConfirmBy, current.Former = nil, nil
+		return writeState(ctx, tx, current, actor, s.now())
+	})
+}
+
+func (s *Store) Revert(ctx context.Context, version uuid.UUID) (State, error) {
+	return db.InTx(ctx, s.pool, func(tx pgx.Tx) (State, error) {
+		current, err := lockState(ctx, tx, version)
+		if err != nil {
+			return State{}, err
+		}
+		if current.ConfirmBy == nil || s.now().Before(*current.ConfirmBy) || current.Former == nil {
+			return State{}, ErrChanged
+		}
+		saved, err := writeState(ctx, tx, State{Rule: *current.Former}, uuid.Nil, s.now())
+		if err != nil {
+			return State{}, err
+		}
+		if err := audit.RecordSystemTx(ctx, tx, "network_access.reverted", "setting", "network-access", saved.Mode, len(saved.Networks)); err != nil {
+			return State{}, err
+		}
+		return saved, nil
+	})
+}
+
+type AttemptRow struct {
+	Address      string    `json:"address"`
+	Kind         string    `json:"kind"`
+	Subject      string    `json:"subject"`
+	Day          string    `json:"day"`
+	Count        int64     `json:"count"`
+	BlockedCount int64     `json:"blocked_count"`
+	LastAt       time.Time `json:"last_at"`
+}
+
+// ListAttempts reads the stored blocked-attempt counts newest first.
+func (s *Store) ListAttempts(ctx context.Context, limit, offset int) ([]AttemptRow, error) {
+	rows, err := s.pool.Query(ctx, `SELECT address, kind, subject, day::text, count, blocked_count, last_at
+		FROM network_access_attempts ORDER BY last_at DESC, address, kind, subject, day LIMIT $1 OFFSET $2`, limit, offset)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []AttemptRow{}
+	for rows.Next() {
+		var row AttemptRow
+		if err := rows.Scan(&row.Address, &row.Kind, &row.Subject, &row.Day, &row.Count, &row.BlockedCount, &row.LastAt); err != nil {
+			return nil, err
+		}
+		out = append(out, row)
+	}
+	return out, rows.Err()
+}

@@ -5098,6 +5098,90 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/admin/security/network-access": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read the allowed-network rule
+         * @description Reads the stored rule, the caller's address as the server sees it, and the network it belongs to. When ADMIN_NETWORK_ACCESS=off the stored rule is returned with source environment and applied false. A scoped token is refused. Needs settings:manage.
+         */
+        get: operations["getNetworkAccess"];
+        /**
+         * Replace the allowed-network rule
+         * @description Replaces mode and networks. version is required once a rule row exists and must be the shown version: a missing or old one is 409. Turning on, or changing the rule while it is on, starts a ten-minute confirmation wait; POST confirm ends it, otherwise the former rule returns. off and watch need no confirmation. Turning on is 422 with would_lock_out when the caller's own address is in no all network. on and watch are 422 with proxy_not_trusted when forwarding headers come from a peer outside TRUSTED_PROXIES. A network overlapping a trusted proxy is refused. API tokens are refused, and the browser session needs a fresh second-step proof. Needs settings:manage.
+         */
+        put: operations["putNetworkAccess"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/security/network-access/confirm": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Confirm a changed allowed-network rule
+         * @description Ends the ten-minute confirmation wait for the shown version. The confirming request must itself pass the new rule through an all network, or the answer is 422 with would_lock_out. API tokens are refused, and the browser session needs a fresh second-step proof. Needs settings:manage.
+         */
+        post: operations["confirmNetworkAccess"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/security/network-access/check": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Check an address against the allowed-network rule
+         * @description Answers whether one literal IP address would be allowed for people and for requests with a bearer token, and which network admits it. A scoped token is refused. Needs settings:manage.
+         */
+        post: operations["checkNetworkAccess"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/security/network-access/blocked": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List counted network access attempts
+         * @description Lists the aggregated attempts from outside the rule, newest first. An IPv6 address is counted under its /64. In watch mode blocked_count stays zero because nothing was refused. Rows expire after seven days. A scoped token is refused. Needs settings:manage.
+         */
+        get: operations["listNetworkAccessAttempts"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/admin/security/session-policy": {
         parameters: {
             query?: never;
@@ -8902,6 +8986,101 @@ export interface components {
             link_verified_email: boolean;
             /** Format: date-time */
             updated_at: string;
+        };
+        NetworkAccessNetwork: {
+            /** @description Stable identifier of the network */
+            id: string;
+            name: string;
+            /** @description Masked CIDR range; one address is /32 or /128 */
+            range: string;
+            /**
+             * @description all admits browser sessions and tokens; tokens admits only requests with Authorization: Bearer
+             * @enum {string}
+             */
+            use: "all" | "tokens";
+            /**
+             * Format: date-time
+             * @description Last allowed request counted under this network
+             */
+            last_used_at: string | null;
+        };
+        NetworkAccessNetworkInput: {
+            /** @description Stable identifier of the network */
+            id: string;
+            name: string;
+            /** @description CIDR range or one IP address. IPv4 wider than /8, IPv6 wider than /16, zones and duplicates are refused; a range overlapping TRUSTED_PROXIES is refused. */
+            range: string;
+            /** @enum {string} */
+            use: "all" | "tokens";
+        };
+        NetworkAccess: {
+            /** @enum {string} */
+            mode: "off" | "watch" | "on";
+            networks: components["schemas"]["NetworkAccessNetwork"][];
+            /**
+             * Format: uuid
+             * @description Opaque version required by PUT and confirm once a row exists
+             */
+            version: string;
+            /**
+             * Format: date-time
+             * @description End of the ten-minute confirmation wait; after it the former rule returns unless confirm succeeded
+             */
+            confirm_by: string | null;
+            /** @description The caller's address as the server sees it */
+            address: string;
+            /** @description The network id the caller's address belongs to, empty when none */
+            network: string;
+            /**
+             * @description environment when ADMIN_NETWORK_ACCESS=off keeps the stored rule from being applied
+             * @enum {string}
+             */
+            source: "admin" | "environment";
+            applied: boolean;
+            /** @description The untrusted peer address when forwarding headers came from outside TRUSTED_PROXIES */
+            proxy?: string;
+        };
+        NetworkAccessInput: {
+            /** @enum {string} */
+            mode: "off" | "watch" | "on";
+            networks: components["schemas"]["NetworkAccessNetworkInput"][];
+            /**
+             * Format: uuid
+             * @description The shown version; required once a rule row exists
+             */
+            version?: string;
+        };
+        NetworkAccessConfirmInput: {
+            /** Format: uuid */
+            version: string;
+        };
+        NetworkAccessCheckInput: {
+            /** @description One literal IPv4 or IPv6 address */
+            address: string;
+        };
+        NetworkAccessCheck: {
+            allowed_for_people: boolean;
+            allowed_for_tokens: boolean;
+            /** @description The network id that admits the address for tokens, empty when none */
+            network: string;
+        };
+        NetworkAccessAttempt: {
+            address: string;
+            /** @enum {string} */
+            kind: "sign_in" | "admin" | "token" | "mcp" | "oauth" | "other";
+            /** @description The valid session or token name when known; empty otherwise */
+            subject: string;
+            /** Format: date */
+            day: string;
+            /** Format: int64 */
+            count: number;
+            /**
+             * Format: int64
+             * @description How many of count were refused; zero in watch mode
+             */
+            blocked_count: number;
+            /** Format: date-time */
+            last_at: string;
         };
         TwoFactorPolicy: {
             required_roles: components["schemas"]["Role"][];
@@ -20212,6 +20391,189 @@ export interface operations {
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
             500: components["responses"]["InternalError"];
+        };
+    };
+    getNetworkAccess: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["NetworkAccess"];
+                    };
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            500: components["responses"]["InternalError"];
+            /** @description Network access is not ready */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    putNetworkAccess: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NetworkAccessInput"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["NetworkAccess"];
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["ValidationError"];
+            500: components["responses"]["InternalError"];
+            /** @description Network access is not ready */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    confirmNetworkAccess: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NetworkAccessConfirmInput"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["NetworkAccess"];
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["ValidationError"];
+            500: components["responses"]["InternalError"];
+            /** @description Network access is not ready */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    checkNetworkAccess: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NetworkAccessCheckInput"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["NetworkAccessCheck"];
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            500: components["responses"]["InternalError"];
+            /** @description Network access is not ready */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    listNetworkAccessAttempts: {
+        parameters: {
+            query?: {
+                limit?: number;
+                offset?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["NetworkAccessAttempt"][];
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            500: components["responses"]["InternalError"];
+            /** @description Network access is not ready */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
         };
     };
     getSessionPolicy: {

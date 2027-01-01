@@ -1,0 +1,198 @@
+package netaccess_test
+
+import (
+	"context"
+	"fmt"
+	"maps"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+	"gocms/api/internal/netaccess"
+	"gocms/api/internal/testdb"
+)
+
+func TestCounterBoundsAndFlush(t *testing.T) {
+	pool := testdb.Open(t)
+	s := netaccess.NewStore(pool, nil)
+	_, err := s.Save(t.Context(), "watch", []netaccess.NetworkInput{{ID: "office", Name: "Office", Range: "192.0.2.0/24", Use: "all"}}, uuid.Nil, uuid.Nil, "192.0.2.1", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := netaccess.NewCounter(pool)
+	now := time.Now().UTC()
+	c.Used("office", now)
+	for i := range 1100 {
+		c.Record(netaccess.Attempt{Address: fmt.Sprintf("198.51.%d.%d", i/256, i%256), Kind: "admin", At: now, Blocked: false})
+	}
+	if c.Pending() > 1000 {
+		t.Fatalf("pending = %d", c.Pending())
+	}
+	if err := c.Flush(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	var total, blocked, rows int
+	if err := pool.QueryRow(t.Context(), `SELECT count(*), sum(count), sum(blocked_count) FROM network_access_attempts`).Scan(&rows, &total, &blocked); err != nil {
+		t.Fatal(err)
+	}
+	if rows > 1000 || total != 1100 || blocked != 0 {
+		t.Fatalf("rows %d total %d blocked %d", rows, total, blocked)
+	}
+	state, err := s.Read(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if state.Networks[0].LastUsedAt == nil {
+		t.Fatal("missing last_used_at")
+	}
+	if err := c.Flush(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if err := pool.QueryRow(t.Context(), `SELECT sum(count) FROM network_access_attempts`).Scan(&total); err != nil {
+		t.Fatal(err)
+	}
+	if total != 1100 {
+		t.Fatalf("second flush duplicated counts: %d", total)
+	}
+}
+
+func TestCounterLastUsedAtKeepsTheLaterTime(t *testing.T) {
+	pool := testdb.Open(t)
+	s := netaccess.NewStore(pool, nil)
+	_, err := s.Save(t.Context(), "watch", []netaccess.NetworkInput{{ID: "office", Name: "Office", Range: "192.0.2.0/24", Use: "all"}}, uuid.Nil, uuid.Nil, "192.0.2.1", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := netaccess.NewCounter(pool)
+	first := time.Date(2027, time.January, 1, 12, 0, 0, 100000000, time.UTC)
+	later := time.Date(2027, time.January, 1, 12, 0, 0, 100001000, time.UTC)
+	c.Used("office", first)
+	if err := c.Flush(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	c.Used("office", later)
+	if err := c.Flush(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	state, err := s.Read(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if state.Networks[0].LastUsedAt == nil || !state.Networks[0].LastUsedAt.Equal(later) {
+		t.Fatalf("last_used_at = %v, want %v", state.Networks[0].LastUsedAt, later)
+	}
+}
+
+func TestCounterCapsTheStoredRows(t *testing.T) {
+	pool := testdb.Open(t)
+	s := netaccess.NewStore(pool, nil)
+	if _, err := s.Save(t.Context(), "watch", nil, uuid.Nil, uuid.Nil, "192.0.2.1", nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(t.Context(), `INSERT INTO network_access_attempts (address, kind, subject, day, count, blocked_count, last_at)
+		SELECT '192.' || i / 256 || '.' || i % 256 || '.1', 'admin', '', current_date, 1, 1, now()
+		FROM generate_series(1, 9999) i`); err != nil {
+		t.Fatal(err)
+	}
+	c := netaccess.NewCounter(pool)
+	at := time.Now().UTC()
+	c.Record(netaccess.Attempt{Address: "203.0.113.7", Kind: "admin", At: at, Blocked: true})
+	if err := c.Flush(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	var rows int
+	if err := pool.QueryRow(t.Context(), `SELECT count(*) FROM network_access_attempts`).Scan(&rows); err != nil {
+		t.Fatal(err)
+	}
+	if rows != 10000 {
+		t.Fatalf("rows = %d, want the 10,000-row cap", rows)
+	}
+	var other int
+	if err := pool.QueryRow(t.Context(), `SELECT count FROM network_access_attempts WHERE address = 'other'`).Scan(&other); err != nil {
+		t.Fatal(err)
+	}
+	if other != 1 {
+		t.Fatalf("other count = %d, want the new attempt", other)
+	}
+	var leaked bool
+	if err := pool.QueryRow(t.Context(), `SELECT EXISTS(SELECT 1 FROM network_access_attempts WHERE address = '203.0.113.7')`).Scan(&leaked); err != nil {
+		t.Fatal(err)
+	}
+	if leaked {
+		t.Fatal("the 10,001st address became its own row")
+	}
+	c.Record(netaccess.Attempt{Address: "203.0.113.8", Kind: "admin", At: at, Blocked: true})
+	if err := c.Flush(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if err := pool.QueryRow(t.Context(), `SELECT count(*), (SELECT count FROM network_access_attempts WHERE address = 'other') FROM network_access_attempts`).Scan(&rows, &other); err != nil {
+		t.Fatal(err)
+	}
+	if rows != 10000 || other != 2 {
+		t.Fatalf("rows %d other %d, want 10,000 rows and two overflow attempts", rows, other)
+	}
+}
+
+func TestCounterRunFlushesAtShutdown(t *testing.T) {
+	pool := testdb.Open(t)
+	s := netaccess.NewStore(pool, nil)
+	if _, err := s.Save(t.Context(), "watch", []netaccess.NetworkInput{{ID: "office", Name: "Office", Range: "192.0.2.0/24", Use: "all"}}, uuid.Nil, uuid.Nil, "192.0.2.1", nil); err != nil {
+		t.Fatal(err)
+	}
+	c := netaccess.NewCounter(pool)
+	c.Record(netaccess.Attempt{Address: "198.51.100.7", Kind: "admin", At: time.Now().UTC(), Blocked: true})
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan struct{})
+	reported := make(chan error, 1)
+	go func() {
+		defer close(done)
+		c.Run(ctx, time.Hour, func(err error) { reported <- err })
+	}()
+	cancel()
+	select {
+	case <-done:
+	case <-time.After(3 * time.Second):
+		t.Fatal("counter did not stop")
+	}
+	select {
+	case err := <-reported:
+		t.Fatalf("flush error: %v", err)
+	default:
+	}
+	var count int
+	if err := pool.QueryRow(t.Context(), `SELECT count FROM network_access_attempts WHERE address = '198.51.100.7'`).Scan(&count); err != nil {
+		t.Fatal(err)
+	}
+	if count != 1 {
+		t.Fatalf("count = %d, want 1", count)
+	}
+}
+
+// One caller usually holds a whole IPv6 /64, and could fill the table with it.
+func TestCounterGroupsIPv6ByNetwork(t *testing.T) {
+	pool := testdb.Open(t)
+	s := netaccess.NewStore(pool, nil)
+	if _, err := s.Save(t.Context(), "watch", nil, uuid.Nil, uuid.Nil, "192.0.2.1", nil); err != nil {
+		t.Fatal(err)
+	}
+	c := netaccess.NewCounter(pool)
+	now := time.Now().UTC()
+	for _, address := range []string{"2001:db8::1", "2001:db8::2", "2001:db8:0:1::1", "::ffff:192.0.2.7", "192.0.2.7"} {
+		c.Record(netaccess.Attempt{Address: address, Kind: "admin", At: now, Blocked: true})
+	}
+	if err := c.Flush(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	rows, err := s.ListAttempts(t.Context(), 50, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]int64{}
+	for _, row := range rows {
+		got[row.Address] = row.Count
+	}
+	want := map[string]int64{"2001:db8::/64": 2, "2001:db8:0:1::/64": 1, "192.0.2.7": 2}
+	if !maps.Equal(got, want) {
+		t.Fatalf("counts = %v, want %v", got, want)
+	}
+}

@@ -83,6 +83,9 @@ export const ACTION_WORDS: Record<string, string> = {
   'monitoring.connection_connect': 'Connected a monitoring service',
   'monitoring.connection_remove': 'Removed the monitoring service connection',
   'monitoring.test_log': 'Sent a test log',
+  'network_access.changed': 'Changed allowed networks',
+  'network_access.confirmed': 'Confirmed allowed networks',
+  'network_access.reverted': 'Returned allowed networks to their former rule',
   'publishing.host_connect': 'Connected a publishing host',
   'publishing.host_disconnect': 'Disconnected the publishing host',
   'publishing.host_replace_key': 'Replaced the publishing host key',
@@ -233,4 +236,5 @@ export const VIA_WORDS: Record<string, string> = {
   api_token: 'API token',
   connected_app: 'Connected app',
   mcp: 'MCP',
+  system: 'System',
 };

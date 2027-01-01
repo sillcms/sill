@@ -20,6 +20,7 @@ const (
 	ViaAPIToken     = "api_token"
 	ViaConnectedApp = "connected_app"
 	ViaMCP          = "mcp"
+	ViaSystem       = "system"
 )
 
 // Cursor is a place in the newest-first audit list.
@@ -139,6 +140,24 @@ func (s *Store) Record(ctx context.Context, in Input) error {
 			in.UserID, in.ImpersonatorID, in.TokenID, in.TokenName, in.Via, in.Action, in.ObjectKind, in.ObjectID, in.ObjectName, in.Changes, in.DraftID)
 		return err
 	})
+}
+
+// RecordSystemTx appends one write the server made itself, inside the write's
+// transaction. It has no person behind it, so actor stays null.
+func RecordSystemTx(ctx context.Context, tx pgx.Tx, action, kind, objectID, objectName string, changes int) error {
+	if action == "" || kind == "" {
+		return errors.New("system audit record needs an action and object kind")
+	}
+	if changes < 1 {
+		changes = 1
+	}
+	if utf8.RuneCountInString(objectName) > 200 {
+		objectName = string([]rune(objectName)[:200])
+	}
+	_, err := tx.Exec(ctx, `INSERT INTO audit_log
+		(user_id, impersonator_id, impersonated, token_id, token_name, via, action, object_kind, object_id, object_name, changes)
+		VALUES (NULL, NULL, false, NULL, '', $1, $2, $3, $4, $5, $6)`, ViaSystem, action, kind, objectID, objectName, changes)
+	return err
 }
 
 const rowColumns = `audit_log.id, audit_log.user_id, users.name,

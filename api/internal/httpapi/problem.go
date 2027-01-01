@@ -12,11 +12,14 @@ import (
 	"gocms/api/internal/content"
 	"gocms/api/internal/db"
 	"gocms/api/internal/media"
+	"gocms/api/internal/netaccess"
 	"gocms/api/internal/settings"
 	"gocms/api/internal/webhooks"
 )
 
 type problemDetails struct {
+	Proxy     string              `json:"proxy,omitempty"`
+	Address   string              `json:"address,omitempty"`
 	Type      string              `json:"type"`
 	Title     string              `json:"title"`
 	Status    int                 `json:"status"`
@@ -47,6 +50,8 @@ type problemFieldError struct {
 }
 
 type errorMapping struct {
+	proxy    string
+	address  string
 	status   int
 	detail   string
 	code     string
@@ -85,6 +90,8 @@ func errorHandler(c fiber.Ctx, err error) error {
 		slog.ErrorContext(c.Context(), "request failed", "event", "request.failed", "method", c.Method(), "path", c.Path(), "request_id", requestID, "err", err)
 	}
 	problem := problemDetails{
+		Proxy:     mapping.proxy,
+		Address:   mapping.address,
 		Type:      "about:blank",
 		Title:     http.StatusText(mapping.status),
 		Status:    mapping.status,
@@ -106,6 +113,15 @@ func errorHandler(c fiber.Ctx, err error) error {
 }
 
 func mapError(err error) errorMapping {
+	if errors.Is(err, netaccess.ErrWouldLockOut) {
+		return errorMapping{status: fiber.StatusUnprocessableEntity, code: "would_lock_out", detail: "your address must belong to an all network"}
+	}
+	if proxy, ok := errors.AsType[networkProxyRefusal](err); ok {
+		return errorMapping{status: fiber.StatusUnprocessableEntity, code: "proxy_not_trusted", detail: "proxy is not trusted", proxy: proxy.proxy}
+	}
+	if refusal, ok := errors.AsType[networkRefusal](err); ok {
+		return errorMapping{status: fiber.StatusForbidden, detail: "network not allowed", code: "network_not_allowed", address: refusal.address}
+	}
 	mapping := errorMapping{
 		status:   fiber.StatusInternalServerError,
 		detail:   "internal error",

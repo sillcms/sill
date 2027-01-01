@@ -12,13 +12,21 @@ import (
 	"time"
 
 	"github.com/gofiber/fiber/v3"
+	"github.com/google/uuid"
 
 	"gocms/api/internal/auth"
+	"gocms/api/internal/netaccess"
 	"gocms/api/internal/oneadmin"
+	"gocms/api/internal/testdb"
 )
 
 // adminPort is the one-container admin listener with the real API behind it.
 func adminPort(t *testing.T, app *fiber.App) http.Handler {
+	t.Helper()
+	return adminPortWithProxies(t, app, nil)
+}
+
+func adminPortWithProxies(t *testing.T, app *fiber.App, trustedProxies []*net.IPNet) http.Handler {
 	t.Helper()
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -36,7 +44,7 @@ func adminPort(t *testing.T, app *fiber.App) http.Handler {
 	})
 	origin := "http://" + ln.Addr().String()
 	awaitServing(t, origin)
-	return oneadmin.NewHandler(oneadmin.Config{Root: t.TempDir(), APIOrigin: origin})
+	return oneadmin.NewHandler(oneadmin.Config{Root: t.TempDir(), APIOrigin: origin, TrustedProxies: trustedProxies})
 }
 
 // awaitServing returns once the API answers. Shutdown before Fiber serves does
@@ -153,5 +161,42 @@ func TestAdminPortServesWhatTheAdminCalls(t *testing.T) {
 
 	if res, body := throughAdminPort(port, http.MethodGet, "/api/public/v1/settings", "", nil); res.StatusCode != http.StatusOK || !strings.Contains(body, `"data"`) {
 		t.Errorf("settings read = %d %s, want 200 with data", res.StatusCode, body)
+	}
+}
+
+func TestAdminPortAppliesNetworkAccessToForwardedVisitor(t *testing.T) {
+	pool := testdb.Open(t)
+	store := netaccess.NewStore(pool, nil)
+	if _, err := store.Save(t.Context(), "on", []netaccess.NetworkInput{{ID: "office", Name: "Office", Range: "203.0.113.0/24", Use: "all"}}, uuid.Nil, uuid.Nil, "203.0.113.1", nil); err != nil {
+		t.Fatal(err)
+	}
+	follower := netaccess.NewFollower(store, nil)
+	if err := follower.Refresh(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	_, operatorProxy, _ := net.ParseCIDR("192.0.2.1/32")
+	_, loopback, _ := net.ParseCIDR("127.0.0.1/32")
+	app := New(Deps{
+		Pool: pool, Auth: auth.NewStore(pool), NetworkAccess: follower,
+		TrustedProxies: []*net.IPNet{loopback, operatorProxy},
+	})
+	port := adminPortWithProxies(t, app, []*net.IPNet{operatorProxy})
+	send := func(visitor string) (int, string) {
+		t.Helper()
+		req := httptest.NewRequest(http.MethodGet, "/api/v1/admin/users", nil)
+		req.RemoteAddr = "192.0.2.1:4444"
+		req.Header.Set("X-Forwarded-For", visitor)
+		res := httptest.NewRecorder()
+		port.ServeHTTP(res, req)
+		out, _ := io.ReadAll(res.Body)
+		return res.Code, string(out)
+	}
+	status, body := send("203.0.113.9")
+	if status != http.StatusUnauthorized || strings.Contains(body, "network_not_allowed") {
+		t.Fatalf("allowed visitor = %d %s, want the API's unauthenticated 401", status, body)
+	}
+	status, body = send("198.51.100.9")
+	if status != http.StatusForbidden || !strings.Contains(body, `"code":"network_not_allowed"`) {
+		t.Fatalf("outside visitor = %d %s, want network refusal", status, body)
 	}
 }

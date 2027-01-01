@@ -37,6 +37,7 @@ import (
 	"gocms/api/internal/menus"
 	"gocms/api/internal/metrics"
 	"gocms/api/internal/model"
+	"gocms/api/internal/netaccess"
 	"gocms/api/internal/notifications"
 	"gocms/api/internal/previews"
 	"gocms/api/internal/redirects"
@@ -49,16 +50,21 @@ import (
 )
 
 type Deps struct {
-	Metrics     *metrics.Instruments
-	Pool        *pgxpool.Pool
-	Store       *content.Store
-	Comments    *comments.Store
-	Releases    *releases.Store
-	Redirects   *redirects.Store
-	Auth        *auth.Store
-	Deploys     *deploy.Notifier
-	DeployHooks *deploy.HookStore
-	SiteURL     string
+	NetworkAccess         *netaccess.Follower
+	NetworkAccessStore    *netaccess.Store
+	NetworkAccessCounter  *netaccess.Counter
+	NetworkAccessSubjects *netaccess.Subjects
+	NetworkAccessOff      bool
+	Metrics               *metrics.Instruments
+	Pool                  *pgxpool.Pool
+	Store                 *content.Store
+	Comments              *comments.Store
+	Releases              *releases.Store
+	Redirects             *redirects.Store
+	Auth                  *auth.Store
+	Deploys               *deploy.Notifier
+	DeployHooks           *deploy.HookStore
+	SiteURL               string
 	// RenderOrigin is the renderer's internal address (RENDER_ORIGIN_URL),
 	// where the admin's section styles are read.
 	RenderOrigin string
@@ -103,7 +109,10 @@ type Deps struct {
 	// SiteKey marks requests from the site's own front door and renderer (see
 	// sitecache.FromSite). The door limits public search per visitor, so the
 	// API's per-client public-search limit skips them. Empty marks none.
-	SiteKey         string
+	SiteKey string
+	// NetworkKey proves that the front door already applied the network rule to
+	// an OAuth request. Unlike SiteKey, it never leaves the process.
+	NetworkKey      string
 	AdminSearchRate int
 	EntrySaveRate   int
 	// entrySaves counts EntrySaveRate per user. New makes it, so that the admin
@@ -219,6 +228,9 @@ func New(d Deps) *fiber.App {
 			d.MonitoringConnectionTester = tester
 		}
 	}
+	if d.NetworkAccessSubjects == nil {
+		d.NetworkAccessSubjects = netaccess.NewSubjects(d.Auth, func() bool { return d.Backups != nil && d.Backups.ReadsStopped() })
+	}
 	d.entrySaves = newRateLimiter(d.EntrySaveRate)
 	app := fiber.New(fiber.Config{
 		Immutable: true, // fasthttp reuses buffers; keep strings valid after the handler
@@ -237,11 +249,13 @@ func New(d Deps) *fiber.App {
 	}
 	app.Use(recoverMiddleware())
 	app.Use(requestIDMiddleware)
-	app.Use(admitBody(d))
+	app.Use(admitBodyHeaders(d))
 
 	if d.LogRequests {
 		app.Use(logging.RequestLogger())
 	}
+	app.Use(networkAccess(d))
+	app.Use(admitBody(d))
 
 	app.Get("/healthz", func(c fiber.Ctx) error { return c.SendString("ok") })
 	var readyCheck health.Check
@@ -321,6 +335,7 @@ func New(d Deps) *fiber.App {
 	registerIntegrationRoutes(adm, d)
 	registerPublishingHostRoutes(adm, d)
 	registerMonitoringRoutes(adm, d)
+	registerNetworkAccessRoutes(adm, d)
 	registerEmailRoutes(adm, d)
 	registerAnalyticsReportRoutes(adm, d)
 	registerSeoCheckRoutes(adm, d)

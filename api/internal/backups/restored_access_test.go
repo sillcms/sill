@@ -278,6 +278,9 @@ func runRestoreScript(t *testing.T, target string, args ...string) (*pgxpool.Poo
 func TestRestoreScriptEndsTheDumpsSignInsAndTokens(t *testing.T) {
 	s, pool, _ := newTestStore(t)
 	addSession(t, pool)
+	if _, err := pool.Exec(t.Context(), `INSERT INTO network_access (mode, networks) VALUES ('watch', '[{"id":"office","name":"Office","range":"192.0.2.0/24","use":"all"}]')`); err != nil {
+		t.Fatal(err)
+	}
 	credentials := addCredentials(t, pool)
 	addSingleUse(t, pool)
 	// The admin takes this backup while its own row says it is running.
@@ -305,6 +308,10 @@ func TestRestoreScriptEndsTheDumpsSignInsAndTokens(t *testing.T) {
 			restored, out := runRestoreScript(t, scratchTarget(t, pool), append(tc.args, dump)...)
 			if !strings.Contains(out, tc.says) {
 				t.Errorf("output does not say %q:\n%s", tc.says, out)
+			}
+			var mode string
+			if err := restored.QueryRow(t.Context(), `SELECT mode FROM network_access`).Scan(&mode); err != nil || mode != "watch" {
+				t.Errorf("restored network access mode = %q, err %v; want the dump's watch rule", mode, err)
 			}
 			if listed := strings.Contains(out, "accounts that were deactivated or deleted"); listed != tc.signedOut {
 				t.Errorf("output lists what to check = %v, want %v:\n%s", listed, tc.signedOut, out)

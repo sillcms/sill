@@ -18930,6 +18930,160 @@
         }
       }
     },
+    "/api/v1/admin/security/network-access": {
+      "get": {
+        "operationId": "getNetworkAccess",
+        "summary": "Read the allowed-network rule",
+        "description": "Reads the stored rule, the caller's address as the server sees it, and the network it belongs to. When ADMIN_NETWORK_ACCESS=off the stored rule is returned with source environment and applied false. A scoped token is refused. Needs settings:manage.",
+        "tags": ["security"],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": ["data"],
+                  "properties": {"data": {"$ref": "#/components/schemas/NetworkAccess"}}
+                }
+              }
+            }
+          },
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "503": {"description": "Network access is not ready"},
+          "500": {"$ref": "#/components/responses/InternalError"}
+        }
+      },
+      "put": {
+        "operationId": "putNetworkAccess",
+        "summary": "Replace the allowed-network rule",
+        "description": "Replaces mode and networks. version is required once a rule row exists and must be the shown version: a missing or old one is 409. Turning on, or changing the rule while it is on, starts a ten-minute confirmation wait; POST confirm ends it, otherwise the former rule returns. off and watch need no confirmation. Turning on is 422 with would_lock_out when the caller's own address is in no all network. on and watch are 422 with proxy_not_trusted when forwarding headers come from a peer outside TRUSTED_PROXIES. A network overlapping a trusted proxy is refused. API tokens are refused, and the browser session needs a fresh second-step proof. Needs settings:manage.",
+        "tags": ["security"],
+        "requestBody": {
+          "required": true,
+          "content": {"application/json": {"schema": {"$ref": "#/components/schemas/NetworkAccessInput"}}}
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": ["data"],
+                  "properties": {"data": {"$ref": "#/components/schemas/NetworkAccess"}}
+                }
+              }
+            }
+          },
+          "400": {"$ref": "#/components/responses/BadRequest"},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "409": {"$ref": "#/components/responses/Conflict"},
+          "422": {"$ref": "#/components/responses/ValidationError"},
+          "503": {"description": "Network access is not ready"},
+          "500": {"$ref": "#/components/responses/InternalError"}
+        }
+      }
+    },
+    "/api/v1/admin/security/network-access/confirm": {
+      "post": {
+        "operationId": "confirmNetworkAccess",
+        "summary": "Confirm a changed allowed-network rule",
+        "description": "Ends the ten-minute confirmation wait for the shown version. The confirming request must itself pass the new rule through an all network, or the answer is 422 with would_lock_out. API tokens are refused, and the browser session needs a fresh second-step proof. Needs settings:manage.",
+        "tags": ["security"],
+        "requestBody": {
+          "required": true,
+          "content": {"application/json": {"schema": {"$ref": "#/components/schemas/NetworkAccessConfirmInput"}}}
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": ["data"],
+                  "properties": {"data": {"$ref": "#/components/schemas/NetworkAccess"}}
+                }
+              }
+            }
+          },
+          "400": {"$ref": "#/components/responses/BadRequest"},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "409": {"$ref": "#/components/responses/Conflict"},
+          "422": {"$ref": "#/components/responses/ValidationError"},
+          "503": {"description": "Network access is not ready"},
+          "500": {"$ref": "#/components/responses/InternalError"}
+        }
+      }
+    },
+    "/api/v1/admin/security/network-access/check": {
+      "post": {
+        "operationId": "checkNetworkAccess",
+        "summary": "Check an address against the allowed-network rule",
+        "description": "Answers whether one literal IP address would be allowed for people and for requests with a bearer token, and which network admits it. A scoped token is refused. Needs settings:manage.",
+        "tags": ["security"],
+        "requestBody": {
+          "required": true,
+          "content": {"application/json": {"schema": {"$ref": "#/components/schemas/NetworkAccessCheckInput"}}}
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": ["data"],
+                  "properties": {"data": {"$ref": "#/components/schemas/NetworkAccessCheck"}}
+                }
+              }
+            }
+          },
+          "400": {"$ref": "#/components/responses/BadRequest"},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "503": {"description": "Network access is not ready"},
+          "500": {"$ref": "#/components/responses/InternalError"}
+        }
+      }
+    },
+    "/api/v1/admin/security/network-access/blocked": {
+      "get": {
+        "operationId": "listNetworkAccessAttempts",
+        "summary": "List counted network access attempts",
+        "description": "Lists the aggregated attempts from outside the rule, newest first. An IPv6 address is counted under its /64. In watch mode blocked_count stays zero because nothing was refused. Rows expire after seven days. A scoped token is refused. Needs settings:manage.",
+        "tags": ["security"],
+        "parameters": [
+          {"name": "limit", "in": "query", "schema": {"type": "integer", "minimum": 1, "maximum": 100, "default": 50}},
+          {"name": "offset", "in": "query", "schema": {"type": "integer", "minimum": 0, "default": 0}}
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": ["data"],
+                  "properties": {
+                    "data": {"type": "array", "items": {"$ref": "#/components/schemas/NetworkAccessAttempt"}}
+                  }
+                }
+              }
+            }
+          },
+          "400": {"$ref": "#/components/responses/BadRequest"},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "503": {"description": "Network access is not ready"},
+          "500": {"$ref": "#/components/responses/InternalError"}
+        }
+      }
+    },
     "/api/v1/admin/security/session-policy": {
       "get": {
         "operationId": "getSessionPolicy",
@@ -29900,6 +30054,83 @@
             "type": "string",
             "format": "date-time"
           }
+        }
+      },
+      "NetworkAccessNetwork": {
+        "type": "object",
+        "required": ["id", "name", "range", "use", "last_used_at"],
+        "properties": {
+          "id": {"type": "string", "description": "Stable identifier of the network"},
+          "name": {"type": "string", "minLength": 1, "maxLength": 80},
+          "range": {"type": "string", "description": "Masked CIDR range; one address is /32 or /128"},
+          "use": {"type": "string", "enum": ["all", "tokens"], "description": "all admits browser sessions and tokens; tokens admits only requests with Authorization: Bearer"},
+          "last_used_at": {"type": ["string", "null"], "format": "date-time", "description": "Last allowed request counted under this network"}
+        }
+      },
+      "NetworkAccessNetworkInput": {
+        "type": "object",
+        "required": ["id", "name", "range", "use"],
+        "properties": {
+          "id": {"type": "string", "description": "Stable identifier of the network"},
+          "name": {"type": "string", "minLength": 1, "maxLength": 80},
+          "range": {"type": "string", "description": "CIDR range or one IP address. IPv4 wider than /8, IPv6 wider than /16, zones and duplicates are refused; a range overlapping TRUSTED_PROXIES is refused."},
+          "use": {"type": "string", "enum": ["all", "tokens"]}
+        }
+      },
+      "NetworkAccess": {
+        "type": "object",
+        "required": ["mode", "networks", "version", "confirm_by", "address", "network", "source", "applied"],
+        "properties": {
+          "mode": {"type": "string", "enum": ["off", "watch", "on"]},
+          "networks": {"type": "array", "maxItems": 100, "items": {"$ref": "#/components/schemas/NetworkAccessNetwork"}},
+          "version": {"type": "string", "format": "uuid", "description": "Opaque version required by PUT and confirm once a row exists"},
+          "confirm_by": {"type": ["string", "null"], "format": "date-time", "description": "End of the ten-minute confirmation wait; after it the former rule returns unless confirm succeeded"},
+          "address": {"type": "string", "description": "The caller's address as the server sees it"},
+          "network": {"type": "string", "description": "The network id the caller's address belongs to, empty when none"},
+          "source": {"type": "string", "enum": ["admin", "environment"], "description": "environment when ADMIN_NETWORK_ACCESS=off keeps the stored rule from being applied"},
+          "applied": {"type": "boolean"},
+          "proxy": {"type": "string", "description": "The untrusted peer address when forwarding headers came from outside TRUSTED_PROXIES"}
+        }
+      },
+      "NetworkAccessInput": {
+        "type": "object",
+        "required": ["mode", "networks"],
+        "properties": {
+          "mode": {"type": "string", "enum": ["off", "watch", "on"]},
+          "networks": {"type": "array", "maxItems": 100, "items": {"$ref": "#/components/schemas/NetworkAccessNetworkInput"}},
+          "version": {"type": "string", "format": "uuid", "description": "The shown version; required once a rule row exists"}
+        }
+      },
+      "NetworkAccessConfirmInput": {
+        "type": "object",
+        "required": ["version"],
+        "properties": {"version": {"type": "string", "format": "uuid"}}
+      },
+      "NetworkAccessCheckInput": {
+        "type": "object",
+        "required": ["address"],
+        "properties": {"address": {"type": "string", "description": "One literal IPv4 or IPv6 address"}}
+      },
+      "NetworkAccessCheck": {
+        "type": "object",
+        "required": ["allowed_for_people", "allowed_for_tokens", "network"],
+        "properties": {
+          "allowed_for_people": {"type": "boolean"},
+          "allowed_for_tokens": {"type": "boolean"},
+          "network": {"type": "string", "description": "The network id that admits the address for tokens, empty when none"}
+        }
+      },
+      "NetworkAccessAttempt": {
+        "type": "object",
+        "required": ["address", "kind", "subject", "day", "count", "blocked_count", "last_at"],
+        "properties": {
+          "address": {"type": "string"},
+          "kind": {"type": "string", "enum": ["sign_in", "admin", "token", "mcp", "oauth", "other"]},
+          "subject": {"type": "string", "description": "The valid session or token name when known; empty otherwise"},
+          "day": {"type": "string", "format": "date"},
+          "count": {"type": "integer", "format": "int64"},
+          "blocked_count": {"type": "integer", "format": "int64", "description": "How many of count were refused; zero in watch mode"},
+          "last_at": {"type": "string", "format": "date-time"}
         }
       },
       "TwoFactorPolicy": {

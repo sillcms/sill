@@ -11,6 +11,10 @@ import (
 // the API, and from the renderer to the API.
 const SiteKeyHeader = "X-Sill-Site-Key"
 
+// NetworkCheckedHeader carries the site key when the front door has already
+// applied the network rule to an OAuth request it forwards inside the process.
+const NetworkCheckedHeader = "X-Sill-Network-Checked"
+
 // NewSiteKey returns a random key for one process's front door. It is never
 // sent to visitors.
 func NewSiteKey() string { return rand.Text() }
@@ -20,5 +24,12 @@ func NewSiteKey() string { return rand.Text() }
 // key matches nothing.
 func FromSite(c fiber.Ctx, key string) bool {
 	got := c.Get(SiteKeyHeader)
+	return key != "" && got != "" && subtle.ConstantTimeCompare([]byte(got), []byte(key)) == 1
+}
+
+// NetworkChecked reports whether c carries key in NetworkCheckedHeader. An
+// empty key matches nothing.
+func NetworkChecked(c fiber.Ctx, key string) bool {
+	got := c.Get(NetworkCheckedHeader)
 	return key != "" && got != "" && subtle.ConstantTimeCompare([]byte(got), []byte(key)) == 1
 }

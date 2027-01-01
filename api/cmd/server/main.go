@@ -47,6 +47,7 @@ import (
 	"gocms/api/internal/model"
 	"gocms/api/internal/model/types"
 	monitoringconn "gocms/api/internal/monitoring"
+	"gocms/api/internal/netaccess"
 	"gocms/api/internal/notifications"
 	"gocms/api/internal/previews"
 	"gocms/api/internal/redirects"
@@ -371,6 +372,19 @@ func main() {
 		slog.Warn("redirect hit flush", "event", "redirects.hit_flush_failed", "err", err)
 	})
 
+	networkAccessStore := netaccess.NewStore(pool, nil)
+	networkAccess := netaccess.NewFollower(networkAccessStore, nil)
+	go func() {
+		if err := networkAccess.Run(ctx); err != nil && ctx.Err() == nil {
+			slog.Error("network access follower stopped", "event", "netaccess.follower_stopped", "err", err)
+		}
+	}()
+	networkAccessCounter := netaccess.NewCounter(pool)
+	go networkAccessCounter.Run(ctx, time.Minute, func(err error) {
+		slog.Warn("network access count flush", "event", "netaccess.count_flush_failed", "err", err)
+	})
+	stopNetworkAccessCounts := func(ctx context.Context) error { return networkAccessCounter.Flush(ctx) }
+
 	signedBots := botauth.NewSeenStore(pool)
 	stopSignedBots := signedBots.Start(15*time.Second, func(err error) {
 		slog.Warn("signed bot flush", "event", "botauth.seen_flush_failed", "err", err)
@@ -449,33 +463,38 @@ func main() {
 	// The front door and the API share this key in memory, so the API can tell
 	// the door's own requests from direct callers.
 	siteKey := sitecache.NewSiteKey()
+	networkKey := sitecache.NewSiteKey()
 	siteConfig := sitecache.Config{
-		SiteKey:             siteKey,
-		Origin:              cfg.RenderOriginURL,
-		APIOrigin:           cfg.CMSAPIURL,
-		SiteURL:             cfg.SiteURL,
-		MCPPublicURL:        cfg.MCPPublicURL,
-		Cache:               cacheStore,
-		PurgeGate:           purgeGate,
-		Redirects:           redirectLookup,
-		RedirectHits:        redirectHits,
-		BotSeen:             signedBots,
-		NotFound:            redirectStore,
-		PageTTL:             cfg.PageCacheTTL,
-		CDNTagHeader:        cdnTagHeader(cfg),
-		CDNPurgesByURL:      slices.Contains(cfg.Publishers, "cdn") && cfg.CDNPurgeMode == "urls",
-		Media:               mediaDriver,
-		Noindex:             cfg.SiteNoindex,
-		PublicAPIRate:       cfg.PublicAPIRate,
-		PublicAPIOff:        cfg.PublicAPIRate == 0,
-		TrustedProxies:      cfg.TrustedProxies,
-		LogRequests:         cfg.LogRequests,
-		ReadyCheck:          pool.Ping,
-		MeterProvider:       logging.MeterProvider(),
-		MeterProviderFollow: monitoring.OnMeterProvider,
-		Hits:                cacheHits,
-		BotAuthKey:          signingKey,
-		DevRenderer:         cfg.Environment == "development",
+		NetworkAccess:        networkAccess,
+		NetworkAccessCounter: networkAccessCounter,
+		NetworkAccessOff:     cfg.AdminNetworkAccessOff,
+		SiteKey:              siteKey,
+		NetworkKey:           networkKey,
+		Origin:               cfg.RenderOriginURL,
+		APIOrigin:            cfg.CMSAPIURL,
+		SiteURL:              cfg.SiteURL,
+		MCPPublicURL:         cfg.MCPPublicURL,
+		Cache:                cacheStore,
+		PurgeGate:            purgeGate,
+		Redirects:            redirectLookup,
+		RedirectHits:         redirectHits,
+		BotSeen:              signedBots,
+		NotFound:             redirectStore,
+		PageTTL:              cfg.PageCacheTTL,
+		CDNTagHeader:         cdnTagHeader(cfg),
+		CDNPurgesByURL:       slices.Contains(cfg.Publishers, "cdn") && cfg.CDNPurgeMode == "urls",
+		Media:                mediaDriver,
+		Noindex:              cfg.SiteNoindex,
+		PublicAPIRate:        cfg.PublicAPIRate,
+		PublicAPIOff:         cfg.PublicAPIRate == 0,
+		TrustedProxies:       cfg.TrustedProxies,
+		LogRequests:          cfg.LogRequests,
+		ReadyCheck:           pool.Ping,
+		MeterProvider:        logging.MeterProvider(),
+		MeterProviderFollow:  monitoring.OnMeterProvider,
+		Hits:                 cacheHits,
+		BotAuthKey:           signingKey,
+		DevRenderer:          cfg.Environment == "development",
 
 		PublicInteractiveOrigin: cfg.PublicInteractiveOrigin,
 		SiteBehavior: func(ctx context.Context) (sitecache.SiteBehavior, error) {
@@ -500,6 +519,8 @@ func main() {
 		fatal("trusted proxies", err)
 	}
 	authStore := auth.NewStore(pool)
+	networkAccessSubjects := netaccess.NewSubjects(authStore, backupStore.ReadsStopped)
+	siteConfig.NetworkAccessSubjects = networkAccessSubjects
 	authStore.MaxTokenLifetime = cfg.TokenMaxLifetime
 	authStore.AdminURL = cfg.AdminURL
 	authStore.SetSignInAlertJobs(jobs)
@@ -582,6 +603,11 @@ func main() {
 		fatal("comment form key", err)
 	}
 	apiDeps := httpapi.Deps{
+		NetworkAccess:               networkAccess,
+		NetworkAccessStore:          networkAccessStore,
+		NetworkAccessCounter:        networkAccessCounter,
+		NetworkAccessSubjects:       networkAccessSubjects,
+		NetworkAccessOff:            cfg.AdminNetworkAccessOff,
 		Metrics:                     instruments,
 		Pool:                        pool,
 		Store:                       contentStore,
@@ -608,6 +634,7 @@ func main() {
 		TrustedProxies:              trustedProxies,
 		PublicSearchRate:            cfg.PublicSearchRate,
 		SiteKey:                     siteKey,
+		NetworkKey:                  networkKey,
 		CommentTokens:               commentTokens,
 		AdminSearchRate:             cfg.AdminSearchRate,
 		EntrySaveRate:               cfg.EntrySaveRate,
@@ -676,7 +703,7 @@ func main() {
 			adminEvents: adminEventsHub.Close,
 			api:         app.ShutdownWithContext,
 			site:        siteApp.ShutdownWithContext,
-			counts:      []stopFunc{stopSignedBots, stopCacheHits},
+			counts:      []stopFunc{stopSignedBots, stopCacheHits, stopNetworkAccessCounts},
 			jobs:        jobs.Stop,
 			heartbeat:   stopHeartbeat,
 			storage: func() {

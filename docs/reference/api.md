@@ -155,7 +155,8 @@ password reset and revoke invites, but the routes that give someone an account o
 reactivating a user. It can change [custom roles](#custom-roles), but not add a capability to one that
 the token does not have itself. A scoped or OAuth token with `settings:manage` can read the session, two-step
 verification, password and single sign-on policies, but gets `403` when it changes one.
-Tokens without `scopes` keep the owner's full role.
+The allowed-network routes refuse scoped and OAuth tokens even for reads. Tokens without
+`scopes` keep the owner's full role.
 
 ### Custom roles
 
@@ -193,6 +194,26 @@ Someone whose role has `entries:edit_own` but no `entries:publish_own` edits and
 drafts among their own entries, as a contributor does. With `entries:edit_any` they edit everyone's entries, published ones
 included. `entries:edit_any` also lets someone approve another person's entry when it has no assigned
 reviewer.
+
+## Allowed networks
+
+The allowed-network rule controls which client addresses may reach sign-in and administration. It applies to every route under `/api/v1/admin`, to `/mcp`, and to `/oauth/authorize` and `/oauth/token` before credentials are read. `POST /api/v1/admin/integrations/email/webhooks/{provider}` is the one exception, because the mail provider cannot sign in through an office network. Health, readiness, the public API, the internal comment-form routes, the two OAuth discovery documents and the OpenAPI document are outside the covered paths.
+
+The rule has mode `off`, `watch` or `on` and at most 100 networks. A network has an `id`, a `name` of 1 to 80 characters without control characters, a masked CIDR `range`, and `use` `all` or `tokens`. One address is written without a prefix and stored as `/32` or `/128`; IPv4-mapped IPv6 addresses are stored as IPv4. IPv4 ranges wider than `/8`, IPv6 ranges wider than `/16`, zones, duplicate ids or ranges, and ranges overlapping `TRUSTED_PROXIES` are refused with `422`. An `all` network admits browser sessions and bearer tokens. A `tokens` network admits only a request with an `Authorization: Bearer` header; a session cookie on the same request does not count. It also admits the token exchange at `/oauth/token`, which carries its code or refresh token in the body. A trusted proxy's own address is never allowed.
+
+In `watch`, a request that the rule would refuse is allowed and counted. In `on`, it answers `403` with code `network_not_allowed` and the caller's own `address`, with `Cache-Control: no-store`; `/oauth/authorize` answers the same status as a plain HTML page because a browser opens it. The answer is the same whether the session, token or account exists. An open admin event stream closes within a minute after its address stops being allowed. Counts are aggregated per address (an IPv6 address by its `/64`), kind (`sign_in`, `admin`, `token`, `mcp` or `oauth`), valid session or token name when one is already present, and day; rows expire after seven days. Overflow is aggregated as `other`.
+
+The client address is the connecting peer unless that peer is in `TRUSTED_PROXIES`, in which case the rightmost untrusted `X-Forwarded-For` hop is used. A write that turns the rule `on`, or changes it while it is `on`, starts a ten-minute confirmation wait and keeps the former rule. `POST .../confirm` must pass the new rule through an `all` network. Without confirmation, every server follows the former rule after the deadline, and one server writes that back. A second change during the wait keeps the first former rule and starts a new ten minutes. Turning `off` or `watch` needs no confirmation.
+
+Turning `on` answers `422` with code `would_lock_out` when the caller's address belongs to no `all` network in the new list. Saving `on` or `watch` with `X-Forwarded-For` or `Forwarded` from a peer outside `TRUSTED_PROXIES` answers `422` with code `proxy_not_trusted` and the peer in `proxy`. `ADMIN_NETWORK_ACCESS=off` leaves the stored rule editable but unapplied; the read answers `source: "environment"` and `applied: false`.
+
+| Route | Access | Behavior |
+| --- | --- | --- |
+| `GET /api/v1/admin/security/network-access` | administrator; not a scoped token | Read `{mode, networks, version, confirm_by, address, network, source, applied}`. Each network has `{id, name, range, use, last_used_at}`. `proxy` is present only in the `proxy_not_trusted` case. Needs `settings:manage` |
+| `PUT /api/v1/admin/security/network-access` | administrator in a browser session | Replace the rule with `{mode, networks, version}`. `version` is required once a row exists; a missing or old one answers `409`. A browser session needs a fresh second-step proof. Needs `settings:manage` |
+| `POST /api/v1/admin/security/network-access/confirm` | administrator in a browser session | End the confirmation wait with `{"version":"..."}`. A browser session needs a fresh second-step proof. Needs `settings:manage` |
+| `POST /api/v1/admin/security/network-access/check` | administrator; not a scoped token | Check one address with `{"address":"192.0.2.10"}`; answers `{allowed_for_people, allowed_for_tokens, network}`. Needs `settings:manage` |
+| `GET /api/v1/admin/security/network-access/blocked` | administrator; not a scoped token | List the aggregated attempts newest first as `{address, kind, subject, day, count, blocked_count, last_at}`, with `limit` (default 50, at most 100) and `offset`. Needs `settings:manage` |
 
 ## Agent sign-in with OAuth
 

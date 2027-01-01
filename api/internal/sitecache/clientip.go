@@ -5,6 +5,7 @@ import (
 	"net/netip"
 
 	"github.com/gofiber/fiber/v3"
+	"gocms/api/internal/netaccess"
 )
 
 // ClientKey is the front door's rate-limit key for a client, for other apps
@@ -36,3 +37,13 @@ func clientKey(ip string) string {
 
 // ParseTrustedProxies parses TRUSTED_PROXIES CIDRs for ClientKey.
 func ParseTrustedProxies(values []string) ([]*net.IPNet, error) { return parseTrustedProxies(values) }
+
+// CheckNetwork applies rule to address, the ClientIP of a request. A trusted
+// proxy's own address is never allowed: it stands for a caller whose address
+// the proxy didn't pass on.
+func CheckNetwork(address string, trusted []*net.IPNet, bearer bool, rule netaccess.Rule) netaccess.Decision {
+	if ip := net.ParseIP(address); ip == nil || trustedProxyIP(ip, trusted) {
+		return netaccess.Decision{}
+	}
+	return netaccess.Check(address, bearer, rule)
+}
