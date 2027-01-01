@@ -172,7 +172,7 @@ func setup(cfg Config, stdout io.Writer) (func(context.Context) error, *Monitor,
 
 func configuredInstanceID() string {
 	environment, err := resource.New(context.Background(), resource.WithFromEnv())
-	if err != nil {
+	if err != nil && !errors.Is(err, resource.ErrPartialResource) {
 		return ""
 	}
 	for _, attr := range environment.Attributes() {

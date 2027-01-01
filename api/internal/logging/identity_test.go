@@ -150,7 +150,7 @@ func TestOperatorInstanceIDWinsForLogsAndMetrics(t *testing.T) {
 	collector := httptest.NewServer(http.HandlerFunc(recorder.serve))
 	defer collector.Close()
 	var stdout bytes.Buffer
-	shutdown, _ := identitySetup(t, collector.URL, "service.instance.id=web-1,deployment.environment=production", &stdout)
+	shutdown, _ := identitySetup(t, collector.URL, "broken,service.instance.id=web-1,deployment.environment=production", &stdout)
 
 	emitIdentitySignals(t)
 	if err := shutdown(context.Background()); err != nil {
@@ -172,7 +172,7 @@ func TestUnreadableResourceAttributesFallBackToARandomInstanceID(t *testing.T) {
 		attribute string
 	}{
 		{"empty", "service.instance.id="},
-		{"unreadable", "broken,service.instance.id=web-1"},
+		{"unreadable", "service.instance.id"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			id := instanceIDFromOneSetup(t, tc.attribute)
