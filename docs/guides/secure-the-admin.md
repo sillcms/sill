@@ -1,0 +1,124 @@
+# Secure sign-in and the admin
+
+This guide helps an administrator decide who can reach the admin and how people sign in. It starts with settings for every site. Then it shows how to open the admin only from your company's network.
+
+## Settings for every site
+
+1. **Serve the admin over HTTPS only.** [Docker](deploy-docker.md#put-tls-in-front) and [One container](one-container.md) show a proxy that does this.
+2. **Require two-step sign-in for administrators**, or for everyone. Choose the roles under **Two-step verification** on the **Security** page, and give people [days to set it up](admin.md#give-people-time).
+3. **Prefer passkeys.** A passkey works only on the site it was made for, so a fake sign-in page can't use it. It needs `PASSKEYS_ENABLED`; see [Configuration](../reference/configuration.md).
+4. **Keep at least two administrators**, each with their own second step. One can then [help the other](admin.md#help-someone-who-lost-their-device) after a lost phone.
+5. **Give each person the smallest role that fits their work**, and each program its own API token.
+6. **Remove access when someone leaves.** Deactivate the account in Sill as well as at your single sign-on provider: Sill doesn't ask the provider again while a session is open.
+7. **Revoke API tokens nobody uses.** The **API tokens** page shows when each one was last used. [`TOKEN_MAX_LIFETIME`](../reference/configuration.md) sets a limit for all of them.
+8. **Shorten the sessions** on the **Security** page if people use shared computers, and turn off **Allow people to stay signed in**.
+9. **Look at Login history** from time to time. It lists each attempt on your account with its address. Administrators see changes by everyone in the [audit log](admin.md#read-the-audit-log).
+
+## Choose who can reach the admin
+
+A network rule is an extra lock. Keep the settings above also when the admin is private: someone inside the network can still have a stolen password.
+
+| Your situation | Choose |
+| --- | --- |
+| People work from anywhere, and there is no VPN | A public admin with two-step sign-in for everyone |
+| The company has a VPN with a fixed internet address | [Allow only that address](#allow-only-your-companys-addresses) at the proxy |
+| The server and your people are in one private network | [No public address for the admin](#give-the-admin-no-public-address) |
+| The company uses a sign-in gateway | [Put the gateway in front](#put-a-company-gateway-in-front) |
+
+## Know what has to stay open
+
+Limit only the admin's address, the one in `ADMIN_URL`. These keep working for everyone, because visitors use the site's address:
+
+- the public site and its media
+- the public API and search
+- the visitor comment form
+- shared preview links
+
+These use the admin's address, so they need the network too:
+
+- links in invitation and password mails: people open them while connected to the VPN
+- API tokens: a build server or script outside the network is refused, so add its address
+- single sign-on: the provider sends the person's own browser back to the admin, so it works for people inside. The provider itself doesn't need access. Sill still has to reach the provider
+
+Leave one address open if Resend or Mailgun [reports returned mail](email.md#learn-of-returned-mail) to Sill: the paths under `/api/v1/admin/integrations/email/webhooks/`. Sill accepts a report there only with the provider's valid signature.
+
+The [MCP endpoint](mcp.md) belongs on a private address in every setup. Connecting an app over OAuth also uses `/oauth/authorize` and `/oauth/token` on the site's address. A rule on the admin's address doesn't cover those two.
+
+## Allow only your company's addresses
+
+Ask your network team for the address your VPN uses **on the internet**, often called the egress or exit address. Ask for the IPv6 range too.
+
+- **It must be fixed and belong to your company.** Many VPN services share one address between customers; allowing it lets in those customers as well.
+- **It is not your computer's own address.** Addresses that start with `10.` or `192.168.`, and `172.16.` to `172.31.`, exist only inside a network. Use them only when the server is in that network too.
+- **Be careful with addresses from `100.64.` to `100.127.`** This range, `100.64.0.0/10`, is [shared by internet providers](https://www.rfc-editor.org/rfc/rfc6598.html) for their own networks, so it doesn't identify a company. [Tailscale gives devices addresses from it](https://tailscale.com/docs/concepts/tailscale-ip-addresses) too. Allow it only when nothing but your tailnet can reach the admin's port.
+- **All admin traffic must go through the VPN.** With a split tunnel, a person's browser may reach the admin from their home address and be refused.
+- **Home and mobile addresses change**, so they make a poor list.
+
+With Caddy as the proxy, replace the admin's block with this one. The addresses are examples:
+
+```caddyfile title="Caddyfile"
+admin.example.com {
+	@outside {
+		not remote_ip 203.0.113.0/28 2001:db8:42::/48
+		not path /api/v1/admin/integrations/email/webhooks/*
+	}
+	respond @outside "Connect to the company VPN." 403
+	reverse_proxy 127.0.0.1:8090
+}
+```
+
+Remove the `not path` line if no mail provider reports to Sill. Port `8090` is the admin of the one-container setup; use your own admin's port.
+
+[`remote_ip`](https://caddyserver.com/docs/caddyfile/matchers#remote-ip) compares the address that connects to Caddy. With a CDN or a load balancer in front of Caddy, every request has that service's address. Set the rule at that service, or configure Caddy's trusted proxies and use [`client_ip`](https://caddyserver.com/docs/caddyfile/matchers#client-ip).
+
+Check it from both sides before you rely on it:
+
+```sh
+curl -sS -o /dev/null -w '%{http_code}\n' https://admin.example.com/login
+```
+
+The command prints `200` with the VPN on and `403` with the VPN off. Keep a way to the server that doesn't depend on the admin, such as SSH or your host's console, so that you can correct the list when an address changes.
+
+## Give the admin no public address
+
+Nobody outside can try to sign in when the admin has no address on the internet. Both container setups already bind the admin's port to the server itself, `127.0.0.1`. Leave it there, and don't add the admin's name to the public proxy.
+
+People reach it in one of these ways:
+
+- **Your own VPN or private network:** a proxy on the server listens only on the private address and sends the admin's name to the port.
+- **Tailscale:** [`tailscale serve --bg 8090`](https://tailscale.com/docs/reference/tailscale-cli/serve) on the server gives the admin an HTTPS address that only devices in your tailnet can open. With `--bg` it keeps running in the background and comes back after a restart of the server. Tailscale Funnel is the opposite: it opens a service to the internet. Don't use it for the admin.
+- **SSH**, for one or two administrators: see [Railway](deploy-railway.md#access-the-admin-api) for an example.
+
+Set `ADMIN_URL` to the address people open, with `https://`, because the links in mails use it. For passkeys, set `WEBAUTHN_ORIGINS` to the same address and `WEBAUTHN_RP_ID` to its host name. A passkey made for another name stops working. Mail providers can't send reports to an admin without a public address.
+
+## Put a company gateway in front
+
+A gateway such as [Cloudflare Access](https://developers.cloudflare.com/cloudflare-one/access-controls/applications/http-apps/self-hosted-public-app/) or [Google Identity-Aware Proxy](https://docs.cloud.google.com/iap/docs/concepts-overview) asks people for their company account before a request reaches your server. It can also check the device and the network. People then sign in to Sill as usual: the gateway doesn't sign them in to Sill.
+
+With Cloudflare Access, do it in this order:
+
+1. Create the Access application for the admin's hostname, with a policy for the people who may enter. Cloudflare warns that a published application without one is open to anyone on the internet.
+2. Connect the server with [Cloudflare Tunnel](https://developers.cloudflare.com/cloudflare-one/networks/connectors/cloudflare-tunnel/). The tunnel connects outwards, so the server needs no open port for the admin.
+3. If a mail provider reports to Sill, add `/api/v1/admin/integrations/email/webhooks/*` under **Public path overrides** in the application.
+4. Close every other way to the admin. Sill doesn't check the gateway's pass, so someone who reaches the server directly goes around the gateway.
+
+The gateway also stops programs that send only a Sill API token, wherever they run. With Cloudflare Access, add a [policy with the action **Service Auth**](https://developers.cloudflare.com/cloudflare-one/access-controls/policies/common-policies/) for a [service token](https://developers.cloudflare.com/cloudflare-one/access-controls/service-credentials/service-tokens/). The program then sends the headers `CF-Access-Client-Id` and `CF-Access-Client-Secret` beside its Sill token.
+
+## Check that Sill sees people's own addresses
+
+Sign-in limits, **Login history** and the session list use the address Sill sees. Behind a proxy that is the proxy's address, until you name the proxy in `TRUSTED_PROXIES`.
+
+1. Sign in, and open **Login history** in the account menu.
+2. Compare the newest address with the one your network team gave you.
+3. If it is the proxy's address, such as `172.18.0.1`, set `TRUSTED_PROXIES` to that single address, for example `172.18.0.1/32`, and restart Sill. See [Docker](deploy-docker.md#put-tls-in-front) or [One container](one-container.md).
+
+Never trust a whole network in `TRUSTED_PROXIES`. Every computer in it could then tell Sill any address it likes.
+
+## When someone can't get in
+
+| What they see | Cause | What to do |
+| --- | --- | --- |
+| The proxy's `403` text | Their address isn't in the list | Connect to the VPN. If it is on, compare its exit address with the list |
+| The gateway's sign-in page again and again | The gateway's policy doesn't include them | Change the policy at the gateway |
+| Sill's sign-in page refuses them | The network is fine; the account isn't | See [Help someone who lost their device](admin.md#help-someone-who-lost-their-device) |
+| The admin opens, but passkeys fail | The address they opened isn't in `WEBAUTHN_ORIGINS` | Correct it and restart Sill |

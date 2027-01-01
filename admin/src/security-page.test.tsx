@@ -129,3 +129,10 @@ test('the security page keeps the main-provider rules while no provider is confi
   expect(html).toContain('Connect existing accounts by verified email');
   expect(html).toContain('>Save</button>');
 });
+
+test('the page links to the guide for secure sign-in on the docs site, for administrators only', async () => {
+  const link =
+    '<a href="https://sill-docs-4am.pages.dev/guides/secure-the-admin/" target="_blank" rel="noreferrer">Guide: secure sign-in';
+  expect(await renderPage({})).toContain(link);
+  expect(await renderPage({}, capabilitiesFor('editor'))).not.toContain('Guide: secure sign-in');
+});

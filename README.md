@@ -153,6 +153,7 @@ The API listener answers two probes. `GET /healthz` only proves the process is a
 | [Public API](docs/reference/public-api.md) | The read API the site and other clients use |
 | [Configuration](docs/reference/configuration.md) | Environment variables |
 | [Admin app](docs/guides/admin.md) | Return path after sign-in, route errors, reload after a deploy, viewing as another user |
+| [Secure sign-in and the admin](docs/guides/secure-the-admin.md) | What to turn on for sign-in, and how to keep the admin behind a VPN or a company gateway |
 | [Entries list](docs/guides/entries.md) | Columns, saved views, sharing, the default view and Markdown files |
 | [Themes](docs/guides/themes.md) | Choosing a theme and its options, the preview, and declaring options in a theme |
 | [Define a content type](docs/guides/content-types.md) | Content types and fields declared in Go, and the manifest clients read |

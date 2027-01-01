@@ -198,7 +198,7 @@ A query with a high mean is slow by itself; one with many calls and a low mean i
 
 ### Observability tools
 
-[Send logs and metrics to a monitoring service](monitoring-services.md) has the steps for Grafana Cloud, groundcover, Datadog, Splunk and an OpenTelemetry Collector.
+[Observability tools](monitoring-services.md) has the steps for Grafana Cloud, groundcover, Datadog, Splunk, Better Stack and an OpenTelemetry Collector, with a ready Grafana dashboard and alerts.
 
 An agent that reads container output, such as groundcover's sensor, the Datadog agent or Docker's `splunk` logging driver, needs no change in Sill: the logs are JSON on stdout. It gets no metrics that way.
 
