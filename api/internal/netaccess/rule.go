@@ -1,12 +1,16 @@
 package netaccess
 
-import "net/netip"
+import (
+	"net/netip"
+	"time"
+)
 
 type Network struct {
-	ID    string       `json:"id"`
-	Name  string       `json:"name"`
-	Range netip.Prefix `json:"range"`
-	Use   string       `json:"use"`
+	LastUsedAt *time.Time   `json:"last_used_at"`
+	ID         string       `json:"id"`
+	Name       string       `json:"name"`
+	Range      netip.Prefix `json:"range"`
+	Use        string       `json:"use"`
 }
 
 type Rule struct {

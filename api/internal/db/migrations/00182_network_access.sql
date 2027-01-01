@@ -12,5 +12,20 @@ CREATE TABLE IF NOT EXISTS network_access (
 );
 CREATE INDEX IF NOT EXISTS network_access_updated_by ON network_access (updated_by);
 
+CREATE TABLE IF NOT EXISTS network_access_attempts (
+    settings_id boolean NOT NULL DEFAULT true REFERENCES network_access(id) ON DELETE CASCADE,
+    address text NOT NULL,
+    kind text NOT NULL,
+    subject text NOT NULL DEFAULT '',
+    day date NOT NULL,
+    count bigint NOT NULL,
+    blocked_count bigint NOT NULL,
+    last_at timestamptz NOT NULL,
+    PRIMARY KEY (address, kind, subject, day)
+);
+CREATE INDEX IF NOT EXISTS network_access_attempts_settings ON network_access_attempts (settings_id);
+CREATE INDEX IF NOT EXISTS network_access_attempts_last_at ON network_access_attempts (last_at);
+
 -- +goose Down
+DROP TABLE IF EXISTS network_access_attempts;
 DROP TABLE IF EXISTS network_access;
