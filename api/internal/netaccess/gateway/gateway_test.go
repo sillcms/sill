@@ -469,3 +469,49 @@ func TestParallelRequestsShareOneKeyFetch(t *testing.T) {
 		t.Fatalf("fetches = %d, want 1 shared fetch", got)
 	}
 }
+
+func TestVerifierRefreshesHourlyWithoutMakingAKnownKeyWait(t *testing.T) {
+	start := time.Date(2027, 1, 1, 12, 0, 0, 0, time.UTC)
+	clock := newMutableClock(start)
+	keys := newPassKeys(t)
+	verifier := gateway.NewVerifier(func(gateway.Settings) string { return keys.server.URL }, keys.server.Client(), clock.now)
+	defer verifier.Close()
+	settings := cloudflareTestSettings()
+	oldPass := signPass(t, keys.rsa, "current", jose.RS256, cloudflareClaims(start))
+	if result := verifier.Check(t.Context(), settings, []string{oldPass}); !result.Passed {
+		t.Fatalf("initial pass = %+v", result)
+	}
+
+	nextRSA := mustRSAKey(t)
+	nextEC := mustECDSAKey(t)
+	keys.setKeys(nextRSA, nextEC, "current")
+	second := make(chan struct{})
+	keys.server.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		keys.fetches.Add(1)
+		<-second
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write(keys.keyset.Load().([]byte))
+	})
+	clock.add(time.Hour + time.Second)
+	started := time.Now()
+	result := verifier.Check(t.Context(), settings, []string{oldPass})
+	if !result.Passed {
+		t.Fatalf("known key during the hourly read = %+v", result)
+	}
+	if elapsed := time.Since(started); elapsed > 500*time.Millisecond {
+		close(second)
+		t.Fatalf("a request with a known key waited %s for the hourly read", elapsed)
+	}
+	close(second)
+	deadline := time.Now().Add(2 * time.Second)
+	for keys.fetches.Load() != 2 && time.Now().Before(deadline) {
+		time.Sleep(time.Millisecond)
+	}
+	if got := keys.fetches.Load(); got != 2 {
+		t.Fatalf("fetches after one hour = %d, want the hourly read", got)
+	}
+	newPass := signPass(t, nextRSA, "current", jose.RS256, cloudflareClaims(start))
+	if result := verifier.Check(t.Context(), settings, []string{newPass}); !result.Passed {
+		t.Fatalf("pass with the key read hourly = %+v", result)
+	}
+}
