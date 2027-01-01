@@ -31,6 +31,10 @@ const adminCSP = "default-src 'none'; script-src 'self'; style-src 'self' 'unsaf
 // can shorten it.
 var mediaAnswerTimeout = 30 * time.Second
 
+// mediaDialTimeout is how long connecting to the site's front door may take.
+// A variable so that tests can shorten it.
+var mediaDialTimeout = 5 * time.Second
+
 // mediaRequestHeaders are all the front door needs to answer for a file. The
 // session and headers that start other work there, such as a bot signature,
 // stay out.
@@ -73,7 +77,7 @@ func NewHandler(cfg Config) http.Handler {
 		siteTarget = &url.URL{}
 	}
 	mediaProxy := &httputil.ReverseProxy{
-		Transport: &http.Transport{ResponseHeaderTimeout: mediaAnswerTimeout, IdleConnTimeout: 90 * time.Second, DisableCompression: true},
+		Transport: &http.Transport{DialContext: (&net.Dialer{Timeout: mediaDialTimeout}).DialContext, ResponseHeaderTimeout: mediaAnswerTimeout, IdleConnTimeout: 90 * time.Second, DisableCompression: true},
 		Rewrite: func(r *httputil.ProxyRequest) {
 			r.SetURL(siteTarget)
 			r.Out.Body = http.NoBody
