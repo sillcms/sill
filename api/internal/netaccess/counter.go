@@ -126,10 +126,11 @@ func (c *Counter) Flush(ctx context.Context) error {
 			), ranked AS (
 				SELECT *, sum(CASE WHEN present OR address = 'other' THEN 0 ELSE 1 END) OVER (PARTITION BY (subject <> '') ORDER BY address,kind,subject,day) AS new_number FROM marked
 			), placed AS (
-				SELECT r.*, present OR address = 'other' OR new_number <= least(
-					CASE WHEN subject = '' THEN 8999 ELSE 1000 END -
-					(SELECT count(*) FROM network_access_attempts a WHERE a.address <> 'other' AND (a.subject <> '') = (r.subject <> '')),
-					9999-(SELECT count(*) FROM network_access_attempts WHERE address <> 'other')) AS fits FROM ranked r
+				SELECT *, present OR address = 'other' OR new_number <= least(
+					CASE WHEN subject = ''
+						THEN 8999-(SELECT count(*) FROM network_access_attempts WHERE address <> 'other' AND subject = '')
+						ELSE 1000-(SELECT count(*) FROM network_access_attempts WHERE address <> 'other' AND subject <> '') END,
+					9999-(SELECT count(*) FROM network_access_attempts WHERE address <> 'other')) AS fits FROM ranked
 			), grouped AS (
 				SELECT CASE WHEN fits THEN address ELSE 'other' END AS address,
 				CASE WHEN fits THEN kind ELSE 'other' END AS kind,

@@ -78,3 +78,24 @@ func TestCounterSeparatesStoredBudgets(t *testing.T) {
 		t.Fatalf("unnamed/named/other/total = %d/%d/%d/%d, want 8999/1000/111/10110", unnamed, named, other, total)
 	}
 }
+
+func TestCounterFlushesQuicklyIntoAFullTable(t *testing.T) {
+	pool := testdb.Open(t)
+	if _, err := netaccess.NewStore(pool, nil).Save(t.Context(), "watch", nil, uuid.Nil, uuid.Nil, "192.0.2.1", nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(t.Context(), `INSERT INTO network_access_attempts(address,kind,subject,day,count,blocked_count,last_at)
+ SELECT 'stored-' || i, 'admin', CASE WHEN i <= 8999 THEN '' ELSE 'Builder' END, current_date, 1, 1, now() FROM generate_series(1,9999) i`); err != nil {
+		t.Fatal(err)
+	}
+	c := netaccess.NewCounter(pool)
+	for i := range 899 {
+		c.Record(netaccess.Attempt{Address: fmt.Sprintf("2001:db8:0:%x::1", i), Kind: "admin", At: time.Now().UTC(), Blocked: true})
+	}
+	// Counting the table once takes milliseconds, counting it for every attempt seconds.
+	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+	defer cancel()
+	if err := c.Flush(ctx); err != nil {
+		t.Fatalf("flush into a full table: %v", err)
+	}
+}
