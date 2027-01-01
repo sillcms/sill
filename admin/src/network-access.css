@@ -165,6 +165,18 @@
   margin: var(--sp-8) 0 0;
 }
 
+/* Stays on the page for screen readers, without the gap of an empty row. */
+.net-answers:empty {
+  position: absolute;
+}
+
+@media (min-width: 640px) {
+  .net-when {
+    flex: 0 0 160px;
+    text-align: end;
+  }
+}
+
 @media (max-width: 639px) {
   .net-networks > li {
     display: grid;

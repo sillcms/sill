@@ -394,7 +394,7 @@ function CheckAddress({ networks }: { networks: NetworkAccessNetwork[] }) {
         </Field>
         <Button type="submit" busy={check.isPending}>Check</Button>
       </div>
-      <div role="status">
+      <div role="status" className="net-answers">
         {check.data && check.variables && <CheckAnswer address={check.variables} answer={check.data} name={networks.find((n) => n.id === check.data.network)?.name ?? ''} />}
         {check.error && !shownElsewhere(check.error) && <p className="pg-alert">{errorText(check.error)}</p>}
       </div>
@@ -434,7 +434,7 @@ function Attempts({ mode }: { mode: NetworkMode }) {
                   {attemptText(row)}
                   {mode === 'on' && row.blocked_count === 0 && <span className="pg-note">Let in: it was watch only then</span>}
                 </span>
-                <span className="pg-note">{formatDateTime(row.last_at)}</span>
+                <span className="pg-note net-when">{formatDateTime(row.last_at)}</span>
               </li>
             ))}
           </ul>
