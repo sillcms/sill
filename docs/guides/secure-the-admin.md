@@ -79,6 +79,91 @@ curl -sS -o /dev/null -w '%{http_code}\n' https://admin.example.com/login
 
 The command prints `200` with the VPN on and `403` with the VPN off. Keep a way to the server that doesn't depend on the admin, such as SSH or your host's console, so that you can correct the list when an address changes.
 
+## Keep the allowed networks in code
+
+Keep the rule in the server's configuration when it should be reviewed with the rest of the infrastructure or shared by several installations. The configured rule replaces the rule stored in the admin when the server starts. The stored rule is not changed and applies again when the configuration is removed and the server restarts.
+
+Write the rule as YAML, or as JSON with the same keys:
+
+```yaml title="network-access.yaml"
+version: 1
+mode: on
+networks:
+  - name: Office VPN
+    range: 203.0.113.0/28
+  - name: Office VPN, IPv6
+    range: 2001:db8:42::/48
+  - name: Build server
+    range: 198.51.100.4
+    use: tokens
+```
+
+The ranges are documentation examples; replace them with your own. `use: tokens` admits only requests with a bearer token, such as a build server. Without `use`, a network admits people and tokens. The server checks the file when it starts and refuses to start on an unknown key, a duplicate key, a wrong value or a range that overlaps `TRUSTED_PROXIES`. [Allowed networks in configuration](../reference/configuration.md#allowed-networks-in-configuration) has the exact format.
+
+For the Docker setup, put `network-access.yaml` beside `docker-compose.yml` and mount it read-only in the `api` service. A `compose.override.yaml` can do that:
+
+```yaml title="compose.override.yaml"
+services:
+  api:
+    volumes:
+      - ./network-access.yaml:/run/network-access.yaml:ro
+```
+
+Set the path in `.env`:
+
+```dotenv title=".env"
+ADMIN_NETWORK_ACCESS_FILE=/run/network-access.yaml
+```
+
+When the host cannot add a file, set `ADMIN_NETWORK_ACCESS` to the same document instead. In a Compose override the variable can hold several lines:
+
+```yaml title="compose.override.yaml"
+services:
+  api:
+    environment:
+      ADMIN_NETWORK_ACCESS: |
+        version: 1
+        mode: on
+        networks:
+          - name: Office VPN
+            range: 203.0.113.0/28
+```
+
+Use the file or the variable, not both. The server reads either one only when it starts, so restart it after every change; with Compose that is `docker compose restart api`. The API read then reports source `configuration`, saving through the API answers `409`, and checking an address and reading blocked attempts still work.
+
+Terraform can produce the document without a Sill provider. This example needs no provider at all:
+
+```hcl title="main.tf"
+variable "office_ranges" {
+  type    = map(string)
+  default = { "Office VPN" = "203.0.113.0/28", "Office VPN, IPv6" = "2001:db8:42::/48" }
+}
+locals {
+  network_access = {
+    version = 1
+    mode    = "on"
+    networks = concat(
+      [for name, range in var.office_ranges : { name = name, range = range }],
+      [{ name = "Build server", range = "198.51.100.4", use = "tokens" }],
+    )
+  }
+}
+output "json" { value = jsonencode(local.network_access) }
+output "yaml" { value = yamlencode(local.network_access) }
+```
+
+Write its YAML output to the file the container mounts:
+
+```sh
+terraform init
+terraform apply
+terraform output -raw yaml > network-access.yaml
+```
+
+`terraform output -raw json` is accepted too. How the output reaches the host depends on the host: write it in a deployment step, or read it there and set `ADMIN_NETWORK_ACCESS`.
+
+If a wrong file stops the server or locks everyone out, set `ADMIN_NETWORK_ACCESS=off` and restart. That value wins even when `ADMIN_NETWORK_ACCESS_FILE` is still set, so the broken file is not read; it also turns every network rule off while `off` is set. Correct or remove the configuration, remove `off`, and restart again.
+
 ## Give the admin no public address
 
 Nobody outside can try to sign in when the admin has no address on the internet. Both container setups already bind the admin's port to the server itself, `127.0.0.1`. Leave it there, and don't add the admin's name to the public proxy.

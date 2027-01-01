@@ -207,11 +207,13 @@ The client address is the connecting peer unless that peer is in `TRUSTED_PROXIE
 
 Turning `on` answers `422` with code `would_lock_out` when the caller's address belongs to no `all` network in the new list. Saving `on` or `watch` with `X-Forwarded-For` or `Forwarded` from a peer outside `TRUSTED_PROXIES` answers `422` with code `proxy_not_trusted` and the peer in `proxy`. `ADMIN_NETWORK_ACCESS=off` leaves the stored rule editable but unapplied; the read answers `source: "environment"` and `applied: false`.
 
+A rule in `ADMIN_NETWORK_ACCESS` or `ADMIN_NETWORK_ACCESS_FILE` replaces the stored rule until the server restarts. The read then answers `source: "configuration"` with the configured rule, and each configured network's `last_used_at` is null. There is no confirmation wait for it. `PUT` and `POST confirm` answer `409` with code `network_access_configured`; change the server configuration and restart it instead. Check uses the configured rule, blocked attempts are still counted, and the stored rule is left unchanged for use after the configuration is removed.
+
 | Route | Access | Behavior |
 | --- | --- | --- |
 | `GET /api/v1/admin/security/network-access` | administrator; not a scoped token | Read `{mode, networks, version, confirm_by, address, network, source, applied}`. Each network has `{id, name, range, use, last_used_at}`. `proxy` is present only in the `proxy_not_trusted` case. Needs `settings:manage` |
-| `PUT /api/v1/admin/security/network-access` | administrator in a browser session | Replace the rule with `{mode, networks, version}`. `version` is required once a row exists; a missing or old one answers `409`. A browser session needs a fresh second-step proof. Needs `settings:manage` |
-| `POST /api/v1/admin/security/network-access/confirm` | administrator in a browser session | End the confirmation wait with `{"version":"..."}`. A browser session needs a fresh second-step proof. Needs `settings:manage` |
+| `PUT /api/v1/admin/security/network-access` | administrator in a browser session | Replace the rule with `{mode, networks, version}`. `version` is required once a row exists; a missing or old one answers `409`. A configured rule instead answers `409` with `network_access_configured`. A browser session needs a fresh second-step proof. Needs `settings:manage` |
+| `POST /api/v1/admin/security/network-access/confirm` | administrator in a browser session | End the confirmation wait with `{"version":"..."}`. A configured rule answers `409` with `network_access_configured`. A browser session needs a fresh second-step proof. Needs `settings:manage` |
 | `POST /api/v1/admin/security/network-access/check` | administrator; not a scoped token | Check one address with `{"address":"192.0.2.10"}`; answers `{allowed_for_people, allowed_for_tokens, network}`. Needs `settings:manage` |
 | `GET /api/v1/admin/security/network-access/blocked` | administrator; not a scoped token | List the aggregated attempts newest first as `{address, kind, subject, day, count, blocked_count, last_at}`, with `limit` (default 50, at most 100) and `offset`. Needs `settings:manage` |
 

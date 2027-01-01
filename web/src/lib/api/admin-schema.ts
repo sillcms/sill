@@ -5107,12 +5107,12 @@ export interface paths {
         };
         /**
          * Read the allowed-network rule
-         * @description Reads the stored rule, the caller's address as the server sees it, and the network it belongs to. When ADMIN_NETWORK_ACCESS=off the stored rule is returned with source environment and applied false. A scoped token is refused. Needs settings:manage.
+         * @description Reads the rule that applies, the caller's address as the server sees it, and the network it belongs to. A rule from ADMIN_NETWORK_ACCESS or ADMIN_NETWORK_ACCESS_FILE has source configuration, and its networks have last_used_at null. When ADMIN_NETWORK_ACCESS=off the stored rule is returned with source environment and applied false. A scoped token is refused. Needs settings:manage.
          */
         get: operations["getNetworkAccess"];
         /**
          * Replace the allowed-network rule
-         * @description Replaces mode and networks. version is required once a rule row exists and must be the shown version: a missing or old one is 409. Turning on, or changing the rule while it is on, starts a ten-minute confirmation wait; POST confirm ends it, otherwise the former rule returns. off and watch need no confirmation. Turning on is 422 with would_lock_out when the caller's own address is in no all network. on and watch are 422 with proxy_not_trusted when forwarding headers come from a peer outside TRUSTED_PROXIES. A network overlapping a trusted proxy is refused. API tokens are refused, and the browser session needs a fresh second-step proof. Needs settings:manage.
+         * @description Replaces mode and networks. version is required once a rule row exists and must be the shown version: a missing or old one is 409. When the rule comes from ADMIN_NETWORK_ACCESS or ADMIN_NETWORK_ACCESS_FILE, the answer is 409 with network_access_configured; change that configuration and restart the server. Turning on, or changing the rule while it is on, starts a ten-minute confirmation wait; POST confirm ends it, otherwise the former rule returns. off and watch need no confirmation. Turning on is 422 with would_lock_out when the caller's own address is in no all network. on and watch are 422 with proxy_not_trusted when forwarding headers come from a peer outside TRUSTED_PROXIES. A network overlapping a trusted proxy is refused. API tokens are refused, and the browser session needs a fresh second-step proof. Needs settings:manage.
          */
         put: operations["putNetworkAccess"];
         post?: never;
@@ -5133,7 +5133,7 @@ export interface paths {
         put?: never;
         /**
          * Confirm a changed allowed-network rule
-         * @description Ends the ten-minute confirmation wait for the shown version. The confirming request must itself pass the new rule through an all network, or the answer is 422 with would_lock_out. API tokens are refused, and the browser session needs a fresh second-step proof. Needs settings:manage.
+         * @description Ends the ten-minute confirmation wait for the shown version. When the rule comes from ADMIN_NETWORK_ACCESS or ADMIN_NETWORK_ACCESS_FILE, the answer is 409 with network_access_configured; change that configuration and restart the server. The confirming request must itself pass the new rule through an all network, or the answer is 422 with would_lock_out. API tokens are refused, and the browser session needs a fresh second-step proof. Needs settings:manage.
          */
         post: operations["confirmNetworkAccess"];
         delete?: never;
@@ -5153,7 +5153,7 @@ export interface paths {
         put?: never;
         /**
          * Check an address against the allowed-network rule
-         * @description Answers whether one literal IP address would be allowed for people and for requests with a bearer token, and which network admits it. A scoped token is refused. Needs settings:manage.
+         * @description Answers whether one literal IP address would be allowed by the rule that applies for people and for requests with a bearer token, and which network admits it. A scoped token is refused. Needs settings:manage.
          */
         post: operations["checkNetworkAccess"];
         delete?: never;
@@ -9000,7 +9000,7 @@ export interface components {
             use: "all" | "tokens";
             /**
              * Format: date-time
-             * @description Last allowed request counted under this network
+             * @description Last allowed request counted under this network; null for a network from the server's configuration
              */
             last_used_at: string | null;
         };
@@ -9032,10 +9032,10 @@ export interface components {
             /** @description The network id the caller's address belongs to, empty when none */
             network: string;
             /**
-             * @description environment when ADMIN_NETWORK_ACCESS=off keeps the stored rule from being applied
+             * @description configuration when ADMIN_NETWORK_ACCESS or ADMIN_NETWORK_ACCESS_FILE supplies the rule; environment when ADMIN_NETWORK_ACCESS=off keeps the stored rule from being applied
              * @enum {string}
              */
-            source: "admin" | "environment";
+            source: "admin" | "configuration" | "environment";
             applied: boolean;
             /** @description The untrusted peer address when forwarding headers came from outside TRUSTED_PROXIES */
             proxy?: string;
