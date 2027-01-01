@@ -1301,8 +1301,10 @@ func (w *Worker) finishRun(ctx context.Context, r startedRun, publishErr error, 
 		if err != nil {
 			return fmt.Errorf("record deploy %d: %w", r.id, err)
 		}
-		if _, err := tx.Exec(ctx, `UPDATE deploys AS older SET payload = older.payload - 'held'
-			WHERE older.id < $1 AND older.payload ? 'held'
+		// A locked row is left for the next upload: deleting a user locks their
+		// earlier runs first, and waiting for it could undo this record.
+		if _, err := tx.Exec(ctx, `UPDATE deploys SET payload = payload - 'held'
+			WHERE id IN (SELECT id FROM deploys WHERE id < $1 AND payload ? 'held' FOR UPDATE SKIP LOCKED)
 			AND EXISTS (SELECT 1 FROM deploys finished WHERE finished.id = $1 AND finished.status = 'succeeded'
 				AND finished.kind IN ('unknown', 'publish', 'republish')
 				AND NOT COALESCE((finished.payload->>'upload_skipped')::boolean, false))`, r.id); err != nil {

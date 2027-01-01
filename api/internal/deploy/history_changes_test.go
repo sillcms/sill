@@ -855,9 +855,52 @@ func TestSuccessfulUploadClearsHeldChangesOfEarlierRuns(t *testing.T) {
 		if payload["changes_count"] != float64(1) || payload["upload_skipped"] != true {
 			t.Fatalf("cleared payload = %#v, want its count and upload_skipped", payload)
 		}
+		if ids, _ := payload["entry_ids"].([]any); len(ids) != 1 || ids[0] != entry.String() {
+			t.Fatalf("cleared payload = %#v, want its entry id", payload)
+		}
 	}
 	if payload := finishedPayload(t, pool, upload); payload["held"] != nil {
 		t.Fatalf("upload payload = %#v, want no held key", payload)
+	}
+}
+
+func TestUploadDoesNotWaitForALockedEarlierRun(t *testing.T) {
+	pool := testPool(t)
+	clearPendingWork(t, pool)
+	ctx := t.Context()
+	actor := createEditor(t, pool, "Holder")
+	worker := NewWorker(pool, Settings{Debounce: time.Millisecond})
+	finish := func(summary string, uploadSkipped bool) int64 {
+		t.Helper()
+		return finishChangeRun(t, pool, worker, "site", Change{Kind: KindPublish, ActorID: &actor.ID, Summary: summary}, nil, &runReport{uploadSkipped: uploadSkipped})
+	}
+	holds := func(id int64) bool {
+		t.Helper()
+		_, ok := finishedPayload(t, pool, id)["held"]
+		return ok
+	}
+	locked := finish("Published 'Locked'", true)
+	free := finish("Published 'Free'", true)
+
+	// Deleting a user locks their earlier runs before the one that is finishing.
+	tx, err := pool.Begin(ctx)
+	if err != nil {
+		t.Fatalf("begin: %v", err)
+	}
+	defer func() { _ = tx.Rollback(context.WithoutCancel(ctx)) }()
+	if _, err := tx.Exec(ctx, `SELECT 1 FROM deploys WHERE id = $1 FOR UPDATE`, locked); err != nil {
+		t.Fatalf("lock the earlier run: %v", err)
+	}
+	finish("Published 'Uploaded'", false)
+	if !holds(locked) || holds(free) {
+		t.Fatalf("held: locked run %v, free run %v; want only the locked run to keep it", holds(locked), holds(free))
+	}
+	if err := tx.Rollback(ctx); err != nil {
+		t.Fatalf("unlock the earlier run: %v", err)
+	}
+	finish("Published 'Next upload'", false)
+	if holds(locked) {
+		t.Fatal("the next upload left the held changes of the run that was locked")
 	}
 }
 
