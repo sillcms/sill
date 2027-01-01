@@ -1303,7 +1303,8 @@ func (w *Worker) finishRun(ctx context.Context, r startedRun, publishErr error, 
 		}
 		if _, err := tx.Exec(ctx, `UPDATE deploys AS older SET payload = older.payload - 'held'
 			WHERE older.id < $1 AND older.payload ? 'held'
-			AND EXISTS (SELECT 1 FROM deploys finished WHERE finished.id = $1 AND finished.status = 'succeeded')`, r.id); err != nil {
+			AND EXISTS (SELECT 1 FROM deploys finished WHERE finished.id = $1 AND finished.status = 'succeeded'
+				AND NOT COALESCE((finished.payload->>'upload_skipped')::boolean, false))`, r.id); err != nil {
 			return fmt.Errorf("clear held deploy changes before %d: %w", r.id, err)
 		}
 		return nil

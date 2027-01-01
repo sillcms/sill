@@ -880,6 +880,25 @@ func TestFailedUploadClearsNoHeldChanges(t *testing.T) {
 	}
 }
 
+func TestSkippedUploadClearsNoHeldChanges(t *testing.T) {
+	pool := testPool(t)
+	clearPendingWork(t, pool)
+	entry := uuid.New()
+	actor := createEditor(t, pool, "Holder")
+	worker := NewWorker(pool, Settings{Debounce: time.Millisecond})
+	change := func(summary string) Change {
+		return Change{Kind: KindPublish, ActorID: &actor.ID, Summary: summary, EntryID: &entry}
+	}
+	first := finishChangeRun(t, pool, worker, "entry:"+entry.String(), change("Published 'First held'"), nil, &runReport{uploadSkipped: true})
+	finishChangeRun(t, pool, worker, "entry:"+entry.String(), change("Published 'Second held'"), nil, &runReport{uploadSkipped: true})
+
+	payload := finishedPayload(t, pool, first)
+	held, _ := payload["held"].([]any)
+	if len(held) != 1 || payload["changes_count"] != float64(1) {
+		t.Fatalf("payload after another skipped upload = %#v, want its held change and count", payload)
+	}
+}
+
 func TestSkippedUploadKeepsItsUpdates(t *testing.T) {
 	pool := testPool(t)
 	ctx := context.Background()
