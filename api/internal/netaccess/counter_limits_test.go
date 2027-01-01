@@ -3,11 +3,12 @@ package netaccess_test
 import (
 	"context"
 	"fmt"
+	"testing"
+	"time"
+
 	"github.com/google/uuid"
 	"gocms/api/internal/netaccess"
 	"gocms/api/internal/testdb"
-	"testing"
-	"time"
 )
 
 func TestCounterReservesNamedAttempts(t *testing.T) {
