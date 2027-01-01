@@ -1,6 +1,7 @@
 package gateway_test
 
 import (
+	"bytes"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
@@ -390,29 +391,31 @@ func TestVerifierKeepsUsableKeysForFailedFetchButOnlyForTwentyFourHours(t *testi
 
 func TestVerifierRefusesRedirectsAndOversizedKeyAnswers(t *testing.T) {
 	for _, tt := range []struct {
-		name    string
-		handler http.HandlerFunc
+		name   string
+		answer func(w http.ResponseWriter, r *http.Request, keys []byte)
 	}{
-		{"redirect", func(w http.ResponseWriter, r *http.Request) {
+		{"redirect", func(w http.ResponseWriter, r *http.Request, keys []byte) {
 			if r.URL.Path == "/keys" {
-				w.Header().Set("Content-Type", "application/json")
-				_, _ = w.Write([]byte(`{"keys":[]}`))
+				_, _ = w.Write(keys)
 				return
 			}
 			http.Redirect(w, r, "/keys", http.StatusFound)
 		}},
-		{"too large", func(w http.ResponseWriter, r *http.Request) {
-			w.WriteHeader(http.StatusOK)
-			_, _ = w.Write(make([]byte, 1<<20+1))
+		{"too large", func(w http.ResponseWriter, _ *http.Request, keys []byte) {
+			_, _ = w.Write(append(keys, bytes.Repeat([]byte(" "), 1<<20)...))
 		}},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			server := httptest.NewTLSServer(tt.handler)
+			keys := newPassKeys(t)
+			server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				raw, _ := keys.keyset.Load().([]byte)
+				tt.answer(w, r, bytes.Clone(raw))
+			}))
 			defer server.Close()
 			now := time.Date(2027, 1, 1, 12, 0, 0, 0, time.UTC)
 			verifier := gateway.NewVerifier(func(gateway.Settings) string { return server.URL }, server.Client(), func() time.Time { return now })
 			defer verifier.Close()
-			pass := signPass(t, mustRSAKey(t), "current", jose.RS256, cloudflareClaims(now))
+			pass := signPass(t, keys.rsa, "current", jose.RS256, cloudflareClaims(now))
 			result := verifier.Check(t.Context(), cloudflareTestSettings(), []string{pass})
 			if result.Passed || result.Reason != "keys_unavailable" {
 				t.Fatalf("result = %+v, want keys_unavailable", result)
@@ -504,10 +507,7 @@ func TestVerifierRefreshesHourlyWithoutMakingAKnownKeyWait(t *testing.T) {
 		t.Fatalf("a request with a known key waited %s for the hourly read", elapsed)
 	}
 	close(second)
-	deadline := time.Now().Add(2 * time.Second)
-	for keys.fetches.Load() != 2 && time.Now().Before(deadline) {
-		time.Sleep(time.Millisecond)
-	}
+	verifier.Close()
 	if got := keys.fetches.Load(); got != 2 {
 		t.Fatalf("fetches after one hour = %d, want the hourly read", got)
 	}
@@ -531,7 +531,11 @@ func TestVerifierKeepsItsKeysWhenTheProviderAnswersWithoutOne(t *testing.T) {
 	if result := verifier.Check(t.Context(), cloudflareTestSettings(), []string{known}); !result.Passed {
 		t.Fatalf("first pass = %+v", result)
 	}
-	for i, answer := range [][]byte{[]byte(`{}`), []byte(`{"keys":[]}`), ecOnly} {
+	nameless, err := json.Marshal(jose.JSONWebKeySet{Keys: []jose.JSONWebKey{{Key: &keys.rsa.PublicKey, Algorithm: string(jose.RS256), Use: "sig"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, answer := range [][]byte{[]byte(`{}`), []byte(`{"keys":[]}`), ecOnly, nameless} {
 		keys.keyset.Store(answer)
 		clock.add(31 * time.Second)
 		unknown := signPass(t, keys.rsa, "unknown", jose.RS256, cloudflareClaims(now))
@@ -544,5 +548,32 @@ func TestVerifierKeepsItsKeysWhenTheProviderAnswersWithoutOne(t *testing.T) {
 		if result := verifier.Check(t.Context(), cloudflareTestSettings(), []string{known}); !result.Passed {
 			t.Fatalf("known key after the answer %s = %+v, want it kept", answer, result)
 		}
+	}
+}
+
+func TestVerifierUsesKeysAnotherRequestJustRead(t *testing.T) {
+	now := time.Date(2027, 1, 1, 12, 0, 0, 0, time.UTC)
+	keys := newPassKeys(t)
+	pass := signPass(t, keys.rsa, "current", jose.RS256, cloudflareClaims(now))
+	var verifier *gateway.Verifier
+	var other sync.Once
+	// The clock is read after a request has looked at the keys and before it asks for a
+	// fetch, so a second request runs exactly there.
+	verifier = gateway.NewVerifier(func(gateway.Settings) string { return keys.server.URL }, keys.server.Client(), func() time.Time {
+		first := false
+		other.Do(func() { first = true })
+		if first {
+			if result := verifier.Check(t.Context(), cloudflareTestSettings(), []string{pass}); !result.Passed {
+				t.Errorf("the other request = %+v", result)
+			}
+		}
+		return now
+	})
+	defer verifier.Close()
+	if result := verifier.Check(t.Context(), cloudflareTestSettings(), []string{pass}); !result.Passed {
+		t.Fatalf("result = %+v, want the keys the other request read", result)
+	}
+	if got := keys.fetches.Load(); got != 1 {
+		t.Fatalf("fetches = %d, want 1", got)
 	}
 }

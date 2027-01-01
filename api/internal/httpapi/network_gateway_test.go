@@ -610,3 +610,54 @@ func TestNetworkAccessGatewaySaveNeedsThePassWhileSwitchedOffHere(t *testing.T) 
 		t.Fatalf("turn the gateway off without a pass = %d %s, want the way back to work", status, out)
 	}
 }
+
+func TestNetworkAccessGatewayMovesToAnotherApplicationThroughWatch(t *testing.T) {
+	verifier, key, now, _ := newGatewayPassVerifier(t)
+	newAudience := strings.Repeat("f", 64)
+	oldPass := signGatewayPass(t, key, now)
+	newPass := signGatewayPassForAudience(t, key, now, newAudience)
+	var store *netaccess.Store
+	var follower *netaccess.Follower
+	app, pool := newApp(t, func(d *httpapi.Deps) {
+		store = netaccess.NewStore(d.Pool, nil)
+		follower = netaccess.NewFollower(store, nil)
+		d.NetworkAccessStore = store
+		d.NetworkAccess = follower
+		d.NetworkGateway = verifier
+		if err := follower.Refresh(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+	})
+	_, _, cookie := passwordUser(t, app, pool, auth.RoleAdministrator)
+	initial := saveTestGatewayRule(t, store, "off", nil, "on")
+	if err := follower.Refresh(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	put := func(version uuid.UUID, mode, audience, pass string) (int, string, uuid.UUID) {
+		t.Helper()
+		body := `{"mode":"off","networks":[],"version":"` + version.String() + `","gateway":{"mode":"` + mode + `","provider":"cloudflare_access","team_domain":"team.cloudflareaccess.com","audience":"` + audience + `"}}`
+		status, out := gatewayCookieCall(t, app, http.MethodPut, "/api/v1/admin/security/network-access", cookie, body, pass)
+		var saved struct {
+			Data netaccess.State `json:"data"`
+		}
+		if status == 200 {
+			if err := json.Unmarshal(out, &saved); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return status, string(out), saved.Data.Version
+	}
+	if status, out, _ := put(initial.Version, "on", newAudience, oldPass); status != 422 || !strings.Contains(out, `"reason":"wrong_audience"`) {
+		t.Fatalf("straight to the new application = %d %s, want wrong_audience", status, out)
+	}
+	status, out, version := put(initial.Version, "watch", testGatewayAudience, oldPass)
+	if status != 200 {
+		t.Fatalf("watch with the old pass = %d %s", status, out)
+	}
+	if status, out, _ = put(version, "on", newAudience, newPass); status != 200 {
+		t.Fatalf("the new application with its pass = %d %s", status, out)
+	}
+	if status, out := gatewayCookieCall(t, app, http.MethodGet, "/api/v1/admin/security/network-access", cookie, "", oldPass); status != 403 {
+		t.Fatalf("old pass after the move = %d %s, want 403", status, out)
+	}
+}

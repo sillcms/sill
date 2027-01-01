@@ -269,6 +269,10 @@ Every program needs a pass as well as its Sill credential. In Cloudflare Access,
 
 A connected app that cannot send the gateway's pass stops working when gateway mode is `on`. This includes MCP clients and OAuth apps whose token exchange goes directly from their server to yours. Test each program in `watch` before turning the gateway on.
 
+### Move to another gateway or application
+
+A pass is valid for one application only, so a gateway that is `on` can't be changed straight to another one: Sill refuses the new application's pass, and the save refuses the old one's. Set the stored gateway to `watch` first, open the admin through the new gateway, and then save the new settings with mode `on`. In `watch` Sill lets requests without a pass through, so keep the allowed networks on or the server's own address closed until the new gateway is `on`.
+
 ### The way back in
 
 If the gateway settings are wrong and nobody can get in, set `ADMIN_NETWORK_ACCESS=off` on every server of the site and restart Sill. When the rule itself is in `ADMIN_NETWORK_ACCESS`, replace the whole document with `off`. The stored or configured rule is not applied while `off` is set. Turn the stored gateway off or correct the document, remove `off`, and restart again. Saving a gateway that is `on` still needs a request through it.

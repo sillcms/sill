@@ -189,7 +189,7 @@ func providerFacts(settings Settings) (jose.SignatureAlgorithm, string, error) {
 func providerKeys(in jose.JSONWebKeySet, provider string) jose.JSONWebKeySet {
 	out := jose.JSONWebKeySet{Keys: make([]jose.JSONWebKey, 0, len(in.Keys))}
 	for _, key := range in.Keys {
-		if !key.Valid() || !key.IsPublic() {
+		if key.KeyID == "" || !key.Valid() || !key.IsPublic() {
 			continue
 		}
 		switch provider {
@@ -261,7 +261,9 @@ func (v *Verifier) keys(ctx context.Context, settings Settings, kid string) (jos
 	}
 	fetch, started, allowed := cache.beginFetch(now)
 	if !allowed {
-		if usable {
+		// Another request may have finished its fetch since the snapshot above.
+		keys, successAt = cache.snapshot()
+		if usableKeys(keys, successAt, now) {
 			return keys, true
 		}
 		return jose.JSONWebKeySet{}, false
