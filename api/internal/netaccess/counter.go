@@ -34,6 +34,8 @@ type Counter struct {
 	mu       sync.Mutex
 	flush    sync.Mutex
 	attempts map[attemptKey]attemptCount
+	unnamed  int
+	named    int
 	used     map[string]time.Time
 }
 
@@ -59,9 +61,7 @@ func (c *Counter) Record(a Attempt) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	key := attemptKey{AttemptAddress(a.Address), a.Kind, a.Subject, a.At.UTC().Format("2006-01-02")}
-	if _, exists := c.attempts[key]; !exists && len(c.attempts) >= 999 {
-		key = attemptKey{"other", "other", "", "1970-01-01"}
-	}
+	key = c.place(key)
 	n := c.attempts[key]
 	n.Address, n.Kind, n.Subject, n.Day = key.Address, key.Kind, key.Subject, key.Day
 	n.Count++
@@ -72,6 +72,21 @@ func (c *Counter) Record(a Attempt) {
 		n.LastAt = a.At
 	}
 	c.attempts[key] = n
+}
+
+func (c *Counter) place(key attemptKey) attemptKey {
+	if _, exists := c.attempts[key]; exists || key.Address == "other" {
+		return key
+	}
+	count, limit := &c.unnamed, 899
+	if key.Subject != "" {
+		count, limit = &c.named, 100
+	}
+	if *count >= limit {
+		return attemptKey{"other", "other", "", "1970-01-01"}
+	}
+	*count++
+	return key
 }
 
 func (c *Counter) Used(id string, at time.Time) {
@@ -93,6 +108,7 @@ func (c *Counter) Flush(ctx context.Context) error {
 	c.mu.Lock()
 	attempts, used := c.attempts, c.used
 	c.attempts, c.used = make(map[attemptKey]attemptCount), make(map[string]time.Time)
+	c.unnamed, c.named = 0, 0
 	c.mu.Unlock()
 	rows := make([]attemptCount, 0, len(attempts))
 	for _, count := range attempts {
@@ -108,9 +124,12 @@ func (c *Counter) Flush(ctx context.Context) error {
 			), marked AS (
 				SELECT i.*, EXISTS(SELECT 1 FROM network_access_attempts a WHERE (a.address,a.kind,a.subject,a.day)=(i.address,i.kind,i.subject,i.day)) AS present FROM incoming i
 			), ranked AS (
-				SELECT *, sum(CASE WHEN present THEN 0 ELSE 1 END) OVER (ORDER BY address,kind,subject,day) AS new_number FROM marked
+				SELECT *, sum(CASE WHEN present OR address = 'other' THEN 0 ELSE 1 END) OVER (PARTITION BY (subject <> '') ORDER BY address,kind,subject,day) AS new_number FROM marked
 			), placed AS (
-				SELECT *, present OR new_number <= 9999-(SELECT count(*) FROM network_access_attempts WHERE address <> 'other') AS fits FROM ranked
+				SELECT r.*, present OR address = 'other' OR new_number <= least(
+                    CASE WHEN subject = '' THEN 8999 ELSE 1000 END -
+                    (SELECT count(*) FROM network_access_attempts a WHERE a.address <> 'other' AND (a.subject <> '') = (r.subject <> '')),
+                    9999-(SELECT count(*) FROM network_access_attempts WHERE address <> 'other')) AS fits FROM ranked r
 			), grouped AS (
 				SELECT CASE WHEN fits THEN address ELSE 'other' END AS address,
 				CASE WHEN fits THEN kind ELSE 'other' END AS kind,
@@ -138,9 +157,7 @@ func (c *Counter) Flush(ctx context.Context) error {
 	if err != nil {
 		c.mu.Lock()
 		for key, n := range attempts {
-			if _, exists := c.attempts[key]; !exists && len(c.attempts) >= 999 {
-				key = attemptKey{"other", "other", "", "1970-01-01"}
-			}
+			key = c.place(key)
 			current := c.attempts[key]
 			current.Address, current.Kind, current.Subject, current.Day = key.Address, key.Kind, key.Subject, key.Day
 			current.Count += n.Count
