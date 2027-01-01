@@ -1,0 +1,53 @@
+# Run from the repository root:
+# docker run --rm --network none --entrypoint promtool -v "$PWD/docs/guides/monitoring:/rules:ro" prom/prometheus:v3.17.0 test rules /rules/alerts.test.yml
+rule_files: [alerts.yml]
+evaluation_interval: 1m
+tests:
+  - name: everything is fine
+    interval: 1m
+    input_series:
+      - {series: 'http_server_request_duration_seconds_count{job="s",http_response_status_code="200"}', values: '0+100x60'}
+      - {series: 'http_server_request_duration_seconds_count{job="s",http_response_status_code="500"}', values: '0+2x60'}
+      - {series: 'cms_publish_runs_total{job="s",result="failed"}', values: '3x60'}
+      - {series: 'cms_publish_runs_total{job="s",result="succeeded"}', values: '0+1x60'}
+      - {series: 'cms_publish_hook_deliveries_total{job="s",result="failed"}', values: '0x60'}
+      - {series: 'cms_jobs_count{job="s",state="waiting"}', values: '100x60'}
+      - {series: 'cms_jobs_count{job="s",state="discarded"}', values: '4x60'}
+      - {series: 'cms_mail_messages_total{job="s",result="refused"}', values: '0x20 2x40'}
+      - {series: 'cms_mail_messages_total{job="s",result="withheld"}', values: '0+5x60'}
+      - {series: 'db_client_connection_count{job="s",db_client_connection_state="used"}', values: '8x60'}
+      - {series: 'db_client_connection_limit{job="s"}', values: '10x60'}
+    alert_rule_test:
+      - {eval_time: 30m, alertname: SillAPIErrors, exp_alerts: []}
+      - {eval_time: 30m, alertname: SillPublishFailed, exp_alerts: []}
+      - {eval_time: 30m, alertname: SillDeployHookFailed, exp_alerts: []}
+      - {eval_time: 30m, alertname: SillJobsPileUp, exp_alerts: []}
+      - {eval_time: 30m, alertname: SillJobDiscarded, exp_alerts: []}
+      - {eval_time: 30m, alertname: SillMailNotDelivered, exp_alerts: []}
+      - {eval_time: 30m, alertname: SillDatabasePoolNearlyUsedUp, exp_alerts: []}
+  - name: a few errors on a quiet server stay silent
+    interval: 1m
+    input_series:
+      - {series: 'http_server_request_duration_seconds_count{job="s",http_response_status_code="200"}', values: '0+1x60'}
+      - {series: 'http_server_request_duration_seconds_count{job="s",http_response_status_code="503"}', values: '0+1x60'}
+    alert_rule_test: [{eval_time: 30m, alertname: SillAPIErrors, exp_alerts: []}]
+  - name: everything is wrong
+    interval: 1m
+    input_series:
+      - {series: 'http_server_request_duration_seconds_count{job="s",http_response_status_code="200"}', values: '0+75x60'}
+      - {series: 'http_server_request_duration_seconds_count{job="s",http_response_status_code="503"}', values: '0+25x60'}
+      - {series: 'cms_publish_runs_total{job="s",result="failed"}', values: '0x25 1x35'}
+      - {series: 'cms_publish_hook_deliveries_total{job="s",result="failed"}', values: '0x25 1x35'}
+      - {series: 'cms_jobs_count{job="s",instance="a",state="waiting"}', values: '150x60'}
+      - {series: 'cms_jobs_count{job="s",instance="b",state="waiting"}', values: '150x60'}
+      - {series: 'cms_jobs_count{job="s",state="discarded"}', values: '4x25 5x35'}
+      - {series: 'cms_mail_messages_total{job="s",result="failed"}', values: '0x20 0+1x40'}
+      - {series: 'db_client_connection_count{job="s",db_client_connection_state="used"}', values: '19x60'}
+      - {series: 'db_client_connection_limit{job="s"}', values: '20x60'}
+    promql_expr_test:
+      - {expr: 'count(ALERTS{alertstate="firing"})', eval_time: 30m, exp_samples: [{labels: '{}', value: 7}]}
+      - {expr: 'max(ALERTS_FOR_STATE) * 0 + count(ALERTS{alertname="SillJobsPileUp"})', eval_time: 30m, exp_samples: [{labels: '{}', value: 1}]}
+  - name: the alert about a failed publish ends
+    interval: 1m
+    input_series: [{series: 'cms_publish_runs_total{job="s",result="failed"}', values: '0x10 1x50'}]
+    alert_rule_test: [{eval_time: 40m, alertname: SillPublishFailed, exp_alerts: []}]

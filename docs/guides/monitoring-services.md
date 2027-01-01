@@ -216,6 +216,27 @@ Start both with `docker compose --profile app up -d`. **Integrations → Monitor
 
 To connect the collector in the admin instead, leave `OTEL_EXPORTER_OTLP_ENDPOINT` out and set `MONITORING_ALLOW_PRIVATE_ADDRESSES: "true"` on the `api` service; Sill otherwise refuses private addresses and plain `http`. Enter `http://otel-collector:4318` as the address. The form also requires a header name and a key, although the collector asks for neither: enter `X-Collector` and any word.
 
+## Grafana dashboard and alerts
+
+Two files show and watch the metrics once they reach a Prometheus or a service that stores them under Prometheus names, such as Grafana Cloud:
+
+- [grafana-dashboard.json](https://github.com/sillcms/sill/blob/main/docs/guides/monitoring/grafana-dashboard.json): API errors and response times, the page cache, publish runs, deploy hooks, mail, jobs and database connections. In Grafana, open **Dashboards → New → Import**, upload the file, and choose your Prometheus under **Data source** at the top of the dashboard.
+- [alerts.yml](https://github.com/sillcms/sill/blob/main/docs/guides/monitoring/alerts.yml): alert rules in Prometheus format. Save the file next to `prometheus.yml` and add it there under `rule_files`. Prometheus only raises the alerts; sending them to you is the job of its Alertmanager.
+
+| Alert | Raised when |
+| --- | --- |
+| `SillAPIErrors` | More than 5 % of the API requests get a 5xx answer for 5 minutes, and more than 5 in 5 minutes |
+| `SillPublishFailed` | A publish run failed in the last 15 minutes |
+| `SillDeployHookFailed` | A deploy hook failed after all its retries in the last 15 minutes |
+| `SillJobsPileUp` | More than 100 jobs wait for 10 minutes |
+| `SillJobDiscarded` | A job was given up in the last 15 minutes |
+| `SillMailNotDelivered` | More than 3 mails were refused or failed in 30 minutes |
+| `SillDatabasePoolNearlyUsedUp` | More than 90 % of the database connections are in use for 5 minutes |
+
+The limits are starting points: change them to fit your site. No metric shows that the front door has lost its connection for clearing pages, so search the logs for that one. In Grafana with Loki: `{service_name="go-cms"} | event="cache.purge_listener_stopped"`.
+
+Both files were tried with a running Sill, Prometheus 3.17.0 and Grafana 13.4.1 on one computer. The import into Grafana Cloud and the log search haven't been tried. To send metrics to your own Prometheus 3, start it with `--web.enable-otlp-receiver` and set `OTEL_EXPORTER_OTLP_METRICS_ENDPOINT` to its address followed by `/api/v1/otlp/v1/metrics`. That address accepts metrics from anyone who reaches it, so keep it on a private network.
+
 ## When nothing arrives
 
 | What you see | What to check |
