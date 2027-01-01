@@ -24,7 +24,7 @@ func TestCounterReservesNamedAttempts(t *testing.T) {
 				c.Record(netaccess.Attempt{Address: fmt.Sprintf("2001:db8:0:%x::1", i), Kind: "admin", At: at, Blocked: true})
 			}
 			for i := range 110 {
-				c.Record(netaccess.Attempt{Address: fmt.Sprintf("2001:db8:1:%x::1", i), Kind: "token", Subject: "Builder", At: at, Blocked: true})
+				c.Record(netaccess.Attempt{Address: fmt.Sprintf("2001:db8:1:%x::1", i), Kind: "token", Subject: fmt.Sprintf("Builder %d", i%10), At: at, Blocked: true})
 			}
 			if failed {
 				ctx, cancel := context.WithCancel(t.Context())
@@ -63,7 +63,7 @@ func TestCounterSeparatesStoredBudgets(t *testing.T) {
 	at := time.Now().UTC()
 	for batch := range 11 {
 		for i := range 100 {
-			c.Record(netaccess.Attempt{Address: fmt.Sprintf("2001:db8:%x:%x::1", batch, i), Kind: "token", Subject: "Builder", At: at, Blocked: true})
+			c.Record(netaccess.Attempt{Address: fmt.Sprintf("2001:db8:%x:%x::1", batch, i), Kind: "token", Subject: fmt.Sprintf("Builder %d", i%20), At: at, Blocked: true})
 		}
 		c.Record(netaccess.Attempt{Address: fmt.Sprintf("198.51.100.%d", batch), Kind: "admin", At: at, Blocked: true})
 		if err := c.Flush(t.Context()); err != nil {

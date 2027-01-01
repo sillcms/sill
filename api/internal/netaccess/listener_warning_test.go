@@ -5,6 +5,7 @@ import (
 	"errors"
 	"log/slog"
 	"net"
+	"strconv"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -12,6 +13,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"gocms/api/internal/testdb"
 )
@@ -177,5 +179,77 @@ func TestFollowerGivesUpOnASilentListener(t *testing.T) {
 			t.Fatal("a listener that never answers kept the changed rule away")
 		}
 		time.Sleep(time.Millisecond)
+	}
+}
+
+// With several database hosts, a silent first one must leave time for the next.
+func TestFollowerListensAtTheSecondHostWhenTheFirstIsSilent(t *testing.T) {
+	seed := testdb.Open(t)
+	cfg := seed.Config()
+	dial := cfg.ConnConfig.DialFunc
+	real := net.JoinHostPort(cfg.ConnConfig.Host, strconv.Itoa(int(cfg.ConnConfig.Port)))
+	cfg.ConnConfig.Fallbacks = []*pgconn.FallbackConfig{{Host: cfg.ConnConfig.Host, Port: cfg.ConnConfig.Port, TLSConfig: cfg.ConnConfig.TLSConfig}}
+	cfg.ConnConfig.Host = "192.0.2.1"
+	cfg.ConnConfig.LookupFunc = func(_ context.Context, host string) ([]string, error) { return []string{host}, nil }
+	cfg.ConnConfig.DialFunc = func(ctx context.Context, network, address string) (net.Conn, error) {
+		if address == real {
+			return dial(ctx, network, address)
+		}
+		client, server := net.Pipe() // Nobody answers on the server side.
+		t.Cleanup(func() { _ = server.Close() })
+		return client, nil
+	}
+	first := cfg.ConnConfig.Fallbacks[0].Host
+	cfg.BeforeConnect = func(_ context.Context, c *pgx.ConnConfig) error {
+		c.Host = first
+		return nil
+	}
+	pool, err := pgxpool.NewWithConfig(t.Context(), cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+	follower := NewFollower(NewStore(pool, nil), nil)
+	follower.listenWithin = time.Second
+	ctx, cancel := context.WithCancel(t.Context())
+	var wg sync.WaitGroup
+	wg.Go(func() { _ = follower.Run(ctx) })
+	defer func() {
+		cancel()
+		wg.Wait()
+	}()
+	deadline := time.Now().Add(5 * time.Second)
+	for listening := 0; listening == 0; time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("the follower never listened at the second host")
+		}
+		if err := seed.QueryRow(t.Context(), `SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND query = 'LISTEN network_access'`).Scan(&listening); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// A server that stops while a connection fails was stopped, nothing else.
+func TestFollowerReportsTheStopNotTheBrokenConnection(t *testing.T) {
+	seed := testdb.Open(t)
+	cfg := seed.Config()
+	dial := cfg.ConnConfig.DialFunc
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	cfg.ConnConfig.DialFunc = func(context.Context, string, string) (net.Conn, error) {
+		cancel()
+		return nil, errors.New("listener unavailable")
+	}
+	cfg.BeforeConnect = func(_ context.Context, c *pgx.ConnConfig) error {
+		c.DialFunc = dial
+		return nil
+	}
+	pool, err := pgxpool.NewWithConfig(t.Context(), cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+	if err := NewFollower(NewStore(pool, nil), nil).Run(ctx); !errors.Is(err, context.Canceled) {
+		t.Fatalf("Run = %v, want context.Canceled", err)
 	}
 }
