@@ -26,6 +26,11 @@ func networkPath(raw string) string {
 
 var errNetworkAccessConfigured = errors.New("network access is set in the server's configuration")
 
+var (
+	errGatewayRequired    = errors.New("a sign-in gateway pass is required")
+	errGatewayUnavailable = errors.New("sign-in gateway keys are unavailable")
+)
+
 func configuredNetworkAccess(d Deps) (netaccess.Rule, bool) {
 	if d.NetworkAccess == nil || !d.NetworkAccess.Configured() {
 		return netaccess.Rule{}, false
@@ -292,23 +297,20 @@ func networkAccess(d Deps) fiber.Handler {
 			return fiber.NewError(fiber.StatusServiceUnavailable, "network access is not ready")
 		}
 		address := sitecache.ClientIP(c, d.TrustedProxies)
-		decision := sitecache.CheckNetwork(address, d.TrustedProxies, networkBearerEligible(c), rule)
-		if d.NetworkAccessCounter != nil && (rule.Mode == "watch" || rule.Mode == "on") {
-			now := time.Now().UTC()
-			if decision.Allowed {
-				if !d.NetworkAccess.Configured() {
-					d.NetworkAccessCounter.Used(decision.NetworkID, now)
-				}
-			} else {
-				d.NetworkAccessCounter.Record(netaccess.Attempt{
-					Address: address, Kind: networkAttemptKind(c), Subject: d.NetworkAccessSubjects.Name(c.Context(), address, c.Get(fiber.HeaderAuthorization), c.Cookies(auth.SessionCookieName)), At: now, Blocked: rule.Mode == "on",
-				})
-			}
-		}
-		if rule.Mode != "on" || decision.Allowed {
+		decision := sitecache.CheckNetworkAndGateway(c.Context(), address, d.TrustedProxies, networkBearerEligible(c), rule, d.NetworkGateway, sitecache.GatewayPassValues(c, rule.Gateway.Provider))
+		now := time.Now().UTC()
+		sitecache.RecordAccessAttempt(d.NetworkAccessCounter, d.NetworkAccess.Configured(), rule, decision, address, networkAttemptKind(c), d.NetworkAccessSubjects.Name(c.Context(), address, c.Get(fiber.HeaderAuthorization), c.Cookies(auth.SessionCookieName)), now)
+		if decision.Allowed() {
 			return c.Next()
 		}
 		c.Set(fiber.HeaderCacheControl, "no-store")
+		if decision.Refusal == "gateway" {
+			slog.DebugContext(c.Context(), "sign-in gateway pass refused", "event", "netaccess.gateway_pass_refused", "reason", decision.Gateway.Reason)
+			if decision.GatewayUnavailable() {
+				return errGatewayUnavailable
+			}
+			return errGatewayRequired
+		}
 		if networkPath(c.Path()) == "/oauth/authorize" {
 			c.Set(fiber.HeaderContentType, "text/html; charset=utf-8")
 			return c.Status(fiber.StatusForbidden).SendString("<!doctype html><html lang=\"en\"><title>Network not allowed</title><h1>Network not allowed</h1><p>Connect to an allowed network to continue.</p></html>")

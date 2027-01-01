@@ -21,6 +21,10 @@ import (
 )
 
 const (
+	// CloudflarePassHeader and GoogleIAPPassHeader are the signed-pass headers.
+	CloudflarePassHeader = "Cf-Access-Jwt-Assertion"
+	GoogleIAPPassHeader  = "x-goog-iap-jwt-assertion"
+
 	cloudflareAccess = "cloudflare_access"
 	googleIAP        = "google_iap"
 
