@@ -127,15 +127,13 @@ type monitoringStatusAnswer struct {
 	Metrics    logging.SignalStatus   `json:"metrics"`
 	Source     string                 `json:"source"`
 	Connection *monitoring.Connection `json:"connection"`
+	UpToDate   bool                   `json:"up_to_date"`
 }
 
 func registerMonitoringRoutes(adm fiber.Router, d Deps) {
 	adm.Get("/monitoring", auth.Require(auth.CapIntegrationsManage), func(c fiber.Ctx) error {
-		var runtime logging.MonitoringStatus
-		if d.Monitoring != nil {
-			runtime = d.Monitoring.Status()
-		}
-		answer := monitoringStatusAnswer{Logs: runtime.Logs, Metrics: runtime.Metrics}
+		answer := monitoringStatusAnswer{UpToDate: true}
+		version := uuid.Nil
 		if d.MonitoringConnections != nil {
 			connection, err := d.MonitoringConnections.Connection(c.Context())
 			if err != nil && !errors.Is(err, monitoring.ErrNoConnection) {
@@ -143,7 +141,16 @@ func registerMonitoringRoutes(adm fiber.Router, d Deps) {
 			}
 			if err == nil {
 				answer.Connection = &connection
+				version = connection.Version
 			}
+		}
+		if d.MonitoringFollows != nil {
+			answer.UpToDate = d.MonitoringFollows(version)
+		}
+		// Read last: once the version is followed, the status is that version's.
+		if d.Monitoring != nil {
+			runtime := d.Monitoring.Status()
+			answer.Logs, answer.Metrics = runtime.Logs, runtime.Metrics
 		}
 		switch {
 		case d.MonitoringEnvironment:

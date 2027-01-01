@@ -61,11 +61,14 @@ export function ConnectMonitoring({ handOver, onOpen, onConflict }: { handOver: 
 export function MonitoringConnectionCard({
   connection,
   waiting,
+  upToDate,
   handOver,
   onChangedElsewhere,
 }: {
   connection: MonitoringConnection;
   waiting: boolean;
+  // False while this server still runs what was stored before.
+  upToDate: boolean;
   handOver: HandOver;
   onChangedElsewhere: (changed: boolean) => void;
 }) {
@@ -75,7 +78,7 @@ export function MonitoringConnectionCard({
   const [removing, setRemoving] = useState<MonitoringConnection | null>(null);
   const refresh = () => queryClient.invalidateQueries({ queryKey: monitoringKeys.status() });
   const sending = useMutation({
-    mutationFn: (enabled: boolean) => setMonitoringSending(enabled, connection.version),
+    mutationFn: ({ enabled, version }: { enabled: boolean; version: string }) => setMonitoringSending(enabled, version),
     meta: { errorToast: false },
     onMutate: () => onChangedElsewhere(false),
     onSuccess: refresh,
@@ -101,7 +104,8 @@ export function MonitoringConnectionCard({
     },
   });
   const unreadable = connection.key === 'unreadable';
-  const sendingError = sending.error && !isConflict(sending.error) ? sending.error : null;
+  // The error is about the version it was tried with, not about a later one.
+  const sendingError = sending.error && !isConflict(sending.error) && sending.variables?.version === connection.version ? sending.error : null;
   const removeError = remove.error && !isConflict(remove.error) ? remove.error : null;
   return (
     <Card
@@ -115,7 +119,7 @@ export function MonitoringConnectionCard({
       ) : connection.restored ? (
         <p role="status" className="pg-note">Sending is off because this connection was restored from a backup. Turn it on when this copy should send its data too.</p>
       ) : (
-        !connection.enabled && <p role="status" className="pg-note">Sending is off. No logs or metrics leave this server.</p>
+        !connection.enabled && <p role="status" className="pg-note">Sending is off.{upToDate && ' No logs or metrics leave this server.'}</p>
       )}
       <dl className="pg-dl">
         <div className="pg-dl-row">
@@ -137,14 +141,14 @@ export function MonitoringConnectionCard({
       </dl>
       {sendingError && (
         <p role="alert" className="pg-alert">
-          {sending.variables ? 'Sending stays off. ' : ''}{tryErrorText(sendingError)}
+          {sending.variables?.enabled ? 'Sending stays off. ' : ''}{tryErrorText(sendingError)}
         </p>
       )}
       <div className="pg-row">
         {!waiting && (
           <>
             {!unreadable && (
-              <Button ref={firstButton} variant={connection.enabled ? 'secondary' : 'primary'} busy={sending.isPending} onClick={() => sending.mutate(!connection.enabled)}>
+              <Button ref={firstButton} variant={connection.enabled ? 'secondary' : 'primary'} busy={sending.isPending} onClick={() => sending.mutate({ enabled: !connection.enabled, version: connection.version })}>
                 {connection.enabled ? 'Turn sending off' : 'Turn sending on'}
               </Button>
             )}
@@ -235,6 +239,14 @@ function ConnectionForm({ connection, onSaved, onClose, onConflict }: { connecti
   // The form belongs to the version it was opened with, also after the status refreshed behind it.
   const [saved] = useState(connection);
   const [schema] = useState(() => connectionSchema(saved));
+  // A save can end after Cancel, when the dialog may already show another form.
+  const open = useRef(false);
+  useEffect(() => {
+    open.current = true;
+    return () => {
+      open.current = false;
+    };
+  }, []);
   const {
     control,
     register,
@@ -261,7 +273,7 @@ function ConnectionForm({ connection, onSaved, onClose, onConflict }: { connecti
     } catch (error) {
       if (isConflict(error)) {
         onConflict();
-        onClose();
+        if (open.current) onClose();
         await queryClient.invalidateQueries({ queryKey: monitoringKeys.status() });
         return;
       }
@@ -276,9 +288,9 @@ function ConnectionForm({ connection, onSaved, onClose, onConflict }: { connecti
       else setError('root.server', { type: 'server', message: `${message} Nothing was saved.` });
       return;
     }
-    onSaved?.();
+    if (open.current) onSaved?.();
     await queryClient.invalidateQueries({ queryKey: monitoringKeys.status() });
-    onClose();
+    if (open.current) onClose();
   });
 
   return (

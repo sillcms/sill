@@ -11,6 +11,7 @@ import (
 
 	"github.com/gofiber/fiber/v3"
 	"github.com/gofiber/fiber/v3/middleware/adaptor"
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"gocms/api/internal/adminevents"
@@ -182,6 +183,9 @@ type Deps struct {
 	// MonitoringTransport is the checked no-proxy transport for a stored
 	// monitoring connection; nil refuses private addresses when it dials.
 	MonitoringTransport http.RoundTripper
+	// MonitoringFollows reports whether this server runs the given version of the
+	// stored connection, uuid.Nil for none. Nil means there is nothing to follow.
+	MonitoringFollows func(uuid.UUID) bool
 }
 
 func New(d Deps) *fiber.App {

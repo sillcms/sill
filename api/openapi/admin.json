@@ -27888,7 +27888,8 @@
           "logs",
           "metrics",
           "source",
-          "connection"
+          "connection",
+          "up_to_date"
         ],
         "properties": {
           "logs": {
@@ -27915,6 +27916,10 @@
                 "type": "null"
               }
             ]
+          },
+          "up_to_date": {
+            "type": "boolean",
+            "description": "false while the server that answers has not taken over the latest change of the stored connection yet; until then logs and metrics describe what it ran before, which may still send to the earlier service. Always true when the environment configures monitoring."
           }
         }
       },

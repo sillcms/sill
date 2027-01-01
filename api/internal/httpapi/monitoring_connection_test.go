@@ -3,6 +3,7 @@ package httpapi_test
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"strings"
 	"sync"
@@ -104,6 +105,36 @@ func TestMonitoringStatusReportsTheEnvironmentSource(t *testing.T) {
 	if answer.Data.Source != "environment" {
 		t.Fatalf("source = %q, want environment", answer.Data.Source)
 	}
+}
+
+func TestMonitoringStatusSaysWhetherThisServerFollowsTheConnection(t *testing.T) {
+	var store *monitoring.Store
+	var applied uuid.UUID
+	app, _ := newApp(t, func(d *httpapi.Deps) {
+		store = monitoringConnectionDeps(t, d)
+		d.MonitoringFollows = func(version uuid.UUID) bool { return version == applied }
+	})
+	want := func(follows bool) {
+		t.Helper()
+		status, body := request(t, app, http.MethodGet, "/api/v1/admin/monitoring", adminToken, "")
+		if status != http.StatusOK || !strings.Contains(string(body), fmt.Sprintf(`"up_to_date":%t`, follows)) {
+			t.Fatalf("status = %d %s, want up_to_date %t", status, body, follows)
+		}
+	}
+	want(true)
+	connection, err := store.Connect(t.Context(), monitoring.Input{
+		Label: "Operations", Address: "https://otel.example.test", HeaderName: "x-api-key", Key: logging.Secret("key"), Logs: true,
+	}, uuid.Nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want(false)
+	applied = connection.Version
+	want(true)
+	if _, err := store.Delete(t.Context(), connection.ID, connection.Version); err != nil {
+		t.Fatal(err)
+	}
+	want(false)
 }
 
 type fakeMonitoringConnectionTester struct {

@@ -4,7 +4,7 @@ import { type ReactNode, useRef, useState } from 'react';
 import { sessionQuery } from '../../api';
 import { can } from '../../capabilities';
 import { formatDateTime } from '../../format';
-import { monitoringFailureText, monitoringKeys, monitoringQuery, notPickedUp, sendMonitoringTestLog, type MonitoringOverview, type MonitoringSignalStatus, type MonitoringTestResult } from '../../monitoring';
+import { cannotUse, monitoringFailureText, monitoringKeys, monitoringQuery, sendMonitoringTestLog, type MonitoringOverview, type MonitoringSignalStatus, type MonitoringTestResult } from '../../monitoring';
 import { ConnectMonitoring, MonitoringConnectionCard } from '../../monitoring-connection-card';
 import { Badge, type BadgeTone } from '../../ui/Badge';
 import { Button } from '../../ui/Button';
@@ -48,24 +48,25 @@ function MonitoringContent({ status, testAnswer, testing, onTest }: { status: Us
   if (status.isPending) return <p role="status">Loading the monitoring status…</p>;
   const failed = status.isError && <LoadError what="the monitoring status" onRetry={() => void status.refetch()} />;
   if (!status.data) return failed;
-  const { source, connection, logs, metrics } = status.data;
+  const { source, connection, logs, metrics, up_to_date: upToDate } = status.data;
   const changed = changedElsewhere && <p role="alert" className="pg-alert">Someone else changed this connection. The latest state is shown.</p>;
+  const changing = !upToDate && <p role="status" className="pg-note">This server is still taking over the last change. Until then it may send to the earlier service, for a minute at most.</p>;
   if (source === '') {
-    return <>{failed}{changed}<EmptyState title="Nothing is sent. Connect the monitoring service you use.">
+    return <>{failed}{changed}{changing}<EmptyState title={upToDate ? 'Nothing is sent. Connect the monitoring service you use.' : 'No monitoring service is connected.'}>
       <div className="pg-row">
         <ConnectMonitoring handOver={handOver} onOpen={() => setChangedElsewhere(false)} onConflict={() => setChangedElsewhere(true)} />
         <a href={GUIDE_URL} target="_blank" rel="noreferrer">Logging guide</a>
       </div>
     </EmptyState></>;
   }
-  return <>{failed}{changed}
+  return <>{failed}{changed}{changing}
     {source === 'environment' && <p className="pg-note">The server's environment decides where logs and metrics go.</p>}
-    {connection && <MonitoringConnectionCard connection={connection} waiting={source === 'environment'} handOver={handOver} onChangedElsewhere={setChangedElsewhere} />}
+    {connection && <MonitoringConnectionCard connection={connection} waiting={source === 'environment'} upToDate={upToDate} handOver={handOver} onChangedElsewhere={setChangedElsewhere} />}
     {(source === 'environment' || connection?.enabled) && <Card title="Status" className="integration-category">
-      {notPickedUp(status.data) && <p role="status" className="pg-note">This server doesn't use the connection yet. That takes a minute at most; after that, look in the server's log.</p>}
+      {cannotUse(status.data) && <p role="status" className="pg-note">This server can't use the connection. Its log says why.</p>}
       <ul>
         <SignalRow name="Logs" signal={logs} source={source}
-          action={logs.on && <Button busy={testing} onClick={onTest}>Send a test log</Button>}
+          action={logs.on && upToDate && <Button busy={testing} onClick={onTest}>Send a test log</Button>}
           resultFailure={testAnswer?.failure}
           result={<div role="status" aria-live="polite">{testAnswer && <p>{testAnswerText(testAnswer, source)}</p>}</div>} />
         <SignalRow name="Metrics" signal={metrics} source={source} />

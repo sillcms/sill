@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -26,8 +27,9 @@ type Follower struct {
 	// CheckInterval is how often the version is compared; zero means 30 seconds.
 	CheckInterval time.Duration
 
-	applied   uuid.UUID
-	loaded    bool
+	// applied is the version this server runs, uuid.Nil for no connection, and nil
+	// before the first read.
+	applied   atomic.Pointer[uuid.UUID]
 	nextCheck time.Time
 }
 
@@ -141,17 +143,23 @@ func (f *Follower) syncNow(ctx context.Context) {
 	f.nextCheck = time.Now().Add(interval)
 }
 
+// Follows reports whether this server has taken over the given version, with
+// uuid.Nil for no stored connection. It says nothing about whether data is sent.
+func (f *Follower) Follows(version uuid.UUID) bool {
+	applied := f.applied.Load()
+	return applied != nil && *applied == version
+}
+
 func (f *Follower) sync(ctx context.Context) error {
 	credentials, err := f.Store.Credentials(ctx)
 	if errors.Is(err, ErrNoConnection) {
-		if f.loaded && f.applied == uuid.Nil {
+		if f.Follows(uuid.Nil) {
 			return nil
 		}
 		if err := f.Monitor.Swap(ctx, nil); err != nil {
 			return err
 		}
-		f.applied = uuid.Nil
-		f.loaded = true
+		f.applied.Store(&uuid.UUID{})
 		return nil
 	}
 	// An unreadable key belongs to a row this server hasn't applied, so what runs
@@ -160,7 +168,8 @@ func (f *Follower) sync(ctx context.Context) error {
 	if err != nil && !unreadable {
 		return err
 	}
-	if f.loaded && f.applied == credentials.Connection.Version {
+	version := credentials.Connection.Version
+	if f.Follows(version) {
 		return nil
 	}
 	var config *logging.ExporterConfig
@@ -189,7 +198,6 @@ func (f *Follower) sync(ctx context.Context) error {
 	if err := f.Monitor.Swap(ctx, config); err != nil {
 		return err
 	}
-	f.applied = credentials.Connection.Version
-	f.loaded = true
+	f.applied.Store(&version)
 	return nil
 }

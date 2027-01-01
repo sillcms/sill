@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/gofiber/fiber/v3"
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/joho/godotenv"
 	"github.com/riverqueue/river"
@@ -438,8 +439,10 @@ func main() {
 	}
 	monitoringEnvironment := logging.EnvironmentConfiguresMonitoring()
 	monitoringTransport := monitoringconn.ExportTransport(cfg.MonitoringAllowPrivate)
+	var monitoringFollows func(uuid.UUID) bool
 	if !monitoringEnvironment {
 		follower := monitoringconn.NewFollower(monitoringStore, monitoring, monitoringTransport)
+		monitoringFollows = follower.Follows
 		go func() { _ = follower.Run(ctx) }()
 	}
 
@@ -635,6 +638,7 @@ func main() {
 		MonitoringConnections:       monitoringStore,
 		MonitoringEnvironment:       monitoringEnvironment,
 		MonitoringTransport:         monitoringTransport,
+		MonitoringFollows:           monitoringFollows,
 	}
 	if hostConnections := hostConnectionsFor(cfg, pool); hostConnections != nil {
 		apiDeps.HostConnections = hostConnections

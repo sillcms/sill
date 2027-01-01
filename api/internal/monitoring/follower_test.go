@@ -13,6 +13,8 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/google/uuid"
+
 	"gocms/api/internal/logging"
 	"gocms/api/internal/monitoring"
 	"gocms/api/internal/testdb"
@@ -377,4 +379,43 @@ func (h eventHandler) Handle(_ context.Context, record slog.Record) error {
 		return true
 	})
 	return nil
+}
+
+func TestFollowerTellsWhichVersionItFollows(t *testing.T) {
+	pool := testdb.Open(t)
+	store, err := monitoring.NewStore(pool, "test session encryption key", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	follower := monitoring.NewFollower(store, testMonitor(t), nil)
+	if follower.Follows(uuid.Nil) {
+		t.Fatal("a follower that has not read the row yet says it follows it")
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	go func() { _ = follower.Run(ctx) }()
+	wait := func(version uuid.UUID) {
+		t.Helper()
+		for deadline := time.Now().Add(3 * time.Second); !follower.Follows(version); time.Sleep(10 * time.Millisecond) {
+			if time.Now().After(deadline) {
+				t.Fatalf("the follower never followed version %s", version)
+			}
+		}
+	}
+	wait(uuid.Nil)
+	input := monitoring.Input{Label: "Operations", Address: "https://otel.example.test", HeaderName: "x-api-key", Key: logging.Secret("key"), Logs: true}
+	connection, err := store.Connect(t.Context(), input, testdb.User(t, pool, "administrator"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	wait(connection.Version)
+	if follower.Follows(uuid.Nil) {
+		t.Fatal("the follower still says it follows no connection")
+	}
+	off := false
+	connection, err = store.Update(t.Context(), connection.ID, connection.Version, monitoring.Settings{Enabled: &off})
+	if err != nil {
+		t.Fatal(err)
+	}
+	wait(connection.Version)
 }

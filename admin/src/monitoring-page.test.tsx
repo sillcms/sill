@@ -33,7 +33,7 @@ function signal(over: Partial<MonitoringOverview['logs']> = {}): MonitoringOverv
 }
 
 function status(logs: MonitoringOverview['logs'], metrics: MonitoringOverview['metrics']): MonitoringOverview {
-  return { logs, metrics, source: logs.on || metrics.on ? 'environment' : '', connection: null };
+  return { logs, metrics, source: logs.on || metrics.on ? 'environment' : '', connection: null, up_to_date: true };
 }
 
 function fakeApi(start: MonitoringOverview, testAnswer: Answer | undefined = undefined) {

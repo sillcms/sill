@@ -36,7 +36,7 @@ function connection(over: Partial<MonitoringConnection> = {}): MonitoringConnect
 }
 
 function overview(over: Partial<MonitoringOverview> = {}): MonitoringOverview {
-  return { logs: OFF, metrics: OFF, source: '', connection: null, ...over };
+  return { logs: OFF, metrics: OFF, source: '', connection: null, up_to_date: true, ...over };
 }
 const connected = (over: Partial<MonitoringConnection> = {}) => overview({ logs: ON, metrics: ON, source: 'admin', connection: connection(over) });
 
@@ -46,6 +46,7 @@ type Write = { method: string; body: Record<string, unknown> | undefined; ifMatc
 function fakeApi(start: MonitoringOverview) {
   let current = start;
   let refusal: Refusal | undefined;
+  let held: Promise<void> | undefined;
   const writes: Write[] = [];
   const fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = new URL(String(input), 'http://localhost');
@@ -54,6 +55,7 @@ function fakeApi(start: MonitoringOverview) {
     if (url.pathname === '/api/v1/admin/monitoring/connection') {
       const body = typeof init?.body === 'string' ? JSON.parse(init.body) : undefined;
       writes.push({ method, body, ifMatch: new Headers(init?.headers).get('If-Match') });
+      await held;
       if (refusal) return Response.json(refusal.body, { status: refusal.status });
       if (method === 'DELETE') {
         current = overview();
@@ -73,6 +75,12 @@ function fakeApi(start: MonitoringOverview) {
   return {
     writes,
     refuse: (status: number, body: Record<string, unknown>) => { refusal = { status, body }; },
+    accept: () => { refusal = undefined; },
+    hold: () => {
+      const { promise, resolve } = Promise.withResolvers<void>();
+      held = promise;
+      return resolve;
+    },
     become: (next: MonitoringOverview) => { current = next; },
   };
 }
@@ -348,11 +356,76 @@ test('a failure of a stored connection names no environment variable', async () 
   expect(text()).not.toContain('OTEL_EXPORTER');
 });
 
-test('a server that has not picked the connection up yet says so instead of Off', async () => {
+const CHANGING = 'This server is still taking over the last change. Until then it may send to the earlier service, for a minute at most.';
+
+test('right after a change the page says this server may still use the earlier service, and offers no test', async () => {
+  const api = fakeApi({ ...connected(), up_to_date: false });
+  await using page = await mount();
+  await shows(CHANGING);
+  expect(buttons()).not.toContain('Send a test log');
+  api.become(connected());
+  await page.refresh();
+  await until(() => buttons().includes('Send a test log'), 'the test button');
+  expect(text()).not.toContain(CHANGING);
+});
+
+test('sending is only said to have stopped once this server stopped', async () => {
+  const api = fakeApi(overview({ logs: ON, metrics: ON, source: 'admin', connection: connection({ enabled: false }), up_to_date: false }));
+  await using page = await mount();
+  await shows(CHANGING);
+  expect(text()).not.toContain('No logs or metrics leave this server.');
+  api.become(overview({ source: 'admin', connection: connection({ enabled: false }) }));
+  await page.refresh();
+  await shows('Sending is off. No logs or metrics leave this server.');
+});
+
+test('after removing, nothing is only said to be sent once this server stopped', async () => {
+  const api = fakeApi(overview({ logs: ON, metrics: ON, up_to_date: false }));
+  await using page = await mount();
+  await shows(CHANGING);
+  expect(text()).not.toContain('Nothing is sent.');
+  expect(buttons()).toContain('Connect a monitoring service');
+  api.become(overview());
+  await page.refresh();
+  await shows('Nothing is sent.');
+});
+
+test('a server that took the connection over and still sends nothing points at its log', async () => {
   fakeApi({ ...connected({ metrics: false }), logs: OFF, metrics: OFF });
   await using _page = await mount();
-  await shows("This server doesn't use the connection yet. That takes a minute at most; after that, look in the server's log.");
-  expect(text().match(/doesn't use the connection yet/g)).toHaveLength(1);
+  await shows("This server can't use the connection. Its log says why.");
+});
+
+test('a refused turn-on is forgotten once a corrected connection is saved', async () => {
+  const api = fakeApi(overview({ source: 'admin', connection: connection({ enabled: false }) }));
+  api.refuse(422, { detail: 'the monitoring service did not accept the connection', code: 'validation', failure: 'key_refused' });
+  await using _page = await mount();
+  await shows('Sending is off.');
+  await press('Turn sending on');
+  await shows('Sending stays off.');
+  api.accept();
+  await press('Change');
+  await type('key', 'Basic corrected');
+  await pressInDialog('Save');
+  await until(() => buttons().includes('Turn sending off'), 'sending on');
+  expect(text()).not.toContain('Sending stays off.');
+});
+
+test('a save that ends after its form was closed leaves a newly opened form alone', async () => {
+  const api = fakeApi(connected());
+  await using _page = await mount();
+  await shows('KeySaved and hidden');
+  await press('Change');
+  await type('label', 'First');
+  const answer = api.hold();
+  await pressInDialog('Save');
+  await pressInDialog('Cancel');
+  await until(() => dialog() === null, 'the closed form');
+  await press('Change');
+  await type('label', 'Second');
+  answer();
+  await until(() => document.querySelector('.ui-dlg') !== null && text().includes('First'), 'the first save');
+  expect(input('label').value).toBe('Second');
 });
 
 test('the keyboard focus goes on to the new card after connecting and after removing', async () => {

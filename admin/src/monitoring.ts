@@ -51,17 +51,17 @@ export const monitoringKeys = {
 export const monitoringQuery = queryOptions({
   queryKey: monitoringKeys.status(),
   queryFn: async ({ signal }) => (await api<{ data: MonitoringOverview }>('/monitoring', { signal })).data,
-  // A connection that was just saved reaches this server within moments.
-  refetchInterval: ({ state }) => (state.data && notPickedUp(state.data) ? 2_000 : 10_000),
+  // A change reaches this server within moments, or within a minute when it missed the notice.
+  refetchInterval: ({ state }) => (state.data?.up_to_date === false ? 2_000 : 10_000),
 });
 
 export function sendMonitoringTestLog() {
   return api<{ data: MonitoringTestResult }>('/monitoring/test', { method: 'POST' });
 }
 
-// Whether the stored connection is on while this server still sends nothing.
-export function notPickedUp({ source, connection, logs, metrics }: MonitoringOverview): boolean {
-  return source === 'admin' && !!connection?.enabled && connection.key === 'saved' && ((connection.logs && !logs.on) || (connection.metrics && !metrics.on));
+// Whether this server follows a connection that is on and still sends less than it asks for.
+export function cannotUse({ source, connection, logs, metrics, up_to_date }: MonitoringOverview): boolean {
+  return source === 'admin' && up_to_date && !!connection?.enabled && connection.key === 'saved' && ((connection.logs && !logs.on) || (connection.metrics && !metrics.on));
 }
 
 export function saveMonitoringConnection(input: MonitoringConnectionInput) {

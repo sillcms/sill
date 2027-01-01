@@ -8158,6 +8158,8 @@ export interface components {
              */
             source: "" | "environment" | "admin";
             connection: components["schemas"]["MonitoringConnection"] | null;
+            /** @description false while the server that answers has not taken over the latest change of the stored connection yet; until then logs and metrics describe what it ran before, which may still send to the earlier service. Always true when the environment configures monitoring. */
+            up_to_date: boolean;
         };
         /** @description The stored monitoring service connection. key is only ever saved or unreadable; the key itself never leaves the server. version is the opaque concurrency token for writes to this connection and changes on every administrator-visible write. */
         MonitoringConnection: {
