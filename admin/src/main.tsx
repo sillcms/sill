@@ -3,6 +3,7 @@ import { createRouter, RouterProvider } from '@tanstack/react-router';
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { endExpiredSession } from './auth';
+import { holdTabAtDialogEdge } from './focus-guard';
 import { NetworkBlockedPage } from './NetworkBlockedPage';
 import { createQueryClient } from './query-client';
 import { RouteError } from './route-error';
@@ -15,6 +16,7 @@ import './ui/ui.css';
 import './styles.css';
 
 installStaleChunkReload();
+holdTabAtDialogEdge(document);
 
 const queryClient = createQueryClient(() => endExpiredSession(router, queryClient));
 const router = createRouter({
