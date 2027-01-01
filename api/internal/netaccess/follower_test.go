@@ -2,6 +2,7 @@ package netaccess_test
 
 import (
 	"context"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -21,14 +22,10 @@ func TestFollowers(t *testing.T) {
 		t.Fatal("follower ready before first read")
 	}
 	ctx, cancel := context.WithCancel(t.Context())
-	done := make(chan error, 2)
-	go func() { done <- first.Run(ctx) }()
-	go func() { done <- second.Run(ctx) }()
-	t.Cleanup(func() {
-		cancel()
-		_ = <-done
-		_ = <-done
-	})
+	var followers sync.WaitGroup
+	followers.Go(func() { _ = first.Run(ctx) })
+	followers.Go(func() { _ = second.Run(ctx) })
+	t.Cleanup(func() { cancel(); followers.Wait() })
 	wait := func(f *netaccess.Follower, mode string) {
 		t.Helper()
 		deadline := time.Now().Add(3 * time.Second)
