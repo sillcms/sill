@@ -170,6 +170,23 @@ func TestNetworkAccessEnvironment(t *testing.T) {
 	}
 }
 
+// The admin reads networks as a list, so an empty one must not become null.
+func TestConfiguredRuleWithoutNetworksAnswersAnEmptyList(t *testing.T) {
+	rule, err := netaccess.ParseRule([]byte("version: 1\nmode: watch\n"), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	app, _ := newApp(t, func(d *httpapi.Deps) {
+		d.NetworkAccessStore = netaccess.NewStore(d.Pool, nil)
+		d.NetworkAccess = netaccess.NewConfiguredFollower(d.NetworkAccessStore, nil, rule)
+		d.NetworkAccessCounter = netaccess.NewCounter(d.Pool)
+	})
+	status, body := request(t, app, "GET", "/api/v1/admin/security/network-access", adminToken, "")
+	if status != 200 || !strings.Contains(string(body), `"networks":[]`) {
+		t.Fatalf("read = %d %s, want an empty list of networks", status, body)
+	}
+}
+
 func TestNetworkAccessFromConfiguration(t *testing.T) {
 	seed := testdb.Open(t)
 	storedStore := netaccess.NewStore(seed, nil)

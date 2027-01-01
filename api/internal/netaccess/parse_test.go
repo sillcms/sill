@@ -70,6 +70,12 @@ func TestParseRuleReadsJSONAndYAML(t *testing.T) {
 			}
 		})
 	}
+	t.Run("CRLF line ends", func(t *testing.T) {
+		rule, err := netaccess.ParseRule([]byte("version: 1\r\nmode: on\r\nnetworks:\r\n  - name: Office\r\n    range: 203.0.113.0/28\r\n"), nil)
+		if err != nil || len(rule.Networks) != 1 || rule.Networks[0].Name != "Office" {
+			t.Fatalf("rule = %+v, error %v, want the Office network", rule, err)
+		}
+	})
 	t.Run("JSON Unicode escape", func(t *testing.T) {
 		rule, err := netaccess.ParseRule([]byte(`{"version":1,"mode":"on","networks":[{"name":"\u003cOffice\u003e","range":"203.0.113.0/28"}]}`), nil)
 		if err != nil {
@@ -109,6 +115,16 @@ func TestParseRuleRefusals(t *testing.T) {
 		{"anchor", "version: 1\nmode: off\nnetworks: &empty []\n", "line 3: anchors are not allowed", nil},
 		{"alias", "version: 1\nmode: &mode off\nmode: *mode\n", "line 3: aliases are not allowed", nil},
 		{"anchor in a network", "version: 1\nmode: on\nnetworks:\n  - name: Office\n    range: &range 203.0.113.0/28\n", `line 5: networks[0] "Office": anchors are not allowed`, nil},
+		{"hidden line break U+0085", "version: 1\nmode: on\nnetworks:\n  # note\u0085  - {name: Hidden, range: 198.51.100.0/24}\n", "line 4: only LF or CRLF may end a line", nil},
+		{"hidden line break U+2028", "version: 1\nmode: on\nnetworks:\n  # note\u2028  - {name: Hidden, range: 198.51.100.0/24}\n", "line 4: only LF or CRLF may end a line", nil},
+		{"hidden line break U+2029", "version: 1\nmode: on\nnetworks:\n  # note\u2029  - {name: Hidden, range: 198.51.100.0/24}\n", "line 4: only LF or CRLF may end a line", nil},
+		{"hidden line break CR", "version: 1\nmode: on\nnetworks:\n  # note\r  - {name: Hidden, range: 198.51.100.0/24}\n", "line 4: only LF or CRLF may end a line", nil},
+		{"tag on the document", "!off\nversion: 1\nmode: on\n", "line 1: tags are not allowed", nil},
+		{"tag on the list", "version: 1\nmode: on\nnetworks: !reset\n  - name: Office\n    range: 203.0.113.0/28\n", "line 3: tags are not allowed", nil},
+		{"tag on a network", "version: 1\nmode: on\nnetworks:\n  - !disabled {name: Office, range: 203.0.113.0/28}\n", `line 4: networks[0] "Office": tags are not allowed`, nil},
+		{"alias without an anchor", "*secret-value\n", "aliases are not allowed", nil},
+		{"long unknown key", strings.Repeat("k", 50) + ": 1\n", `line 1: unknown key "` + strings.Repeat("k", 40) + `…"`, nil},
+		{"long network name", "version: 1\nmode: on\nnetworks:\n  - name: " + strings.Repeat("n", 50) + "\n", `line 4: networks[0] "` + strings.Repeat("n", 40) + `…": range is required`, nil},
 		{"merge key", "version: 1\nmode: off\n<<: {mode: on}\n", "line 3: merge keys are not allowed", nil},
 		{"unknown key", "version: 1\nmode: off\nnetwork: []\n", `line 3: unknown key "network"`, nil},
 		{"unknown network key", "version: 1\nmode: on\nnetworks:\n  - name: Office\n    range: 203.0.113.0/28\n    cidr: 203.0.113.0/28\n", `line 6: networks[0] "Office": unknown key "cidr"`, nil},

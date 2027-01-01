@@ -37,7 +37,8 @@ func NewConfiguredFollower(store *Store, now func() time.Time, rule Rule) *Follo
 }
 
 func copyRule(rule Rule) Rule {
-	rule.Networks = append([]Network(nil), rule.Networks...)
+	// Never nil: the API answers the networks as a list.
+	rule.Networks = append([]Network{}, rule.Networks...)
 	return rule
 }
 
@@ -52,9 +53,7 @@ func (f *Follower) Current() (Rule, bool) {
 	if s == nil {
 		return Rule{}, false
 	}
-	rule := s.Effective(f.now())
-	rule.Networks = append([]Network(nil), rule.Networks...)
-	return rule, true
+	return copyRule(s.Effective(f.now())), true
 }
 
 func (f *Follower) Refresh(ctx context.Context) error {

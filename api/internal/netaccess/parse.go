@@ -32,6 +32,9 @@ func ParseRule(data []byte, trusted []netip.Prefix) (Rule, error) {
 	if len(data) > MaxDocumentBytes {
 		return Rule{}, documentError(1, "network access document is larger than 256 KiB")
 	}
+	if err := refuseHiddenLineBreaks(data); err != nil {
+		return Rule{}, err
+	}
 	if json.Valid(data) {
 		data = joinSurrogateEscapes(data)
 	}
@@ -41,12 +44,12 @@ func ParseRule(data []byte, trusted []netip.Prefix) (Rule, error) {
 		if errors.Is(err, io.EOF) {
 			return Rule{}, documentError(1, "empty network access document")
 		}
-		return Rule{}, err
+		return Rule{}, syntaxError(err)
 	}
 	var second yaml.Node
 	if err := decoder.Decode(&second); !errors.Is(err, io.EOF) {
 		if err != nil {
-			return Rule{}, err
+			return Rule{}, syntaxError(err)
 		}
 		return Rule{}, documentError(second.Line, "exactly one document is allowed")
 	}
@@ -71,7 +74,7 @@ func ParseRule(data []byte, trusted []netip.Prefix) (Rule, error) {
 		case "networks":
 			networksNode = entry.value
 		default:
-			return Rule{}, documentError(entry.key.Line, "unknown key %q", entry.key.Value)
+			return Rule{}, documentError(entry.key.Line, "unknown key %q", shorten(entry.key.Value))
 		}
 	}
 	if versionNode == nil {
@@ -117,7 +120,7 @@ func ParseRule(data []byte, trusted []netip.Prefix) (Rule, error) {
 					return Rule{}, documentError(key.Line, "networks[%d]: keys must be text", i)
 				}
 				if seen[key.Value] {
-					return Rule{}, documentError(key.Line, "%sduplicate key %q", networkPrefix(i, position.name), key.Value)
+					return Rule{}, documentError(key.Line, "%sduplicate key %q", networkPrefix(i, position.name), shorten(key.Value))
 				}
 				seen[key.Value] = true
 				position.fieldLines[key.Value] = value.Line
@@ -139,7 +142,7 @@ func ParseRule(data []byte, trusted []netip.Prefix) (Rule, error) {
 					}
 					in.Use = value.Value
 				default:
-					return Rule{}, documentError(key.Line, "%sunknown key %q", networkPrefix(i, position.name), key.Value)
+					return Rule{}, documentError(key.Line, "%sunknown key %q", networkPrefix(i, position.name), shorten(key.Value))
 				}
 			}
 			if in.Name == "" {
@@ -161,6 +164,35 @@ func ParseRule(data []byte, trusted []netip.Prefix) (Rule, error) {
 		network.ID = network.Range.String() + "/" + network.Use
 	}
 	return rule, nil
+}
+
+// syntaxError hides the text after an unknown alias's star, which the library
+// repeats: it could be a secret when the setting names a wrong file.
+func syntaxError(err error) error {
+	if strings.Contains(err.Error(), "unknown anchor") {
+		return errors.New("aliases are not allowed")
+	}
+	return err
+}
+
+// refuseHiddenLineBreaks refuses the characters that end a line for the YAML
+// parser but not in many editors: a network could hide behind one in a comment.
+func refuseHiddenLineBreaks(document []byte) error {
+	line := 1
+	for i, char := range string(document) {
+		switch char {
+		case '\n':
+			line++
+		case '\r':
+			if i+1 < len(document) && document[i+1] == '\n' {
+				continue
+			}
+			return documentError(line, "only LF or CRLF may end a line")
+		case '\u0085', '\u2028', '\u2029':
+			return documentError(line, "only LF or CRLF may end a line")
+		}
+	}
+	return nil
 }
 
 // joinSurrogateEscapes writes each pair of JSON escapes such as \ud83d\ude80 as
@@ -210,7 +242,7 @@ func mappingEntries(node *yaml.Node, prefix string) ([]mappingEntry, error) {
 			return nil, documentError(key.Line, "keys must be text")
 		}
 		if seen[key.Value] {
-			return nil, documentError(key.Line, "%sduplicate key %q", prefix, key.Value)
+			return nil, documentError(key.Line, "%sduplicate key %q", prefix, shorten(key.Value))
 		}
 		seen[key.Value] = true
 		entries = append(entries, mappingEntry{key: key, value: value})
@@ -227,6 +259,9 @@ func refuseYAMLReferences(document *yaml.Node) error {
 		{func(n *yaml.Node) bool { return n.Kind == yaml.AliasNode }, "aliases are not allowed"},
 		{func(n *yaml.Node) bool { return n.Tag == "!!merge" }, "merge keys are not allowed"},
 		{func(n *yaml.Node) bool { return n.Anchor != "" }, "anchors are not allowed"},
+		{func(n *yaml.Node) bool {
+			return n.Kind == yaml.MappingNode && n.ShortTag() != "!!map" || n.Kind == yaml.SequenceNode && n.ShortTag() != "!!seq"
+		}, "tags are not allowed"},
 	} {
 		var walk func(*yaml.Node, string) error
 		walk = func(n *yaml.Node, prefix string) error {
@@ -285,7 +320,17 @@ func networkPrefix(index int, name string) string {
 	if name == "" {
 		return fmt.Sprintf("networks[%d]: ", index)
 	}
-	return fmt.Sprintf("networks[%d] %q: ", index, name)
+	return fmt.Sprintf("networks[%d] %q: ", index, shorten(name))
+}
+
+// shorten keeps a wrong file's text out of the startup log.
+func shorten(text string) string {
+	const limit = 40
+	runes := []rune(text)
+	if len(runes) <= limit {
+		return text
+	}
+	return string(runes[:limit]) + "…"
 }
 
 func validateDocumentError(err error, modeNode, networksNode *yaml.Node, positions []networkPosition) error {

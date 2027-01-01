@@ -138,7 +138,7 @@ The readiness check (`POST /api/v1/admin/agent-readiness/run`) is stricter: with
 
 ### Allowed networks in configuration
 
-`ADMIN_NETWORK_ACCESS_FILE` names a JSON or YAML file, and `ADMIN_NETWORK_ACCESS` holds the same document as text. JSON is read through the YAML parser, so either output of Terraform's `jsonencode` or `yamlencode` is accepted. The document is at most 256 KiB and exactly one document; anchors, aliases and merge keys are refused. Unknown or duplicate keys, a missing or wrong `version`, a missing or wrong `mode`, wrong value types, an unreadable file and empty text stop startup. Errors name the line, and the network's position and name when the error belongs to one network.
+`ADMIN_NETWORK_ACCESS_FILE` names a JSON or YAML file, and `ADMIN_NETWORK_ACCESS` holds the same document as text. JSON is read through the YAML parser, so either output of Terraform's `jsonencode` or `yamlencode` is accepted. The document is at most 256 KiB and exactly one document; anchors, aliases, merge keys and tags are refused, and so is a line break other than LF or CRLF. Unknown or duplicate keys, a missing or wrong `version`, a missing or wrong `mode`, wrong value types, an unreadable file and empty text stop startup. Errors normally name the line, and the network's position and name when the error belongs to one network.
 
 ```yaml
 version: 1
@@ -151,9 +151,9 @@ networks:
     use: tokens
 ```
 
-`version` must be the number `1`. `mode` is `off`, `watch` or `on`; quote `on` and `off` or leave them unquoted, but the booleans `true` and `false` are refused. `networks` may be empty. Each network needs `name` and `range`; `use` is `all` or `tokens`, with `all` when absent. A network in the file has no `id`: the server derives a stable one from the normalized range and use. The same range width, network count and `TRUSTED_PROXIES` limits as an admin-saved rule apply, and validation errors stop startup.
+`version` must be the number `1`. `mode` is `off`, `watch` or `on`; quote `on` and `off` or leave them unquoted, but the booleans `true` and `false` are refused. `networks` may be empty. Each network needs `name` and `range`; `use` is `all` or `tokens`, with `all` when absent. A network in the file has no `id`: the server derives a stable one from the normalized range and use. Normalizing widens an address with a prefix to its whole range: `10.1.2.3/8` becomes `10.0.0.0/8`. The same range width, network count and `TRUSTED_PROXIES` limits as an admin-saved rule apply, and validation errors stop startup.
 
-A configured rule replaces the stored rule as soon as the server starts. It is not read again and does not use the database, so changing the file or variable has no effect until a restart. The stored rule is not changed and applies again after the configuration is removed and the server restarts. While the configuration is present, reads report source `configuration`, configured networks have `last_used_at` null, and writes through the API answer `409` with `network_access_configured`. Mode `on` without an `all` network logs one startup warning because people cannot sign in through it.
+A configured rule replaces the stored rule as soon as the server starts. Set it on every server of the site: a server without it applies the stored rule, which may be `off`, and accepts changes to it. It is not read again and does not use the database, so changing the file or variable has no effect until a restart. The stored rule is not changed and applies again after the configuration is removed and the server restarts. While the configuration is present, reads report source `configuration`, configured networks have `last_used_at` null, and writes through the API answer `409` with `network_access_configured`. Mode `on` without an `all` network logs one startup warning because people cannot sign in through it.
 
 `ADMIN_NETWORK_ACCESS=off` is the recovery setting, not a document. It wins over `ADMIN_NETWORK_ACCESS_FILE`, keeps the stored rule editable, and stops every network rule from being applied until the variable is removed and the server restarts.
 

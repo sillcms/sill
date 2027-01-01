@@ -100,7 +100,9 @@ The command prints `200` with the VPN on and `403` with the VPN off. Keep a way 
 
 ## Keep the allowed networks in code
 
-Keep the rule in the server's configuration when it should be reviewed with the rest of the infrastructure or shared by several installations. The configured rule replaces the rule stored in the admin when the server starts. The stored rule is not changed and applies again when the configuration is removed and the server restarts.
+Keep the rule in the server's configuration when it should be reviewed with the rest of the infrastructure or shared by several installations. The configured rule replaces the rule stored in the admin when the server starts. The stored rule is not changed and applies again when the configuration is removed and the server restarts. Give every server of the site the same rule: a server without it applies the stored one.
+
+First [check that Sill sees people's own addresses](#check-that-sill-sees-peoples-own-addresses). The server can't test a file for that when it starts, and a file that lists your proxy's address lets in everyone who comes through the proxy.
 
 Write the rule as YAML, or as JSON with the same keys:
 
@@ -187,7 +189,7 @@ terraform output -raw yaml > network-access.yaml
 
 `terraform output -raw json` is accepted too. How the output reaches the host depends on the host: write it in a deployment step, or read it there and set `ADMIN_NETWORK_ACCESS`.
 
-If a wrong file stops the server or locks everyone out, set `ADMIN_NETWORK_ACCESS=off` and restart the server (with Compose, use the recreate command above). That value wins even when `ADMIN_NETWORK_ACCESS_FILE` is still set, so the broken file is not read; it also turns every network rule off while `off` is set. Correct or remove the configuration, remove `off`, and restart again.
+If a wrong file stops the server or locks everyone out, set `ADMIN_NETWORK_ACCESS=off` and restart the server (with Compose, use the recreate command above). If a Compose override holds the document in `ADMIN_NETWORK_ACCESS`, write `off` there in its place: the override wins over `.env`. That value wins even when `ADMIN_NETWORK_ACCESS_FILE` is still set, so the broken file is not read; it also turns every network rule off while `off` is set. Correct or remove the configuration, remove `off`, and restart again.
 
 ## Give the admin no public address
 
