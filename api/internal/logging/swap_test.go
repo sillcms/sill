@@ -100,6 +100,88 @@ func swapTestSetup(t *testing.T) (func(context.Context) error, *Monitor) {
 	return shutdown, monitor
 }
 
+func TestStoredConnectionExportsGzipWhateverEnvironmentSays(t *testing.T) {
+	recorder := &otlRecorder{}
+	collector := httptest.NewServer(http.HandlerFunc(recorder.serve))
+	defer collector.Close()
+	shutdown, monitor := swapTestSetup(t)
+	defer func() { _ = shutdown(context.Background()) }()
+	t.Setenv("OTEL_EXPORTER_OTLP_COMPRESSION", "none")
+	t.Setenv("OTEL_EXPORTER_OTLP_LOGS_COMPRESSION", "none")
+	t.Setenv("OTEL_EXPORTER_OTLP_METRICS_COMPRESSION", "none")
+
+	var counter metric.Int64Counter
+	var provider metric.MeterProvider
+	if err := monitor.OnMeterProvider(func(next metric.MeterProvider) error {
+		provider = next
+		counter, _ = provider.Meter("swap-compression-test").Int64Counter("swap.compression.counter")
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	config := &ExporterConfig{
+		Address: collector.URL, HeaderName: "x-api-key", Key: Secret("stored-compression-key"),
+		Logs: true, Metrics: true, Transport: collector.Client().Transport,
+	}
+	if err := monitor.Swap(context.Background(), config); err != nil {
+		t.Fatalf("swap on: %v", err)
+	}
+	slog.Info("stored gzip log")
+	if err := monitor.logState.Load().provider.ForceFlush(context.Background()); err != nil {
+		t.Fatalf("flush logs: %v", err)
+	}
+	counter.Add(context.Background(), 1)
+	if err := provider.(interface{ ForceFlush(context.Context) error }).ForceFlush(context.Background()); err != nil {
+		t.Fatalf("flush metrics: %v", err)
+	}
+	testLog, err := monitor.TestLogIf(context.Background(), func() bool { return true })
+	if err != nil {
+		t.Fatalf("stored test log: %v", err)
+	}
+	if !testLog.Accepted {
+		t.Fatalf("stored test log = %+v, want accepted", testLog)
+	}
+	candidate, err := monitor.TestConnection(context.Background(), config)
+	if err != nil {
+		t.Fatalf("candidate connection: %v", err)
+	}
+	if !candidate.Accepted {
+		t.Fatalf("candidate connection = %+v, want accepted", candidate)
+	}
+
+	logs := recorder.forPath("/v1/logs")
+	if len(logs) != 3 {
+		t.Fatalf("got %d logs requests, want the stored log, its test log and the candidate try", len(logs))
+	}
+	metrics := recorder.forPath("/v1/metrics")
+	if len(metrics) != 2 {
+		t.Fatalf("got %d metrics requests, want the stored export and the candidate try", len(metrics))
+	}
+	for _, request := range append(logs, metrics...) {
+		if request.contentEncoding != "gzip" {
+			t.Fatalf("%s content encoding = %q, want gzip", request.path, request.contentEncoding)
+		}
+	}
+	for _, request := range logs {
+		var export collogpb.ExportLogsServiceRequest
+		if err := proto.Unmarshal(request.body, &export); err != nil {
+			t.Fatalf("logs body is not a valid export: %v", err)
+		}
+		if len(export.ResourceLogs) == 0 {
+			t.Fatal("logs export has no resource logs")
+		}
+	}
+	for _, request := range metrics {
+		var export colmetricpb.ExportMetricsServiceRequest
+		if err := proto.Unmarshal(request.body, &export); err != nil {
+			t.Fatalf("metrics body is not a valid export: %v", err)
+		}
+		if len(export.ResourceMetrics) == 0 {
+			t.Fatal("metrics export has no resource metrics")
+		}
+	}
+}
+
 func TestSwapSendsLogsAndTurnsThemOff(t *testing.T) {
 	receiver := &otlLogReceiver{}
 	collector := httptest.NewServer(http.HandlerFunc(receiver.serve))
