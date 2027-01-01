@@ -2,7 +2,7 @@ import { zodResolver } from '@hookform/resolvers/zod';
 import { useMutation, useQuery, useQueryClient, useSuspenseQuery } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { Controller, useForm } from 'react-hook-form';
+import { Controller, useForm, useWatch } from 'react-hook-form';
 import { z } from 'zod';
 import { ApiError, errorText, sessionQuery } from './api';
 import { formatDateTime } from './format';
@@ -391,7 +391,7 @@ function ConnectedHostCard({
             trigger={<Button variant="danger">Disconnect</Button>}
             role="alertdialog"
             title={`Disconnect ${host.name}?`}
-            description={`Sill deletes the key and stops publishing there.${siteGone ? '' : ` The site stays online at ${connection.address} until you remove it at ${host.name}.`}`}
+            description={`Sill deletes the key and stops publishing there.${siteGone ? '' : ` The site stays online at ${connection.address} until you remove it at ${host.name}.`} The key itself keeps working until you delete it at ${host.keyHost}.`}
           >
             <div className="pg-row pg-end">
               <Button onClick={() => setDisconnectOpen(false)}>Keep connected</Button>
@@ -465,6 +465,7 @@ function ReplaceKeyForm({ host, open, version, onClose, onConflict }: { host: Re
         {host.replaceNote}{' '}
         {host.keyPage && <a href={host.keyPage} target="_blank" rel="noreferrer">Open API tokens at {host.keyHost}</a>}
       </p>
+      <p className="pg-note">The old key keeps working until you delete it at {host.keyHost}. Do that after Sill has saved the new one.</p>
       <Field label="New API token" error={errors.key?.message} description="Stored encrypted and never shown again.">
         <Input type="password" autoComplete="new-password" spellCheck={false} {...register('key')} />
       </Field>
@@ -477,6 +478,8 @@ function ReplaceKeyForm({ host, open, version, onClose, onConflict }: { host: Re
     </form>
   );
 }
+
+const bareAddress = (address: string) => address.replace(/^https?:\/\//, '').replace(/\/$/, '');
 
 function safeHostAddress(address: string): string | undefined {
   try {
@@ -541,6 +544,9 @@ function ConnectHostForm({ host, open, onClose, onConflict }: { host: Publishing
     if (projects?.length) projectStepRef.current?.querySelector<HTMLElement>('[role="combobox"]')?.focus();
   }, [projects]);
 
+  const chosen = useWatch({ control, name: 'project' });
+  const chosenAddress = projects?.find((project) => project[host.projectValue] === chosen)?.address;
+
   const keyError = errors.key?.message;
   useEffect(() => {
     if (!keyError) return;
@@ -556,9 +562,7 @@ function ConnectHostForm({ host, open, onClose, onConflict }: { host: Publishing
     try {
       const result = await testPublishingHostKey({ kind: host.kind, key: values.key, ...(host.accountId ? { account_id: values.account_id } : {}) });
       if (checked !== typed.current) return;
-      const list = result.projects ?? [];
-      setProjects(list);
-      setValue('project', list[0]?.[host.projectValue] ?? '');
+      setProjects(result.projects ?? []);
     } catch (err) {
       if (checked !== typed.current) return;
       setProjects(null);
@@ -652,11 +656,14 @@ function ConnectHostForm({ host, open, onClose, onConflict }: { host: Publishing
                 <div ref={projectStepRef}>
                   <Select
                     label={host.projectLabel}
-                    options={projects.map((project) => ({ value: project[host.projectValue], label: project.name }))}
+                    options={projects.map((project) => ({ value: project[host.projectValue], label: project.name, sub: bareAddress(project.address) }))}
+                    placeholder={`Choose a ${host.project}`}
                     value={field.value}
                     onValueChange={field.onChange}
                     name={field.name}
-                    description="Publishing replaces what is online there now."
+                    description={chosenAddress
+                      ? `Publishing replaces what is online at ${bareAddress(chosenAddress)} now, and at the ${host.project}'s other addresses.`
+                      : 'Publishing replaces what is online there now.'}
                   />
                   {errors.project?.message && (
                     <p role="alert" className="ui-error">
@@ -667,7 +674,7 @@ function ConnectHostForm({ host, open, onClose, onConflict }: { host: Publishing
               )}
             />
             <div className="pg-row">
-              <Button variant="primary" onClick={() => void connect()} busy={connecting}>
+              <Button variant="primary" onClick={() => void connect()} busy={connecting} disabled={!chosen}>
                 {connecting ? 'Connecting…' : 'Connect'}
               </Button>
               <Button onClick={onClose}>Cancel</Button>
