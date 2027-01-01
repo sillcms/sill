@@ -121,15 +121,19 @@ func TestCounterCapsTheStoredRows(t *testing.T) {
 	if leaked {
 		t.Fatal("the 10,001st address became its own row")
 	}
-	c.Record(netaccess.Attempt{Address: "203.0.113.8", Kind: "admin", At: at, Blocked: true})
+	c.Record(netaccess.Attempt{Address: "203.0.113.8", Kind: "admin", At: at, Blocked: true, Reason: "gateway"})
 	if err := c.Flush(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	if err := pool.QueryRow(t.Context(), `SELECT count(*), (SELECT count FROM network_access_attempts WHERE address = 'other') FROM network_access_attempts`).Scan(&rows, &other); err != nil {
+	var gatewayOther int
+	if err := pool.QueryRow(t.Context(), `SELECT count(*),
+		coalesce((SELECT sum(count) FROM network_access_attempts WHERE address = 'other' AND reason = 'network'), 0),
+		coalesce((SELECT sum(count) FROM network_access_attempts WHERE address = 'other' AND reason = 'gateway'), 0)
+		FROM network_access_attempts`).Scan(&rows, &other, &gatewayOther); err != nil {
 		t.Fatal(err)
 	}
-	if rows != 10000 || other != 2 {
-		t.Fatalf("rows %d other %d, want 10,000 rows and two overflow attempts", rows, other)
+	if rows != 10001 || other != 1 || gatewayOther != 1 {
+		t.Fatalf("rows %d network other %d gateway other %d, want 10,001 rows and one overflow attempt for each reason", rows, other, gatewayOther)
 	}
 }
 

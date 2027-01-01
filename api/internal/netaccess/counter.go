@@ -140,7 +140,7 @@ func (c *Counter) Flush(ctx context.Context) error {
 				CASE WHEN fits THEN kind ELSE 'other' END AS kind,
 				CASE WHEN fits THEN subject ELSE '' END AS subject,
 				CASE WHEN fits THEN day ELSE DATE '1970-01-01' END AS day,
-				CASE WHEN fits THEN reason ELSE 'network' END AS reason,
+				reason,
 				sum(count) AS count, sum(blocked_count) AS blocked_count, max(last_at) AS last_at FROM placed GROUP BY 1,2,3,4,5
 			) INSERT INTO network_access_attempts(address,kind,subject,day,reason,count,blocked_count,last_at)
 			SELECT address,kind,subject,day,reason,count,blocked_count,last_at FROM grouped
