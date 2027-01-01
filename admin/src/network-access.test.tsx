@@ -263,6 +263,30 @@ test('without the present address the lock-out dialog offers none, and saving ag
   expect(sent.length).toBe(2);
 });
 
+test('a save waits for the present address, so no second one can bring the former back', async () => {
+  const { state, sent, reads } = fakeApi(withNetworks({ address: '203.0.113.7' }));
+  const page = await mount();
+  state.current = { ...state.current, address: '198.18.5.20', network: '' };
+  state.refusal = { status: 422, body: { detail: 'your address must belong to an all network', code: 'would_lock_out' } };
+  let release = () => {};
+  reads.hold = new Promise((resolve) => {
+    release = resolve;
+  });
+  await choose('Only from allowed networks');
+  await press('Save');
+  await until(() => reads.held === 1, 'the slow read');
+  reads.hold = undefined;
+  reads.fail = true;
+  await press('Save');
+  await page.refresh();
+  await act(async () => new Promise((resolve) => setTimeout(resolve, 60)));
+  expect(sent.length).toBe(1);
+  expect(dialog()).toBeNull();
+  release();
+  await until(() => dialog()?.textContent?.includes('198.18.5.20') ?? false, 'the dialog');
+  expect(open().textContent).not.toContain('203.0.113.7');
+});
+
 test('a failed refresh of the blocked list says so', async () => {
   const { reads } = fakeApi(withNetworks({ mode: 'on' }));
   await mount();

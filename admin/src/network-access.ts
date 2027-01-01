@@ -19,9 +19,11 @@ export const GUIDE_URL = 'https://sill-docs-4am.pages.dev/guides/secure-the-admi
 
 const BASE = '/security/network-access';
 
+export const readNetworkAccess = async (signal?: AbortSignal) => (await api<{ data: NetworkAccess }>(BASE, signal && { signal })).data;
+
 export const networkAccessQuery = queryOptions({
   queryKey: networkAccessKeys.rule(),
-  queryFn: async ({ signal }) => (await api<{ data: NetworkAccess }>(BASE, { signal })).data,
+  queryFn: ({ signal }) => readNetworkAccess(signal),
   // The former rule returns by itself when nobody confirms, here or elsewhere.
   refetchInterval: ({ state }) => (state.data?.confirm_by ? 10_000 : false),
 });

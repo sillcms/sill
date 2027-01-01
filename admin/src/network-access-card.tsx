@@ -19,10 +19,10 @@ import {
   type NetworkAccessCheck,
   type NetworkAccessInput,
   networkAccessKeys,
-  networkAccessQuery,
   type NetworkAccessNetwork,
   networkAttemptsQuery,
   type NetworkMode,
+  readNetworkAccess,
   refusalCode,
   saveNetworkAccess,
   shownRange,
@@ -51,6 +51,9 @@ const asInput = ({ id, name, range, use }: NetworkAccessNetwork) => ({ id, name,
 const shownElsewhere = (error: unknown) =>
   error instanceof ApiError && (error.proofCancelled || error.status === 401 || isNetworkRefusal(error.problem));
 
+// The rule would lock the person out, and where they are now is not known.
+class AddressUnread extends Error {}
+
 export function NetworkAccessCard({ access }: { access: NetworkAccess }) {
   const queryClient = useQueryClient();
   const [choice, setChoice] = useState<NetworkMode>();
@@ -72,23 +75,33 @@ export function NetworkAccessCard({ access }: { access: NetworkAccess }) {
     queryClient.setQueryData(networkAccessKeys.rule(), saved);
     void queryClient.invalidateQueries({ queryKey: networkAccessKeys.attempts() });
   };
+  // The dialog about a lock-out offers to add the person's address, and the
+  // refused one may be newer than the one on the page. Reading it is part of
+  // the request, so the buttons wait for it too.
+  const withPresentAddress = async (request: Promise<NetworkAccess>) => {
+    try {
+      return await request;
+    } catch (error) {
+      if (refusalCode(error) !== 'would_lock_out') throw error;
+      const present = await readNetworkAccess().catch((failure: unknown) => {
+        throw shownElsewhere(failure) ? failure : new AddressUnread();
+      });
+      await queryClient.cancelQueries({ queryKey: networkAccessKeys.rule() });
+      queryClient.setQueryData(networkAccessKeys.rule(), present);
+      throw error;
+    }
+  };
   // True when the error needs no further message from the caller.
   const explain = (error: unknown): boolean => {
+    if (error instanceof AddressUnread) {
+      setAdding(undefined);
+      setProblem('This would lock you out, so nothing was changed. Your present address could not be read. Try again.');
+      return true;
+    }
     const code = refusalCode(error);
     if (code === 'would_lock_out') {
       setAdding(undefined);
-      // The refused address may be newer than the one on the page, and the
-      // dialog offers to add it: without the present one it stays closed.
-      const present = async () => {
-        await queryClient.cancelQueries({ queryKey: networkAccessKeys.rule() });
-        await queryClient.fetchQuery({ ...networkAccessQuery, staleTime: 0, retry: false });
-      };
-      void present().then(
-        () => setLockOut(true),
-        (failure: unknown) => {
-          if (!shownElsewhere(failure)) setProblem('This would lock you out, so nothing was changed. Your present address could not be read. Save again to retry.');
-        },
-      );
+      setLockOut(true);
       return true;
     }
     const conflict = error instanceof ApiError && error.status === 409;
@@ -103,13 +116,13 @@ export function NetworkAccessCard({ access }: { access: NetworkAccess }) {
   };
 
   const save = useMutation({
-    mutationFn: saveNetworkAccess,
+    mutationFn: (rule: NetworkAccessInput) => withPresentAddress(saveNetworkAccess(rule)),
     meta: { errorToast: false },
     onMutate: () => setProblem(''),
     onSuccess: follow,
   });
   const confirm = useMutation({
-    mutationFn: confirmNetworkAccess,
+    mutationFn: (version: string) => withPresentAddress(confirmNetworkAccess(version)),
     meta: { errorToast: false },
     onMutate: () => setProblem(''),
     onSuccess: async (saved) => {
