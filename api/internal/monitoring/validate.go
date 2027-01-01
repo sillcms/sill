@@ -3,6 +3,7 @@ package monitoring
 import (
 	"net/netip"
 	"net/url"
+	"slices"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -132,11 +133,22 @@ func NormalizeAddress(raw string, allowPrivate bool) (string, error) {
 	return address, nil
 }
 
+// metadataAddresses hand out a cloud server's credentials outside the
+// link-local ranges: AWS, EKS Pod Identity, Google Cloud and Alibaba Cloud.
+var metadataAddresses = []netip.Addr{
+	netip.MustParseAddr("fd00:ec2::254"),
+	netip.MustParseAddr("fd00:ec2::23"),
+	netip.MustParseAddr("fd20:ce::254"),
+	netip.MustParseAddr("100.100.100.200"),
+}
+
+// metadataAddress also covers every link-local address: clouds answer on
+// several of them, and a collector has no reason to use one.
 func metadataAddress(host string) bool {
 	ip, err := netip.ParseAddr(host)
 	if err != nil {
 		return false
 	}
 	ip = ip.Unmap().WithZone("")
-	return ip == netip.MustParseAddr("169.254.169.254") || ip == netip.MustParseAddr("fd00:ec2::254")
+	return ip.IsLinkLocalUnicast() || slices.Contains(metadataAddresses, ip)
 }

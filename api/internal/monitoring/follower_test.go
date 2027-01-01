@@ -175,3 +175,57 @@ func TestFollowerKeepsWhatRunsWhenTheKeyIsUnreadable(t *testing.T) {
 		t.Fatalf("status with an unreadable key = %+v, want the first connection still running", status)
 	}
 }
+
+func TestFollowerStopsWhenTheConnectionIsOffAndItsKeyUnreadable(t *testing.T) {
+	pool := testdb.Open(t)
+	readable, err := monitoring.NewStore(pool, "test session encryption key", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	other, err := monitoring.NewStore(pool, "another session encryption key", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	monitor := testMonitor(t)
+	follower := monitoring.NewFollower(readable, monitor, monitoring.ExportTransport(true))
+	follower.CheckInterval = 30 * time.Millisecond
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	go func() { _ = follower.Run(ctx) }()
+
+	input := monitoring.Input{
+		Label: "Operations", Address: acceptingCollector(t).URL, HeaderName: "x-api-key",
+		Key: logging.Secret("first-key"), Logs: true,
+	}
+	connection, err := readable.Connect(t.Context(), input, testdb.User(t, pool, "administrator"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitForStatus(t, monitor, true, "")
+	if connection, err = other.Replace(t.Context(), connection.ID, connection.Version, input); err != nil {
+		t.Fatal(err)
+	}
+	off := false
+	if _, err := other.Update(t.Context(), connection.ID, connection.Version, monitoring.Settings{Enabled: &off}); err != nil {
+		t.Fatal(err)
+	}
+	waitForStatus(t, monitor, false, "")
+}
+
+func TestExportTransportNeverDialsCloudMetadata(t *testing.T) {
+	for _, address := range []string{"169.254.169.254", "169.254.170.2", "[fd00:ec2::23]", "[fd20:ce::254]", "100.100.100.200"} {
+		request, err := http.NewRequestWithContext(t.Context(), http.MethodGet, "http://"+address+"/", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+		response, err := monitoring.ExportTransport(true).RoundTrip(request.WithContext(ctx))
+		cancel()
+		if err == nil {
+			_ = response.Body.Close()
+		}
+		if err == nil || !strings.Contains(err.Error(), "cloud metadata") {
+			t.Errorf("dial %s = %v, want it refused before connecting", address, err)
+		}
+	}
+}

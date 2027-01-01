@@ -5,7 +5,6 @@ import (
 	"errors"
 	"net"
 	"net/http"
-	"net/netip"
 	"syscall"
 	"time"
 
@@ -64,12 +63,7 @@ func metadataRefusingControl(_, address string, _ syscall.RawConn) error {
 	if err != nil {
 		return err
 	}
-	ip, err := netip.ParseAddr(host)
-	if err != nil {
-		return err
-	}
-	ip = ip.Unmap().WithZone("")
-	if ip == netip.MustParseAddr("169.254.169.254") || ip == netip.MustParseAddr("fd00:ec2::254") {
+	if metadataAddress(host) {
 		return errors.New("host resolves to a cloud metadata address")
 	}
 	return nil
@@ -150,7 +144,9 @@ func (f *Follower) sync(ctx context.Context) error {
 		f.loaded = true
 		return nil
 	}
-	if err != nil {
+	// A connection that is off stops here even when its key can't be read, as
+	// after restoring a copy from a server with another key.
+	if err != nil && (!errors.Is(err, ErrKeyUnreadable) || credentials.Connection.Enabled) {
 		return err
 	}
 	if f.loaded && f.applied == credentials.Connection.Version {
