@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"errors"
 	"log/slog"
 	"net"
 	"net/netip"
@@ -22,6 +23,23 @@ func networkPath(raw string) string {
 	return netaccess.PathKey(raw)
 }
 
+var errNetworkAccessConfigured = errors.New("network access is set in the server's configuration")
+
+func configuredNetworkAccess(d Deps) (netaccess.Rule, bool) {
+	if d.NetworkAccess == nil || !d.NetworkAccess.Configured() {
+		return netaccess.Rule{}, false
+	}
+	rule, ready := d.NetworkAccess.Current()
+	return rule, ready
+}
+
+func readNetworkAccessState(c fiber.Ctx, d Deps) (netaccess.State, error) {
+	if rule, ok := configuredNetworkAccess(d); ok {
+		return netaccess.State{Rule: rule}, nil
+	}
+	return d.NetworkAccessStore.ReadSettled(c.Context())
+}
+
 func registerNetworkAccessRoutes(adm fiber.Router, d Deps) {
 	const base = "/security/network-access"
 	manage := auth.Require(auth.CapSettingsManage)
@@ -34,6 +52,9 @@ func registerNetworkAccessRoutes(adm fiber.Router, d Deps) {
 	view := func(c fiber.Ctx, state netaccess.State) error {
 		address := sitecache.ClientIP(c, d.TrustedProxies)
 		source := "admin"
+		if _, configured := configuredNetworkAccess(d); configured {
+			source = "configuration"
+		}
 		if d.NetworkAccessOff {
 			source = "environment"
 		}
@@ -57,7 +78,7 @@ func registerNetworkAccessRoutes(adm fiber.Router, d Deps) {
 		}
 	}
 	adm.Get(base, manage, refuseScopedToken, available, func(c fiber.Ctx) error {
-		state, err := d.NetworkAccessStore.ReadSettled(c.Context())
+		state, err := readNetworkAccessState(c, d)
 		if err != nil {
 			return err
 		}
@@ -67,6 +88,9 @@ func registerNetworkAccessRoutes(adm fiber.Router, d Deps) {
 		u, err := sessionCookieUser(c)
 		if err != nil {
 			return err
+		}
+		if _, configured := configuredNetworkAccess(d); configured {
+			return errNetworkAccessConfigured
 		}
 		type input struct {
 			Mode     string                   `json:"mode"`
@@ -107,6 +131,9 @@ func registerNetworkAccessRoutes(adm fiber.Router, d Deps) {
 		if err != nil {
 			return err
 		}
+		if _, configured := configuredNetworkAccess(d); configured {
+			return errNetworkAccessConfigured
+		}
 		type input struct {
 			Version uuid.UUID `json:"version"`
 		}
@@ -141,7 +168,7 @@ func registerNetworkAccessRoutes(adm fiber.Router, d Deps) {
 		if err != nil {
 			return err
 		}
-		state, err := d.NetworkAccessStore.ReadSettled(c.Context())
+		state, err := readNetworkAccessState(c, d)
 		if err != nil {
 			return err
 		}
@@ -266,7 +293,9 @@ func networkAccess(d Deps) fiber.Handler {
 		if d.NetworkAccessCounter != nil && (rule.Mode == "watch" || rule.Mode == "on") {
 			now := time.Now().UTC()
 			if decision.Allowed {
-				d.NetworkAccessCounter.Used(decision.NetworkID, now)
+				if !d.NetworkAccess.Configured() {
+					d.NetworkAccessCounter.Used(decision.NetworkID, now)
+				}
 			} else {
 				d.NetworkAccessCounter.Record(netaccess.Attempt{
 					Address: address, Kind: networkAttemptKind(c), Subject: d.NetworkAccessSubjects.Name(c.Context(), address, c.Get(fiber.HeaderAuthorization), c.Cookies(auth.SessionCookieName)), At: now, Blocked: rule.Mode == "on",

@@ -460,6 +460,36 @@ test('watching says who would have been blocked, and off shows no list', async (
   await until(() => !text().includes('last 7 days'), 'the list to go');
 });
 
+test('a rule from the server settings can be read and checked, not changed', async () => {
+  const fixed = [office, build].map((n) => ({ ...n, last_used_at: null }));
+  const { state } = fakeApi(withNetworks({ mode: 'on', networks: fixed, source: 'configuration', version: NONE }));
+  await mount();
+  await shows('Set in the server configuration');
+  await shows('Nobody so far.');
+  const buttons = [...card().querySelectorAll('button')].map((b) => b.getAttribute('aria-label') ?? b.textContent);
+  expect(buttons).toEqual(['Check', 'Refresh']);
+  const radios = [...card().querySelectorAll<HTMLInputElement>('input[type="radio"]')];
+  expect(radios.map((r) => [r.disabled, r.checked])).toEqual([[true, false], [true, false], [true, true]]);
+  // Uses are not counted for these networks.
+  expect(card().textContent).not.toContain('Not used yet');
+  state.check = { allowed_for_people: true, allowed_for_tokens: true, network: 'office' };
+  await type('Check an address', '203.0.113.9', card());
+  await press('Check');
+  await shows('203.0.113.9 may open the admin.');
+});
+
+test('a save after the server got its rule from the settings shows that rule, and blames nobody', async () => {
+  const { state } = fakeApi(withNetworks());
+  await mount();
+  state.current = withNetworks({ mode: 'watch', source: 'configuration', version: NONE });
+  state.refusal = { status: 409, body: { detail: 'set in the configuration', code: 'network_access_configured' } };
+  await choose('Only from allowed networks');
+  await press('Save');
+  await shows('Set in the server configuration');
+  expect(text()).not.toContain('Someone else changed');
+  expect(card().querySelectorAll<HTMLInputElement>('input[type="radio"]')[1]?.checked).toBe(true);
+});
+
 test('only an address counts as an address', () => {
   for (const good of ['203.0.113.7', '0.0.0.0', '2001:db8::1', '::1', '::ffff:192.0.2.1']) expect([good, isAddress(good)]).toEqual([good, true]);
   for (const bad of ['', '203.0.113', '203.0.113.256', '203.0.113.7.', '01.2.3.4', 'example.com', '203.0.113.0/28', 'fe80::1%en0', '2001:db8::1::2', '1:2']) expect([bad, isAddress(bad)]).toEqual([bad, false]);

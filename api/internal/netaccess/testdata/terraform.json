@@ -1,0 +1,1 @@
+{"mode":"on","networks":[{"name":"Office VPN","range":"203.0.113.0/28"},{"name":"Office VPN, IPv6","range":"2001:db8:42::/48"},{"name":"Build server","range":"198.51.100.4","use":"tokens"}],"version":1}

@@ -35,6 +35,7 @@ import (
 	"gocms/api/internal/logging"
 	"gocms/api/internal/mcpserver"
 	"gocms/api/internal/netaccess"
+	"gocms/api/internal/netaccess/subjects"
 	"gocms/api/internal/redirects"
 	"gocms/api/internal/storage"
 )
@@ -105,7 +106,7 @@ type NotFoundRecorder interface {
 type Config struct {
 	NetworkAccess         *netaccess.Follower
 	NetworkAccessCounter  *netaccess.Counter
-	NetworkAccessSubjects *netaccess.Subjects
+	NetworkAccessSubjects *subjects.Lookup
 	NetworkAccessOff      bool
 	Origin                string
 	APIOrigin             string
@@ -196,7 +197,7 @@ type SiteBehavior struct {
 type frontDoor struct {
 	networkAccess         *netaccess.Follower
 	networkAccessCounter  *netaccess.Counter
-	networkAccessSubjects *netaccess.Subjects
+	networkAccessSubjects *subjects.Lookup
 	networkAccessOff      bool
 	origin                *url.URL
 	apiOrigin             *url.URL
@@ -330,7 +331,7 @@ func NewApp(cfg Config) (*fiber.App, error) {
 	}
 	networkAccessSubjects := cfg.NetworkAccessSubjects
 	if networkAccessSubjects == nil {
-		networkAccessSubjects = netaccess.NewSubjects(nil, nil)
+		networkAccessSubjects = subjects.New(nil, nil)
 	}
 	door := &frontDoor{
 		origin: origin, apiOrigin: apiOrigin, cache: cache, redirects: cfg.Redirects, redirectHits: cfg.RedirectHits, notFound: notFound,
@@ -1574,7 +1575,9 @@ func (d *frontDoor) handleOAuthAPI(c fiber.Ctx) error {
 		decision := CheckNetwork(address, d.trustedProxies, networkPath == "/oauth/token", rule)
 		if d.networkAccessCounter != nil && (rule.Mode == "watch" || rule.Mode == "on") {
 			if decision.Allowed {
-				d.networkAccessCounter.Used(decision.NetworkID, d.now().UTC())
+				if !d.networkAccess.Configured() {
+					d.networkAccessCounter.Used(decision.NetworkID, d.now().UTC())
+				}
 			} else {
 				d.networkAccessCounter.Record(netaccess.Attempt{
 					Address: address, Kind: "oauth", Subject: d.networkAccessSubjects.Name(c.Context(), address, c.Get(fiber.HeaderAuthorization), c.Cookies(auth.SessionCookieName)), At: d.now().UTC(), Blocked: rule.Mode == "on",

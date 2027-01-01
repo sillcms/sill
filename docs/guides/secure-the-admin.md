@@ -58,12 +58,12 @@ Ask your network team for the address your VPN uses **on the internet**, often c
 
 Sill can check the address itself, before anyone signs in. The list covers the admin, its sign-in page, API tokens, MCP and connecting apps. The public site, comments, preview links and the mail provider's reports stay open. Only administrators can change it.
 
-1. [Check that Sill sees people's own addresses](#check-that-sill-sees-peoples-own-addresses). Behind a proxy that `TRUSTED_PROXIES` doesn't name, Sill refuses to turn the list on.
+1. [Check that Sill sees people's own addresses](#check-that-sill-sees-peoples-own-addresses). If you see the address of your proxy or CDN there, name it in `TRUSTED_PROXIES` first. Otherwise the list lets in everyone who comes through that proxy. Don't rely on a warning: Sill notices only a proxy that connects to it directly and sends `X-Forwarded-For` or `Forwarded`.
 2. Connect to the VPN and open **Security** in the admin. The **Network access** card shows the address you are at.
 3. Select **Add network**, and enter a name and the VPN's address or range. Add the IPv6 range the same way. For a build server, choose **API tokens only**: its address then can't be used to sign in.
 4. Choose **Watch only** and save. Nobody is blocked yet. After a few working days, look at **Would have been blocked, last 7 days** and add what is missing.
 5. Choose **Only from allowed networks** and save. Sill refuses the change if your own address isn't in the list.
-6. Select **Keep it on** within 10 minutes. Without that answer, Sill goes back to the rule from before.
+6. Select **Keep it on** within 10 minutes. Without that answer, Sill goes back to the rule from before. Sill asks again after every change to the list while it is on.
 
 People outside the list see a page that asks them to connect to the company network and shows their address. To find out whether someone could get in, enter their address under **Check an address**.
 
@@ -97,6 +97,99 @@ curl -sS -o /dev/null -w '%{http_code}\n' https://admin.example.com/login
 ```
 
 The command prints `200` with the VPN on and `403` with the VPN off. Keep a way to the server that doesn't depend on the admin, such as SSH or your host's console, so that you can correct the list when an address changes.
+
+## Keep the allowed networks in code
+
+Keep the rule in the server's configuration when it should be reviewed with the rest of the infrastructure or shared by several installations. The configured rule replaces the rule stored in the admin when the server starts. The stored rule is not changed and applies again when the configuration is removed and the server restarts. Give every server of the site the same rule: a server without it applies the stored one.
+
+First [check that Sill sees people's own addresses](#check-that-sill-sees-peoples-own-addresses). The server can't test a file for that when it starts, and a file that lists your proxy's address lets in everyone who comes through the proxy.
+
+Write the rule as YAML, or as JSON with the same keys:
+
+```yaml title="network-access.yaml"
+version: 1
+mode: on
+networks:
+  - name: Office VPN
+    range: 203.0.113.0/28
+  - name: Office VPN, IPv6
+    range: 2001:db8:42::/48
+  - name: Build server
+    range: 198.51.100.4
+    use: tokens
+```
+
+The ranges are documentation examples; replace them with your own. `use: tokens` admits only requests with a bearer token, such as a build server. Without `use`, a network admits people and tokens. The server checks the file when it starts and refuses to start on an unknown key, a duplicate key, a wrong value or a range that overlaps `TRUSTED_PROXIES`. [Allowed networks in configuration](../reference/configuration.md#allowed-networks-in-configuration) has the exact format.
+
+For the Docker setup, put `network-access.yaml` beside `docker-compose.yml` and mount it read-only in the `api` service. A `compose.override.yaml` can do that:
+
+```yaml title="compose.override.yaml"
+services:
+  api:
+    volumes:
+      - ./network-access.yaml:/run/network-access.yaml:ro
+```
+
+Set the path in `.env`:
+
+```dotenv title=".env"
+ADMIN_NETWORK_ACCESS_FILE=/run/network-access.yaml
+```
+
+When the host cannot add a file, set `ADMIN_NETWORK_ACCESS` to the same document instead. In a Compose override the variable can hold several lines:
+
+```yaml title="compose.override.yaml"
+services:
+  api:
+    environment:
+      ADMIN_NETWORK_ACCESS: |
+        version: 1
+        mode: on
+        networks:
+          - name: Office VPN
+            range: 203.0.113.0/28
+```
+
+Use the file or the variable, not both. The server reads either one only when it starts, so restart it after every change. With Compose, recreate the container because environment variables and mounts are fixed when it is created:
+
+```sh
+docker compose --profile app up -d --force-recreate api
+```
+
+The Security page then shows the rule and says that it comes from the server configuration. Nobody can change it there, and saving through the API answers `409`. Checking an address and the list of blocked attempts work as before.
+
+Terraform can produce the document without a Sill provider. This example needs no provider at all:
+
+```hcl title="main.tf"
+variable "office_ranges" {
+  type    = map(string)
+  default = { "Office VPN" = "203.0.113.0/28", "Office VPN, IPv6" = "2001:db8:42::/48" }
+}
+locals {
+  network_access = {
+    version = 1
+    mode    = "on"
+    networks = concat(
+      [for name, range in var.office_ranges : { name = name, range = range }],
+      [{ name = "Build server", range = "198.51.100.4", use = "tokens" }],
+    )
+  }
+}
+output "json" { value = jsonencode(local.network_access) }
+output "yaml" { value = yamlencode(local.network_access) }
+```
+
+Write its YAML output to the file the container mounts:
+
+```sh
+terraform init
+terraform apply
+terraform output -raw yaml > network-access.yaml
+```
+
+`terraform output -raw json` is accepted too. How the output reaches the host depends on the host: write it in a deployment step, or read it there and set `ADMIN_NETWORK_ACCESS`.
+
+If a wrong file stops the server or locks everyone out, set `ADMIN_NETWORK_ACCESS=off` and restart the server (with Compose, use the recreate command above). If a Compose override holds the document in `ADMIN_NETWORK_ACCESS`, replace the whole entry there, its `|` included, with `ADMIN_NETWORK_ACCESS: "off"`: the override wins over `.env`. That value wins even when `ADMIN_NETWORK_ACCESS_FILE` is still set, so the broken file is not read; it also turns every network rule off while `off` is set. Correct or remove the configuration, remove `off`, and restart again.
 
 ## Give the admin no public address
 
@@ -137,7 +230,7 @@ Never trust a whole network in `TRUSTED_PROXIES`. Every computer in it could the
 
 | What they see | Cause | What to do |
 | --- | --- | --- |
-| "Connect to your company network", with their address | Their address isn't in the list in Sill | Connect to the VPN and select **Try again**. If it is on, an administrator adds the address shown |
+| "Connect to your company network", with their address | Their address isn't in the list in Sill | Connect to the VPN and select **Try again**. If it is on, compare the address shown with your VPN's. An administrator adds it only if it belongs to your company |
 | The proxy's `403` text | Their address isn't in the list at the proxy | Connect to the VPN. If it is on, compare its exit address with the list |
 | The gateway's sign-in page again and again | The gateway's policy doesn't include them | Change the policy at the gateway |
 | Sill's sign-in page refuses them | The network is fine; the account isn't | See [Help someone who lost their device](admin.md#help-someone-who-lost-their-device) |

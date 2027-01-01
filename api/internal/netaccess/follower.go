@@ -10,9 +10,10 @@ import (
 )
 
 type Follower struct {
-	store *Store
-	now   func() time.Time
-	state atomic.Pointer[State]
+	configured *Rule
+	store      *Store
+	now        func() time.Time
+	state      atomic.Pointer[State]
 	// reading lets one Refresh at a time read and store, so an older read never
 	// replaces a newer one.
 	reading chan struct{}
@@ -25,17 +26,40 @@ func NewFollower(store *Store, now func() time.Time) *Follower {
 	return &Follower{store: store, now: now, reading: make(chan struct{}, 1)}
 }
 
+// NewConfiguredFollower follows a rule fixed in the server's configuration. It
+// never reads the store: the configured rule replaces the stored one until the
+// process restarts.
+func NewConfiguredFollower(store *Store, now func() time.Time, rule Rule) *Follower {
+	follower := NewFollower(store, now)
+	configured := copyRule(rule)
+	follower.configured = &configured
+	return follower
+}
+
+func copyRule(rule Rule) Rule {
+	// Never nil: the API answers the networks as a list.
+	rule.Networks = append([]Network{}, rule.Networks...)
+	return rule
+}
+
+// Configured reports that Current comes from the server's configuration.
+func (f *Follower) Configured() bool { return f.configured != nil }
+
 func (f *Follower) Current() (Rule, bool) {
+	if f.configured != nil {
+		return copyRule(*f.configured), true
+	}
 	s := f.state.Load()
 	if s == nil {
 		return Rule{}, false
 	}
-	rule := s.Effective(f.now())
-	rule.Networks = append([]Network(nil), rule.Networks...)
-	return rule, true
+	return copyRule(s.Effective(f.now())), true
 }
 
 func (f *Follower) Refresh(ctx context.Context) error {
+	if f.configured != nil {
+		return nil
+	}
 	select {
 	case f.reading <- struct{}{}:
 		defer func() { <-f.reading }()
@@ -62,6 +86,10 @@ func (f *Follower) Refresh(ctx context.Context) error {
 }
 
 func (f *Follower) Run(ctx context.Context) error {
+	if f.configured != nil {
+		<-ctx.Done()
+		return ctx.Err()
+	}
 	for {
 		if err := f.listen(ctx); ctx.Err() != nil {
 			return err

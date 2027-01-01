@@ -47,7 +47,14 @@
   min-width: 0;
 }
 
+.net-fixed {
+  border-color: var(--rev-bd);
+  background: var(--rev-bg);
+  color: inherit;
+}
+
 .net-trial p,
+.net-fixed p,
 .net-proxy p {
   margin: var(--sp-4) 0 0;
 }

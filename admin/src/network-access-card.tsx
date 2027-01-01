@@ -111,7 +111,8 @@ export function NetworkAccessCard({ access }: { access: NetworkAccess }) {
     if (conflict || code === 'proxy_not_trusted') {
       setAdding(undefined);
       setChoice(undefined);
-      if (conflict) setProblem('Someone else changed this rule. This is the newest version; make your change again if it is still needed.');
+      // The server got its rule from the settings meanwhile, and the card says so.
+      if (conflict && code !== 'network_access_configured') setProblem('Someone else changed this rule. This is the newest version; make your change again if it is still needed.');
       void queryClient.invalidateQueries({ queryKey: networkAccessKeys.rule() });
       return true;
     }
@@ -165,17 +166,18 @@ export function NetworkAccessCard({ access }: { access: NetworkAccess }) {
 
   const own = access.networks.find((n) => n.id === access.network);
   const proxy = access.proxy;
+  const fixed = access.source === 'configuration';
   return (
     <Card
       title="Network access"
       description="Open the admin only from networks you trust, such as your company VPN. Your public site stays open to everyone."
       actions={<ModeBadge access={access} />}
-      footer={
+      footer={!fixed && (
         <>
           <Button busy={busy} disabled={mode === access.mode} onClick={settle}>Discard</Button>
           <Button variant="primary" busy={busy} disabled={mode === access.mode} onClick={() => saveMode(mode)}>Save</Button>
         </>
-      }
+      )}
     >
       <div ref={now} role="group" aria-label="Network access now" tabIndex={-1} className="net-part">
         {problem && <p role="alert" className="pg-alert">{problem}</p>}
@@ -183,6 +185,13 @@ export function NetworkAccessCard({ access }: { access: NetworkAccess }) {
           <p role="note" className="net-notice">
             Turned off on the server with <code>ADMIN_NETWORK_ACCESS=off</code>. The rule below is not applied. To use it again, remove that setting and restart Sill.
           </p>
+        )}
+        {fixed && (
+          <div role="note" className="net-notice net-fixed">
+            <strong>Set in the server configuration</strong>
+            <p>This rule comes from <code>ADMIN_NETWORK_ACCESS</code> or <code>ADMIN_NETWORK_ACCESS_FILE</code>. Change it there, then restart Sill. Here you can read it and check an address.</p>
+            <p><a href={`${GUIDE_URL}#keep-the-allowed-networks-in-code`} target="_blank" rel="noreferrer">Rules in JSON, YAML or Terraform <ExternalLink size={13} aria-hidden /></a></p>
+          </div>
         )}
         {proxy && <ProxyNotice proxy={proxy} />}
         {access.applied && access.confirm_by && (
@@ -196,19 +205,19 @@ export function NetworkAccessCard({ access }: { access: NetworkAccess }) {
       </div>
       <div className="ui-field">
         <span className="ui-label">Who can open the admin</span>
-        <RadioGroup label="Who can open the admin" value={mode} onValueChange={(next) => isMode(next) && setChoice(next)}>
-          <RadioCard value="off" title="Anyone who can sign in" description="No check of the network." />
-          <RadioCard value="watch" disabled={!!proxy} title="Watch only" description="Blocks nobody. Shows who would be blocked, so you can complete the list first." />
-          <RadioCard value="on" disabled={!!proxy} title="Only from allowed networks" description="Everyone else sees a page that asks them to connect to the VPN." />
+        <RadioGroup label="Who can open the admin" value={fixed ? access.mode : mode} onValueChange={(next) => isMode(next) && setChoice(next)}>
+          <RadioCard value="off" disabled={fixed} title="Anyone who can sign in" description="No check of the network." />
+          <RadioCard value="watch" disabled={fixed || !!proxy} title="Watch only" description="Blocks nobody. Shows who would be blocked, so you can complete the list first." />
+          <RadioCard value="on" disabled={fixed || !!proxy} title="Only from allowed networks" description="Everyone else sees a page that asks them to connect to the VPN." />
         </RadioGroup>
       </div>
       <section className="net-part" aria-labelledby="net-list">
         <div className="net-head">
           <h3 id="net-list">Allowed networks</h3>
-          <Button busy={busy} onClick={() => setAdding({ range: '' })}>Add network</Button>
+          {!fixed && <Button busy={busy} onClick={() => setAdding({ range: '' })}>Add network</Button>}
         </div>
         {access.networks.length === 0 ? (
-          <p className="net-none">No networks yet. Start with the address your company VPN uses on the internet.</p>
+          <p className="net-none">{fixed ? 'No networks in the configuration.' : 'No networks yet. Start with the address your company VPN uses on the internet.'}</p>
         ) : (
           <ul className="net-list net-networks">
             {access.networks.map((network) => (
@@ -219,9 +228,9 @@ export function NetworkAccessCard({ access }: { access: NetworkAccess }) {
                 </div>
                 <div className="net-use">
                   <span>{USES.find((u) => u.value === network.use)?.label}</span>
-                  <span className="pg-note">{network.last_used_at ? `Used ${formatDateTime(network.last_used_at)}` : 'Not used yet'}</span>
+                  {!fixed && <span className="pg-note">{network.last_used_at ? `Used ${formatDateTime(network.last_used_at)}` : 'Not used yet'}</span>}
                 </div>
-                <Button variant="ghost" aria-label={`Remove ${network.name}`} busy={busy} onClick={() => remove(network)}>Remove</Button>
+                {!fixed && <Button variant="ghost" aria-label={`Remove ${network.name}`} busy={busy} onClick={() => remove(network)}>Remove</Button>}
               </li>
             ))}
           </ul>

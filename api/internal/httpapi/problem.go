@@ -113,6 +113,9 @@ func errorHandler(c fiber.Ctx, err error) error {
 }
 
 func mapError(err error) errorMapping {
+	if errors.Is(err, errNetworkAccessConfigured) {
+		return errorMapping{status: fiber.StatusConflict, code: "network_access_configured", detail: "The allowed networks are set in the server's configuration; change ADMIN_NETWORK_ACCESS or ADMIN_NETWORK_ACCESS_FILE and restart the server."}
+	}
 	if errors.Is(err, netaccess.ErrWouldLockOut) {
 		return errorMapping{status: fiber.StatusUnprocessableEntity, code: "would_lock_out", detail: "your address must belong to an all network"}
 	}

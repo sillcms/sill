@@ -21,6 +21,7 @@ import (
 	"gocms/api/internal/config"
 	"gocms/api/internal/httpapi"
 	"gocms/api/internal/netaccess"
+	"gocms/api/internal/netaccess/subjects"
 	"gocms/api/internal/testdb"
 )
 
@@ -33,6 +34,18 @@ func (q *networkAccessQueryCount) TraceQueryStart(ctx context.Context, _ *pgx.Co
 
 func (q *networkAccessQueryCount) TraceQueryEnd(context.Context, *pgx.Conn, pgx.TraceQueryEndData) {}
 
+type networkAccessStateQueries struct{ atomic.Int64 }
+
+func (q *networkAccessStateQueries) TraceQueryStart(ctx context.Context, _ *pgx.Conn, data pgx.TraceQueryStartData) context.Context {
+	if strings.Contains(data.SQL, "network_access") && !strings.Contains(data.SQL, "network_access_attempts") {
+		q.Add(1)
+	}
+	return ctx
+}
+
+func (q *networkAccessStateQueries) TraceQueryEnd(context.Context, *pgx.Conn, pgx.TraceQueryEndData) {
+}
+
 func TestNetworkAccessRefusesBeforeCredentials(t *testing.T) {
 	pool := testdb.Open(t)
 	store := netaccess.NewStore(pool, nil)
@@ -42,7 +55,7 @@ func TestNetworkAccessRefusesBeforeCredentials(t *testing.T) {
 	}
 	follower := netaccess.NewFollower(store, nil)
 	app, _ := newAppWithPool(t, pool, func(d *httpapi.Deps) { d.NetworkAccess = follower })
-	resp, err := app.Test(httptest.NewRequest("GET", "/api/v1/admin/me", nil))
+	resp, err := app.Test(httptest.NewRequest("GET", "/api/v1/admin/users", nil))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -54,7 +67,7 @@ func TestNetworkAccessRefusesBeforeCredentials(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, path := range []string{
-		"/api/v1/admin/me", "/api/v1/admin/login", "/API/V1/ADMIN/login", "/api/v1/admin/login/",
+		"/api/v1/admin/users", "/api/v1/admin/login", "/API/V1/ADMIN/login", "/api/v1/admin/login/",
 		"/api//v1/admin/login", "/api/v1/%61dmin/login", "/mcp", "/MCP/", "/oauth/token", "/oauth/authorize",
 		"/api/v1/admin/entries/..%2f..%2f..%2f..%2fhealthz",
 	} {
@@ -118,7 +131,7 @@ func TestTokenNetworkDoesNotAdmitBrowserCredentials(t *testing.T) {
 		method, path, body string
 		want               int
 	}{
-		{"GET", "/api/v1/admin/me", "", 401},
+		{"GET", "/api/v1/admin/users", "", 401},
 		{"GET", "/oauth/authorize", "", 403},
 		{"POST", "/api/v1/admin/session", `{"email":"browser@example.test","password":"correct horse battery"}`, 403},
 	} {
@@ -154,6 +167,182 @@ func TestNetworkAccessEnvironment(t *testing.T) {
 				t.Fatalf("off = %v, want %v", cfg.AdminNetworkAccessOff, tt.off)
 			}
 		})
+	}
+}
+
+// The admin reads networks as a list, so an empty one must not become null.
+func TestConfiguredRuleWithoutNetworksAnswersAnEmptyList(t *testing.T) {
+	rule, err := netaccess.ParseRule([]byte("version: 1\nmode: watch\n"), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	app, _ := newApp(t, func(d *httpapi.Deps) {
+		d.NetworkAccessStore = netaccess.NewStore(d.Pool, nil)
+		d.NetworkAccess = netaccess.NewConfiguredFollower(d.NetworkAccessStore, nil, rule)
+		d.NetworkAccessCounter = netaccess.NewCounter(d.Pool)
+	})
+	status, body := request(t, app, "GET", "/api/v1/admin/security/network-access", adminToken, "")
+	if status != 200 || !strings.Contains(string(body), `"networks":[]`) {
+		t.Fatalf("read = %d %s, want an empty list of networks", status, body)
+	}
+}
+
+func TestNetworkAccessFromConfiguration(t *testing.T) {
+	seed := testdb.Open(t)
+	storedStore := netaccess.NewStore(seed, nil)
+	_, err := storedStore.Save(t.Context(), "on", []netaccess.NetworkInput{{ID: "stored", Name: "Stored", Range: "198.51.100.0/24", Use: "all"}}, uuid.Nil, uuid.Nil, "198.51.100.2", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rule, err := netaccess.ParseRule([]byte("version: 1\nmode: on\nnetworks:\n  - name: Office\n    range: 203.0.113.0/28\n"), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := seed.Config().Copy()
+	var ruleQueries networkAccessStateQueries
+	cfg.ConnConfig.Tracer = &ruleQueries
+	pool, err := pgxpool.NewWithConfig(t.Context(), cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(pool.Close)
+	counter := netaccess.NewCounter(pool)
+	var store *netaccess.Store
+	var follower *netaccess.Follower
+	app, _ := newAppWithPool(t, pool, trustEveryProxy, func(d *httpapi.Deps) {
+		store = netaccess.NewStore(d.Pool, nil)
+		follower = netaccess.NewConfiguredFollower(store, nil, rule)
+		d.NetworkAccess = follower
+		d.NetworkAccessStore = store
+		d.NetworkAccessCounter = counter
+	})
+	personWithPassword(t, pool, "configured-network@example.test")
+	if _, err := pool.Exec(t.Context(), `UPDATE users SET role = 'administrator' WHERE email = 'configured-network@example.test'`); err != nil {
+		t.Fatal(err)
+	}
+	send := func(method, path, address, token string, cookie *http.Cookie, body string) (int, []byte) {
+		t.Helper()
+		req := httptest.NewRequest(method, path, strings.NewReader(body))
+		if body != "" {
+			req.Header.Set("Content-Type", "application/json")
+		}
+		if token != "" {
+			req.Header.Set("Authorization", "Bearer "+token)
+		}
+		if cookie != nil {
+			req.AddCookie(cookie)
+		}
+		req.Header.Set(auth.CSRFHeader, "1")
+		req.Header.Set("X-Forwarded-For", address)
+		resp, err := app.Test(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = resp.Body.Close() }()
+		out, err := io.ReadAll(resp.Body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return resp.StatusCode, out
+	}
+
+	loginReq := httptest.NewRequest("POST", "/api/v1/admin/session", strings.NewReader(`{"email":"configured-network@example.test","password":"`+sessionPassword+`"}`))
+	loginReq.Header.Set("Content-Type", "application/json")
+	loginReq.Header.Set(auth.CSRFHeader, "1")
+	loginReq.Header.Set("X-Forwarded-For", "203.0.113.5")
+	loginResp, err := app.Test(loginReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if loginResp.StatusCode != 200 {
+		body, _ := io.ReadAll(loginResp.Body)
+		_ = loginResp.Body.Close()
+		t.Fatalf("login from the configured network = %d %s", loginResp.StatusCode, body)
+	}
+	cookie := sessionCookie(t, loginResp)
+	_ = loginResp.Body.Close()
+
+	for _, tt := range []struct {
+		name, address string
+		want          int
+	}{
+		{"allowed inside the configured rule", "203.0.113.5", 200},
+		{"refused outside it though the stored rule allows the address", "198.51.100.5", 403},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			status, body := send("GET", "/api/v1/admin/users", tt.address, adminToken, nil, "")
+			if status != tt.want {
+				t.Fatalf("/users from %s = %d %s, want %d", tt.address, status, body, tt.want)
+			}
+		})
+	}
+
+	ruleQueries.Store(0)
+	status, body := send("GET", "/api/v1/admin/security/network-access", "203.0.113.5", adminToken, nil, "")
+	if status != 200 {
+		t.Fatalf("read = %d %s", status, body)
+	}
+	for _, want := range []string{`"source":"configuration"`, `"mode":"on"`, `"name":"Office"`, `"id":"203.0.113.0/28/all"`, `"last_used_at":null`} {
+		if !strings.Contains(string(body), want) {
+			t.Errorf("read body %s, missing %s", body, want)
+		}
+	}
+	status, body = send("POST", "/api/v1/admin/security/network-access/check", "203.0.113.5", adminToken, nil, `{"address":"198.51.100.5"}`)
+	if status != 200 || !strings.Contains(string(body), `"allowed_for_people":false`) || !strings.Contains(string(body), `"allowed_for_tokens":false`) {
+		t.Fatalf("check outside = %d %s, want both refused", status, body)
+	}
+	status, body = send("POST", "/api/v1/admin/security/network-access/check", "203.0.113.5", adminToken, nil, `{"address":"203.0.113.6"}`)
+	if status != 200 || !strings.Contains(string(body), `"allowed_for_people":true`) || !strings.Contains(string(body), `"allowed_for_tokens":true`) {
+		t.Fatalf("check inside = %d %s, want both allowed", status, body)
+	}
+	if err := counter.Flush(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if got := ruleQueries.Load(); got != 0 {
+		t.Fatalf("reading, checking and counting through the configured rule ran %d network rule queries, want 0", got)
+	}
+
+	status, body = send("GET", "/api/v1/admin/security/network-access/blocked", "203.0.113.5", adminToken, nil, "")
+	if status != 200 {
+		t.Fatalf("blocked = %d %s, want 200", status, body)
+	}
+	for _, tt := range []struct{ method, path, body string }{
+		{"PUT", "/api/v1/admin/security/network-access", `{"mode":"off","networks":[]}`},
+		{"POST", "/api/v1/admin/security/network-access/confirm", `{"version":"` + uuid.NewString() + `"}`},
+	} {
+		status, body = send(tt.method, tt.path, "203.0.113.5", "", cookie, tt.body)
+		if status != 409 || !strings.Contains(string(body), `"code":"network_access_configured"`) || !strings.Contains(string(body), "ADMIN_NETWORK_ACCESS") {
+			t.Fatalf("%s %s = %d %s, want network_access_configured", tt.method, tt.path, status, body)
+		}
+	}
+
+	storedFollower := netaccess.NewFollower(store, nil)
+	if err := storedFollower.Refresh(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	storedApp, _ := newAppWithPool(t, pool, trustEveryProxy, func(d *httpapi.Deps) {
+		d.NetworkAccess = storedFollower
+		d.NetworkAccessStore = store
+	})
+	for _, tt := range []struct {
+		address string
+		want    int
+	}{
+		{"198.51.100.5", 200},
+		{"203.0.113.5", 403},
+	} {
+		req := httptest.NewRequest("GET", "/api/v1/admin/users", nil)
+		req.Header.Set("Authorization", "Bearer "+adminToken)
+		req.Header.Set("X-Forwarded-For", tt.address)
+		resp, err := storedApp.Test(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		out, _ := io.ReadAll(resp.Body)
+		_ = resp.Body.Close()
+		if resp.StatusCode != tt.want {
+			t.Fatalf("stored rule /users from %s = %d %s, want %d", tt.address, resp.StatusCode, out, tt.want)
+		}
 	}
 }
 
@@ -471,7 +660,7 @@ func TestNetworkAccessCountsAttemptsAndUse(t *testing.T) {
 	for _, tt := range []struct {
 		method, path, kind string
 	}{
-		{"GET", "/api/v1/admin/me", "admin"},
+		{"GET", "/api/v1/admin/users", "admin"},
 		{"POST", "/api/v1/admin/session", "sign_in"},
 		{"GET", "/mcp", "mcp"},
 		{"POST", "/oauth/token", "oauth"},
@@ -487,7 +676,7 @@ func TestNetworkAccessCountsAttemptsAndUse(t *testing.T) {
 			t.Fatalf("%s status = %d, want 403", tt.path, resp.StatusCode)
 		}
 	}
-	req := httptest.NewRequest("GET", "/api/v1/admin/me", nil)
+	req := httptest.NewRequest("GET", "/api/v1/admin/users", nil)
 	req.Header.Set("X-Forwarded-For", "192.0.2.1")
 	resp, err := app.Test(req)
 	if err != nil {
@@ -561,7 +750,7 @@ func TestNetworkAccessRecordsValidCredentialNamesPassively(t *testing.T) {
 	}
 	send := func(address, token string, cookie *http.Cookie) {
 		t.Helper()
-		req := httptest.NewRequest("GET", "/api/v1/admin/me", nil)
+		req := httptest.NewRequest("GET", "/api/v1/admin/users", nil)
 		req.Header.Set("X-Forwarded-For", address)
 		if token != "" {
 			req.Header.Set("Authorization", "Bearer "+token)
@@ -643,7 +832,7 @@ func TestNetworkAccessLooksUpAtMostFiveSubjectsASecond(t *testing.T) {
 		d.NetworkAccessCounter = counter
 	})
 	for i := range 6 {
-		req := httptest.NewRequest("GET", "/api/v1/admin/me", nil)
+		req := httptest.NewRequest("GET", "/api/v1/admin/users", nil)
 		req.Header.Set("Authorization", "Bearer "+adminToken)
 		req.Header.Set("X-Forwarded-For", fmt.Sprintf("198.51.100.%d", 30+i))
 		resp, err := app.Test(req)
@@ -687,7 +876,7 @@ func TestNetworkAccessOneAddressLeavesNameLookupsForOthers(t *testing.T) {
 	})
 	send := func(address, token string) {
 		t.Helper()
-		req := httptest.NewRequest("GET", "/api/v1/admin/me", nil)
+		req := httptest.NewRequest("GET", "/api/v1/admin/users", nil)
 		req.Header.Set("Authorization", "Bearer "+token)
 		req.Header.Set("X-Forwarded-For", address)
 		resp, err := app.Test(req)
@@ -919,7 +1108,7 @@ func TestNetworkAccessMatchesPathsTheWayTheRouterDoes(t *testing.T) {
 	}
 	for _, target := range []string{
 		"/API/V1/ADMIN/ME",
-		"/api/v1/admin/me/",
+		"/api/v1/admin/users/",
 		"/api/v1/admin//me",
 		"/api/v1/admin/%6de",
 	} {
@@ -1034,7 +1223,7 @@ func TestNetworkAccessNeverAdmitsATrustedProxysOwnAddress(t *testing.T) {
 	})
 	for _, forwarded := range []string{"unknown", "203.0.113.9:443", "127.0.0.9"} {
 		conn := dialApp(t, app)
-		conn.send(t, requestHead("GET", "/api/v1/admin/me", "", "X-Forwarded-For: "+forwarded))
+		conn.send(t, requestHead("GET", "/api/v1/admin/users", "", "X-Forwarded-For: "+forwarded))
 		if resp, body := conn.answer(t); resp.StatusCode != 403 {
 			t.Errorf("X-Forwarded-For %q = %d %s, want 403", forwarded, resp.StatusCode, body)
 		}
@@ -1062,7 +1251,7 @@ func TestNetworkAccessRefusalsHoldNoConnectionWhileTablesAreLocked(t *testing.T)
 			app, _ := newAppWithPool(t, pool, func(d *httpapi.Deps) {
 				d.NetworkAccess = follower
 				d.NetworkAccessCounter = netaccess.NewCounter(pool)
-				d.NetworkAccessSubjects = netaccess.NewSubjects(d.Auth, func() bool { return tt.stopped })
+				d.NetworkAccessSubjects = subjects.New(d.Auth, func() bool { return tt.stopped })
 			})
 			tx, err := pool.Begin(t.Context())
 			if err != nil {
@@ -1073,7 +1262,7 @@ func TestNetworkAccessRefusalsHoldNoConnectionWhileTablesAreLocked(t *testing.T)
 				t.Fatal(err)
 			}
 			start := time.Now()
-			status, body := request(t, app, "GET", "/api/v1/admin/me", adminToken, "")
+			status, body := request(t, app, "GET", "/api/v1/admin/users", adminToken, "")
 			if took := time.Since(start); status != 403 || took > tt.within {
 				t.Fatalf("refusal = %d %s after %s, want 403 within %s", status, body, took, tt.within)
 			}
@@ -1271,7 +1460,7 @@ func TestNetworkAccessForwardedForChains(t *testing.T) {
 		{"malformed first address", []string{"junk, 192.0.2.2"}, 403},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			req := httptest.NewRequest("GET", "/api/v1/admin/me", nil)
+			req := httptest.NewRequest("GET", "/api/v1/admin/users", nil)
 			for _, line := range tt.lines {
 				req.Header.Add("X-Forwarded-For", line)
 			}
@@ -1288,7 +1477,7 @@ func TestNetworkAccessForwardedForChains(t *testing.T) {
 	}
 
 	untrusted, _ := newAppWithPool(t, pool, func(d *httpapi.Deps) { d.NetworkAccess = follower })
-	req := httptest.NewRequest("GET", "/api/v1/admin/me", nil)
+	req := httptest.NewRequest("GET", "/api/v1/admin/users", nil)
 	req.Header.Set("X-Forwarded-For", "192.0.2.9")
 	resp, err := untrusted.Test(req)
 	if err != nil {

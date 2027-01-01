@@ -48,6 +48,7 @@ import (
 	"gocms/api/internal/model/types"
 	monitoringconn "gocms/api/internal/monitoring"
 	"gocms/api/internal/netaccess"
+	"gocms/api/internal/netaccess/subjects"
 	"gocms/api/internal/notifications"
 	"gocms/api/internal/previews"
 	"gocms/api/internal/redirects"
@@ -373,7 +374,7 @@ func main() {
 	})
 
 	networkAccessStore := netaccess.NewStore(pool, nil)
-	networkAccess := netaccess.NewFollower(networkAccessStore, nil)
+	networkAccess := newNetworkAccessFollower(networkAccessStore, cfg)
 	go func() {
 		if err := networkAccess.Run(ctx); err != nil && ctx.Err() == nil {
 			slog.Error("network access follower stopped", "event", "netaccess.follower_stopped", "err", err)
@@ -519,7 +520,7 @@ func main() {
 		fatal("trusted proxies", err)
 	}
 	authStore := auth.NewStore(pool)
-	networkAccessSubjects := netaccess.NewSubjects(authStore, backupStore.ReadsStopped)
+	networkAccessSubjects := subjects.New(authStore, backupStore.ReadsStopped)
 	siteConfig.NetworkAccessSubjects = networkAccessSubjects
 	authStore.MaxTokenLifetime = cfg.TokenMaxLifetime
 	authStore.AdminURL = cfg.AdminURL
@@ -721,6 +722,18 @@ func main() {
 	if err := app.Listen(cfg.ListenAddr); err != nil {
 		slog.Error("server stopped", "event", "server.stopped", "err", err)
 	}
+}
+
+func newNetworkAccessFollower(store *netaccess.Store, cfg config.Config) *netaccess.Follower {
+	if cfg.AdminNetworkAccessRule == nil {
+		return netaccess.NewFollower(store, nil)
+	}
+	rule := *cfg.AdminNetworkAccessRule
+	slog.Info("network access rule loaded", "event", "netaccess.configuration_loaded", "source", cfg.AdminNetworkAccessSource, "mode", rule.Mode, "networks", len(rule.Networks))
+	if rule.Mode == "on" && !slices.ContainsFunc(rule.Networks, func(network netaccess.Network) bool { return network.Use == "all" }) {
+		slog.Warn("network access rule has no network for people", "event", "netaccess.configuration_without_people", "source", cfg.AdminNetworkAccessSource)
+	}
+	return netaccess.NewConfiguredFollower(store, nil, rule)
 }
 
 // mustContentModel stops the server when a declared type, field or taxonomy is

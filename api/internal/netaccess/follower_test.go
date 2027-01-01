@@ -2,6 +2,8 @@ package netaccess_test
 
 import (
 	"context"
+	"errors"
+	"net/netip"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -51,6 +53,34 @@ func TestFollowers(t *testing.T) {
 		if rule, ready := f.Current(); !ready || rule.Mode != "off" {
 			t.Fatalf("expired rule = %+v, ready %v", rule, ready)
 		}
+	}
+}
+
+func TestConfiguredFollowerIsReadyWithoutTheStore(t *testing.T) {
+	rule := netaccess.Rule{Mode: "on", Networks: []netaccess.Network{{ID: "203.0.113.0/28/all", Name: "Office", Range: netip.MustParsePrefix("203.0.113.0/28"), Use: "all"}}}
+	follower := netaccess.NewConfiguredFollower(nil, nil, rule)
+	rule.Networks[0].Name = "changed after construction"
+	current, ready := follower.Current()
+	if !ready || current.Mode != "on" || len(current.Networks) != 1 || current.Networks[0].Name != "Office" {
+		t.Fatalf("current = %+v, ready %v, want the configured rule at once", current, ready)
+	}
+	if !follower.Configured() {
+		t.Fatal("Configured = false, want true")
+	}
+	current.Networks[0].Name = "changed through Current"
+	again, ready := follower.Current()
+	if !ready || again.Networks[0].Name != "Office" {
+		t.Fatalf("current after mutation = %+v, ready %v, want an isolated copy", again, ready)
+	}
+	if err := follower.Refresh(t.Context()); err != nil {
+		t.Fatalf("Refresh without a store: %v", err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan error, 1)
+	go func() { done <- follower.Run(ctx) }()
+	cancel()
+	if err := <-done; !errors.Is(err, context.Canceled) {
+		t.Fatalf("Run = %v, want context.Canceled", err)
 	}
 }
 
