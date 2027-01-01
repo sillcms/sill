@@ -84,7 +84,7 @@ Nobody outside can try to sign in when the admin has no address on the internet.
 People reach it in one of these ways:
 
 - **Your own VPN or private network:** a proxy on the server listens only on the private address and sends the admin's name to the port.
-- **Tailscale:** [`tailscale serve 8090`](https://tailscale.com/kb/1312/serve) on the server gives the admin an HTTPS address that only devices in your tailnet can open. Tailscale Funnel is the opposite: it opens a service to the internet. Don't use it for the admin.
+- **Tailscale:** [`tailscale serve --bg 8090`](https://tailscale.com/docs/reference/tailscale-cli/serve) on the server gives the admin an HTTPS address that only devices in your tailnet can open. With `--bg` it keeps running in the background and comes back after a restart of the server. Tailscale Funnel is the opposite: it opens a service to the internet. Don't use it for the admin.
 - **SSH**, for one or two administrators: see [Railway](deploy-railway.md#access-the-admin-api) for an example.
 
 Set `ADMIN_URL` to the address people open, with `https://`, because the links in mails use it. For passkeys, set `WEBAUTHN_ORIGINS` to the same address and `WEBAUTHN_RP_ID` to its host name. A passkey made for another name stops working. Mail providers can't send reports to an admin without a public address.
@@ -100,7 +100,7 @@ With Cloudflare Access, do it in this order:
 3. If a mail provider reports to Sill, add `/api/v1/admin/integrations/email/webhooks/*` under **Public path overrides** in the application.
 4. Close every other way to the admin. Sill doesn't check the gateway's pass, so someone who reaches the server directly goes around the gateway.
 
-An API token from outside the gateway is refused by the gateway. Let such programs in with the gateway's own service credentials, or run them inside your network.
+The gateway also stops programs that send only a Sill API token, wherever they run. With Cloudflare Access, add a [policy with the action **Service Auth**](https://developers.cloudflare.com/cloudflare-one/access-controls/policies/common-policies/) for a [service token](https://developers.cloudflare.com/cloudflare-one/access-controls/service-credentials/service-tokens/). The program then sends the headers `CF-Access-Client-Id` and `CF-Access-Client-Secret` beside its Sill token.
 
 ## Check that Sill sees people's own addresses
 
