@@ -273,6 +273,7 @@ POST /api/v1/admin/releases/:id/unschedule none=401 administrator=passed author=
 POST /api/v1/admin/roles none=401 administrator=passed author=403 contributor=403 editor=403
 POST /api/v1/admin/security/network-access/check none=401 administrator=passed author=403 contributor=403 editor=403
 POST /api/v1/admin/security/network-access/confirm none=401 administrator=passed author=403 contributor=403 editor=403
+POST /api/v1/admin/security/network-access/gateway/check none=401 administrator=passed author=403 contributor=403 editor=403
 POST /api/v1/admin/security/passkeys/register/begin none=401 administrator=403 author=403 contributor=403 editor=403
 POST /api/v1/admin/security/passkeys/register/finish none=401 administrator=403 author=403 contributor=403 editor=403
 POST /api/v1/admin/security/two-factor none=401 administrator=403 author=403 contributor=403 editor=403

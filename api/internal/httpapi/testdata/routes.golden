@@ -261,6 +261,7 @@ POST /api/v1/admin/integrations/publishing/connection/test 5
 POST /api/v1/admin/integrations/publishing/connection/replace-key 5
 POST /api/v1/admin/monitoring/test 3
 POST /api/v1/admin/security/network-access/confirm 5
+POST /api/v1/admin/security/network-access/gateway/check 4
 POST /api/v1/admin/security/network-access/check 4
 POST /api/v1/admin/integrations/email/texts/:key/preview 2
 POST /api/v1/admin/integrations/email/domain/check 3
