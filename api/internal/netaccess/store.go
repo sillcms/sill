@@ -209,7 +209,7 @@ func (s *Store) Confirm(ctx context.Context, version uuid.UUID, address string, 
 		if current.ConfirmBy == nil || !s.now().Before(*current.ConfirmBy) {
 			return State{}, ErrChanged
 		}
-		if !Check(address, false, current.Rule).Allowed {
+		if current.Mode == "on" && !Check(address, false, current.Rule).Allowed {
 			return State{}, ErrWouldLockOut
 		}
 		addr, err := netip.ParseAddr(address)

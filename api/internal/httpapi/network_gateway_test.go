@@ -14,7 +14,9 @@ import (
 
 	jose "github.com/go-jose/go-jose/v4"
 	"github.com/go-jose/go-jose/v4/jwt"
+	"github.com/gofiber/fiber/v3"
 	"github.com/google/uuid"
+	"gocms/api/internal/auth"
 	"gocms/api/internal/httpapi"
 	"gocms/api/internal/netaccess"
 	"gocms/api/internal/netaccess/gateway"
@@ -54,13 +56,18 @@ func newGatewayPassVerifier(t *testing.T) (*gateway.Verifier, *rsa.PrivateKey, t
 
 func signGatewayPass(t *testing.T, key *rsa.PrivateKey, now time.Time) string {
 	t.Helper()
+	return signGatewayPassForAudience(t, key, now, testGatewayAudience)
+}
+
+func signGatewayPassForAudience(t *testing.T, key *rsa.PrivateKey, now time.Time, audience string) string {
+	t.Helper()
 	signer, err := jose.NewSigner(jose.SigningKey{Algorithm: jose.RS256, Key: jose.JSONWebKey{Key: key, KeyID: "current"}}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	pass, err := jwt.Signed(signer).Claims(map[string]any{
 		"iss":   "https://team.cloudflareaccess.com",
-		"aud":   []string{testGatewayAudience},
+		"aud":   []string{audience},
 		"exp":   now.Add(time.Hour).Unix(),
 		"nbf":   now.Add(-time.Minute).Unix(),
 		"email": "person@example.test",
@@ -260,4 +267,157 @@ func TestEventStreamKeepsToItsGatewayPass(t *testing.T) {
 	case <-time.After(2 * time.Second):
 	}
 	t.Fatal("stream stayed open after the pass it opened with expired")
+}
+
+func gatewayCookieCall(t *testing.T, app *fiber.App, method, path, cookie, body, pass string) (int, []byte) {
+	t.Helper()
+	req := httptest.NewRequest(method, path, strings.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set(auth.CSRFHeader, "1")
+	req.AddCookie(&http.Cookie{Name: auth.SessionCookieName, Value: cookie})
+	if pass != "" {
+		req.Header.Set("Cf-Access-Jwt-Assertion", pass)
+	}
+	resp, err := app.Test(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	out, err := io.ReadAll(resp.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return resp.StatusCode, out
+}
+
+func TestNetworkAccessGatewaySaveAndConfirmNeedTheNewPass(t *testing.T) {
+	verifier, key, now, _ := newGatewayPassVerifier(t)
+	pass := signGatewayPass(t, key, now)
+	var store *netaccess.Store
+	app, pool := newApp(t, func(d *httpapi.Deps) {
+		store = netaccess.NewStore(d.Pool, nil)
+		d.NetworkAccessStore = store
+		d.NetworkGateway = verifier
+	})
+	_, _, cookie := passwordUser(t, app, pool, auth.RoleAdministrator)
+	const base = "/api/v1/admin/security/network-access"
+	body := `{"mode":"off","networks":[],"gateway":{"mode":"on","provider":"cloudflare_access","team_domain":"team.cloudflareaccess.com","audience":"` + testGatewayAudience + `"}}`
+	status, out := gatewayCookieCall(t, app, http.MethodPut, base, cookie, body, "")
+	if status != 422 || !strings.Contains(string(out), `"code":"gateway_pass_missing"`) || !strings.Contains(string(out), `"reason":"missing"`) {
+		t.Fatalf("save without a pass = %d %s, want gateway_pass_missing missing", status, out)
+	}
+	if rows := countRows(t, pool, `SELECT count(*) FROM network_access`); rows != 0 {
+		t.Fatalf("save without a pass wrote %d network access rows", rows)
+	}
+	status, out = gatewayCookieCall(t, app, http.MethodPut, base, cookie, body, pass)
+	if status != 200 || !strings.Contains(string(out), `"confirm_by"`) || !strings.Contains(string(out), `"gateway":{"mode":"on"`) {
+		t.Fatalf("save with the new pass = %d %s, want an unconfirmed gateway rule", status, out)
+	}
+	var saved struct {
+		Data netaccess.State `json:"data"`
+	}
+	if err := json.Unmarshal(out, &saved); err != nil {
+		t.Fatal(err)
+	}
+	confirm := `{"version":"` + saved.Data.Version.String() + `"}`
+	status, out = gatewayCookieCall(t, app, http.MethodPost, base+"/confirm", cookie, confirm, "")
+	if status != 422 || !strings.Contains(string(out), `"reason":"missing"`) {
+		t.Fatalf("confirm without a pass = %d %s, want gateway_pass_missing missing", status, out)
+	}
+	status, out = gatewayCookieCall(t, app, http.MethodPost, base+"/confirm", cookie, confirm, pass)
+	if err := json.Unmarshal(out, &saved); err != nil {
+		t.Fatal(err)
+	}
+	if status != 200 || saved.Data.ConfirmBy != nil {
+		t.Fatalf("confirm with the new pass = %d %s, want confirmed", status, out)
+	}
+}
+
+func TestNetworkAccessGatewaySaveKeepsItAndRejectsTheOldPass(t *testing.T) {
+	verifier, key, now, _ := newGatewayPassVerifier(t)
+	oldAudience := testGatewayAudience
+	newAudience := "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
+	oldPass := signGatewayPassForAudience(t, key, now, oldAudience)
+	newPass := signGatewayPassForAudience(t, key, now, newAudience)
+	var store *netaccess.Store
+	app, pool := newApp(t, func(d *httpapi.Deps) {
+		store = netaccess.NewStore(d.Pool, nil)
+		d.NetworkAccessStore = store
+		d.NetworkGateway = verifier
+	})
+	_, _, cookie := passwordUser(t, app, pool, auth.RoleAdministrator)
+	gatewaySettings := netaccess.Gateway{Mode: "on", Provider: "cloudflare_access", TeamDomain: "team.cloudflareaccess.com", Audience: oldAudience}
+	initial, err := store.SaveWithGateway(t.Context(), "off", nil, &gatewaySettings, uuid.Nil, uuid.Nil, "192.0.2.1", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const base = "/api/v1/admin/security/network-access"
+	changed := `{"mode":"off","networks":[],"version":"` + initial.Version.String() + `","gateway":{"mode":"on","provider":"cloudflare_access","team_domain":"team.cloudflareaccess.com","audience":"` + newAudience + `"}}`
+	status, out := gatewayCookieCall(t, app, http.MethodPut, base, cookie, changed, oldPass)
+	if status != 422 || !strings.Contains(string(out), `"code":"gateway_pass_missing"`) || !strings.Contains(string(out), `"reason":"wrong_audience"`) {
+		t.Fatalf("save with only the old pass = %d %s, want wrong_audience", status, out)
+	}
+	status, out = gatewayCookieCall(t, app, http.MethodPut, base, cookie, changed, newPass)
+	if status != 200 {
+		t.Fatalf("save with the new pass = %d %s, want 200", status, out)
+	}
+	var saved struct {
+		Data netaccess.State `json:"data"`
+	}
+	if err := json.Unmarshal(out, &saved); err != nil {
+		t.Fatal(err)
+	}
+	withoutGateway := `{"mode":"off","networks":[],"version":"` + saved.Data.Version.String() + `"}`
+	status, out = gatewayCookieCall(t, app, http.MethodPut, base, cookie, withoutGateway, newPass)
+	if status != 200 || !strings.Contains(string(out), `"audience":"`+newAudience+`"`) {
+		t.Fatalf("PUT without gateway = %d %s, want the gateway kept", status, out)
+	}
+}
+
+func TestNetworkAccessGatewayCheckRoute(t *testing.T) {
+	verifier, key, now, _ := newGatewayPassVerifier(t)
+	pass := signGatewayPass(t, key, now)
+	app, _ := newApp(t, func(d *httpapi.Deps) {
+		d.NetworkGateway = verifier
+		d.NetworkAccessStore = netaccess.NewStore(d.Pool, nil)
+	})
+	const path = "/api/v1/admin/security/network-access/gateway/check"
+	body := `{"provider":"cloudflare_access","team_domain":"team.cloudflareaccess.com","audience":"` + testGatewayAudience + `"}`
+	send := func(passValue string) (int, []byte) {
+		t.Helper()
+		req := httptest.NewRequest(http.MethodPost, path, strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Authorization", "Bearer "+adminToken)
+		if passValue != "" {
+			req.Header.Set("Cf-Access-Jwt-Assertion", passValue)
+		}
+		resp, err := app.Test(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = resp.Body.Close() }()
+		out, err := io.ReadAll(resp.Body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return resp.StatusCode, out
+	}
+	status, out := send("")
+	if status != 200 || !strings.Contains(string(out), `"passed":false`) || !strings.Contains(string(out), `"reason":"missing"`) || !strings.Contains(string(out), `"subject":""`) {
+		t.Fatalf("check without a pass = %d %s", status, out)
+	}
+	status, out = send(pass)
+	if status != 200 || !strings.Contains(string(out), `"passed":true`) || !strings.Contains(string(out), `"subject":"person@example.test"`) {
+		t.Fatalf("check with a pass = %d %s", status, out)
+	}
+	for i := 0; i < 8; i++ {
+		status, out = send("")
+		if status != 200 {
+			t.Fatalf("check %d = %d %s, want 200", i+3, status, out)
+		}
+	}
+	status, out = send("")
+	if status != 429 {
+		t.Fatalf("eleventh check = %d %s, want the ten-in-ten-minutes limit", status, out)
+	}
 }

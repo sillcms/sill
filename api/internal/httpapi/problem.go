@@ -39,6 +39,8 @@ type problemDetails struct {
 	// Failure is the fixed monitoring-service failure code when a connection
 	// check is refused; never the service's answer.
 	Failure string `json:"failure,omitempty"`
+	// Reason is the fixed refusal reason of a sign-in gateway pass check.
+	Reason string `json:"reason,omitempty"`
 }
 
 type problemFieldError struct {
@@ -63,6 +65,7 @@ type errorMapping struct {
 	required string
 	state    string
 	failure  string
+	reason   string
 }
 
 type unreadableRequestKey struct{}
@@ -105,6 +108,7 @@ func errorHandler(c fiber.Ctx, err error) error {
 		RequiredCapability: mapping.required,
 		State:              mapping.state,
 		Failure:            mapping.failure,
+		Reason:             mapping.reason,
 	}
 	if mapping.field != "" {
 		problem.Errors = []problemFieldError{{Field: mapping.field, Message: mapping.detail, Path: mapping.path, BlockType: mapping.block}}
@@ -113,6 +117,9 @@ func errorHandler(c fiber.Ctx, err error) error {
 }
 
 func mapError(err error) errorMapping {
+	if missing, ok := errors.AsType[gatewayPassMissing](err); ok {
+		return errorMapping{status: fiber.StatusUnprocessableEntity, code: "gateway_pass_missing", detail: "a valid pass for the new sign-in gateway settings is required", reason: missing.reason}
+	}
 	if errors.Is(err, errGatewayRequired) {
 		return errorMapping{status: fiber.StatusForbidden, code: "gateway_required", detail: "a pass from the sign-in gateway is required"}
 	}
