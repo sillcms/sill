@@ -806,6 +806,165 @@ func TestEntryIDSurvivesAFailedRun(t *testing.T) {
 	}
 }
 
+func finishChangeRun(t *testing.T, pool *pgxpool.Pool, worker *Worker, tag string, change Change, publishErr error, report *runReport) int64 {
+	t.Helper()
+	ctx := context.Background()
+	recordPublicChange(t, pool, tag, change)
+	run, err := worker.startRun(ctx, staticJob(time.Now().UnixNano(), "content_changed"), false)
+	if err != nil {
+		t.Fatalf("start run: %v", err)
+	}
+	if err := worker.finishRun(ctx, run, publishErr, report); err != nil {
+		t.Fatalf("finish run: %v", err)
+	}
+	return run.id
+}
+
+func finishedPayload(t *testing.T, pool *pgxpool.Pool, id int64) map[string]any {
+	t.Helper()
+	var raw []byte
+	if err := pool.QueryRow(context.Background(), `SELECT payload FROM deploys WHERE id = $1`, id).Scan(&raw); err != nil {
+		t.Fatalf("read finished payload: %v", err)
+	}
+	var payload map[string]any
+	if err := json.Unmarshal(raw, &payload); err != nil {
+		t.Fatalf("decode finished payload: %v", err)
+	}
+	return payload
+}
+
+func TestSuccessfulUploadClearsHeldChangesOfEarlierRuns(t *testing.T) {
+	pool := testPool(t)
+	clearPendingWork(t, pool)
+	entry := uuid.New()
+	actor := createEditor(t, pool, "Holder")
+	worker := NewWorker(pool, Settings{Debounce: time.Millisecond})
+	finish := func(summary string, uploadSkipped bool) int64 {
+		t.Helper()
+		return finishChangeRun(t, pool, worker, "entry:"+entry.String(), Change{Kind: KindPublish, ActorID: &actor.ID, Summary: summary, EntryID: &entry}, nil, &runReport{uploadSkipped: uploadSkipped})
+	}
+	first := finish("Published 'First held'", true)
+	second := finish("Published 'Second held'", true)
+	upload := finish("Published 'Uploaded'", false)
+
+	for _, id := range []int64{first, second} {
+		payload := finishedPayload(t, pool, id)
+		if _, ok := payload["held"]; ok {
+			t.Fatalf("cleared payload = %#v, want no held key", payload)
+		}
+		if payload["changes_count"] != float64(1) || payload["upload_skipped"] != true {
+			t.Fatalf("cleared payload = %#v, want its count and upload_skipped", payload)
+		}
+		if ids, _ := payload["entry_ids"].([]any); len(ids) != 1 || ids[0] != entry.String() {
+			t.Fatalf("cleared payload = %#v, want its entry id", payload)
+		}
+	}
+	if payload := finishedPayload(t, pool, upload); payload["held"] != nil {
+		t.Fatalf("upload payload = %#v, want no held key", payload)
+	}
+}
+
+func TestUploadDoesNotWaitForALockedEarlierRun(t *testing.T) {
+	pool := testPool(t)
+	clearPendingWork(t, pool)
+	ctx := t.Context()
+	actor := createEditor(t, pool, "Holder")
+	worker := NewWorker(pool, Settings{Debounce: time.Millisecond})
+	finish := func(summary string, uploadSkipped bool) int64 {
+		t.Helper()
+		return finishChangeRun(t, pool, worker, "site", Change{Kind: KindPublish, ActorID: &actor.ID, Summary: summary}, nil, &runReport{uploadSkipped: uploadSkipped})
+	}
+	holds := func(id int64) bool {
+		t.Helper()
+		_, ok := finishedPayload(t, pool, id)["held"]
+		return ok
+	}
+	locked := finish("Published 'Locked'", true)
+	free := finish("Published 'Free'", true)
+
+	// Deleting a user locks their earlier runs before the one that is finishing.
+	tx, err := pool.Begin(ctx)
+	if err != nil {
+		t.Fatalf("begin: %v", err)
+	}
+	defer func() { _ = tx.Rollback(context.WithoutCancel(ctx)) }()
+	if _, err := tx.Exec(ctx, `SELECT 1 FROM deploys WHERE id = $1 FOR UPDATE`, locked); err != nil {
+		t.Fatalf("lock the earlier run: %v", err)
+	}
+	finish("Published 'Uploaded'", false)
+	if !holds(locked) || holds(free) {
+		t.Fatalf("held: locked run %v, free run %v; want only the locked run to keep it", holds(locked), holds(free))
+	}
+	if err := tx.Rollback(ctx); err != nil {
+		t.Fatalf("unlock the earlier run: %v", err)
+	}
+	finish("Published 'Next upload'", false)
+	if holds(locked) {
+		t.Fatal("the next upload left the held changes of the run that was locked")
+	}
+}
+
+func TestFailedUploadClearsNoHeldChanges(t *testing.T) {
+	pool := testPool(t)
+	clearPendingWork(t, pool)
+	entry := uuid.New()
+	actor := createEditor(t, pool, "Holder")
+	worker := NewWorker(pool, Settings{Debounce: time.Millisecond})
+	change := func(summary string) Change {
+		return Change{Kind: KindPublish, ActorID: &actor.ID, Summary: summary, EntryID: &entry}
+	}
+	skipped := finishChangeRun(t, pool, worker, "entry:"+entry.String(), change("Published 'Still held'"), nil, &runReport{uploadSkipped: true})
+	finishChangeRun(t, pool, worker, "entry:"+entry.String(), change("Published 'Failed upload'"), errors.New("upload failed"), &runReport{})
+
+	payload := finishedPayload(t, pool, skipped)
+	held, _ := payload["held"].([]any)
+	if len(held) != 1 || payload["changes_count"] != float64(1) {
+		t.Fatalf("payload after failed upload = %#v, want its held change and count", payload)
+	}
+}
+
+func TestSkippedUploadClearsNoHeldChanges(t *testing.T) {
+	pool := testPool(t)
+	clearPendingWork(t, pool)
+	entry := uuid.New()
+	actor := createEditor(t, pool, "Holder")
+	worker := NewWorker(pool, Settings{Debounce: time.Millisecond})
+	change := func(summary string) Change {
+		return Change{Kind: KindPublish, ActorID: &actor.ID, Summary: summary, EntryID: &entry}
+	}
+	first := finishChangeRun(t, pool, worker, "entry:"+entry.String(), change("Published 'First held'"), nil, &runReport{uploadSkipped: true})
+	finishChangeRun(t, pool, worker, "entry:"+entry.String(), change("Published 'Second held'"), nil, &runReport{uploadSkipped: true})
+
+	payload := finishedPayload(t, pool, first)
+	held, _ := payload["held"].([]any)
+	if len(held) != 1 || payload["changes_count"] != float64(1) {
+		t.Fatalf("payload after another skipped upload = %#v, want its held change and count", payload)
+	}
+}
+
+func TestRunOfAnotherKindClearsNoHeldChanges(t *testing.T) {
+	pool := testPool(t)
+	clearPendingWork(t, pool)
+	entry := uuid.New()
+	actor := createEditor(t, pool, "Holder")
+	worker := NewWorker(pool, Settings{Debounce: time.Millisecond})
+	skipped := finishChangeRun(t, pool, worker, "entry:"+entry.String(), Change{Kind: KindPublish, ActorID: &actor.ID, Summary: "Published 'Still held'", EntryID: &entry}, nil, &runReport{uploadSkipped: true})
+	purge := finishChangeRun(t, pool, worker, "site", Change{Kind: KindRepurge}, nil, &runReport{})
+	var kind string
+	if err := pool.QueryRow(context.Background(), `SELECT kind FROM deploys WHERE id = $1`, purge).Scan(&kind); err != nil {
+		t.Fatalf("read purge kind: %v", err)
+	}
+	if kind != KindCachePurge {
+		t.Fatalf("purge kind = %q, want %q", kind, KindCachePurge)
+	}
+
+	payload := finishedPayload(t, pool, skipped)
+	held, _ := payload["held"].([]any)
+	if len(held) != 1 || payload["changes_count"] != float64(1) {
+		t.Fatalf("payload after a cache purge = %#v, want its held change and count", payload)
+	}
+}
+
 func TestSkippedUploadKeepsItsUpdates(t *testing.T) {
 	pool := testPool(t)
 	ctx := context.Background()

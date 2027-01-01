@@ -15,6 +15,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/riverqueue/river"
 
 	"gocms/api/internal/auth"
 	"gocms/api/internal/deploy"
@@ -227,6 +228,63 @@ func TestPublishStatusHeldCountsTheSkippedUploadsSinceTheLastUpload(t *testing.T
 	}
 	if got.Changes[0].Actor == nil || got.Changes[0].Actor.ID != actor {
 		t.Fatalf("first actor = %+v, want %s", got.Changes[0].Actor, actor)
+	}
+}
+
+func TestPublishStatusReadsOnlyTheSkippedRunAfterTheUpload(t *testing.T) {
+	app, pool := staticStatusApp(t, uploadsConfigured)
+	var actor uuid.UUID
+	if err := pool.QueryRow(t.Context(), `SELECT id FROM users LIMIT 1`).Scan(&actor); err != nil {
+		t.Fatalf("read actor: %v", err)
+	}
+	connectStatusHost(t, pool, false)
+	first := insertFinishedPublish(t, pool, actor, "Published 'Before one'", skippedPayload(heldChange(actor, "Published 'Before one'")), true)
+	second := insertFinishedPublish(t, pool, actor, "Published 'Before two'", skippedPayload(heldChange(actor, "Published 'Before two'")), true)
+	insertStatusChange(t, pool, deploy.Change{Kind: deploy.KindPublish, ActorID: &actor, Summary: "Published 'Uploaded'"})
+	worker := deploy.NewWorker(pool, deploy.Settings{Debounce: time.Millisecond}, deploy.PublisherFunc(func(context.Context, deploy.PublishEvent) error { return nil }))
+	if err := worker.Work(t.Context(), &river.Job[deploy.StaticDeployArgs]{Args: deploy.StaticDeployArgs{Reason: "content_changed"}}); err != nil {
+		t.Fatalf("run the upload: %v", err)
+	}
+	var stillHeld int
+	if err := pool.QueryRow(t.Context(), `SELECT count(*) FROM deploys WHERE id = ANY($1) AND payload ? 'held'`, []int64{first, second}).Scan(&stillHeld); err != nil {
+		t.Fatalf("count held payloads: %v", err)
+	}
+	if stillHeld != 0 {
+		t.Fatalf("%d earlier runs still hold their changes after the upload, want none", stillHeld)
+	}
+
+	newest := insertFinishedPublish(t, pool, actor, "Published 'After'", skippedPayload(heldChange(actor, "Published 'After'")), true)
+	got := statusOf(t, app)
+	if got.State != "held" || got.Count != 1 || len(got.Changes) != 1 || got.Changes[0].Summary != "Published 'After'" {
+		t.Fatalf("status = %+v, want only the new run's one held change", got)
+	}
+	if got.RunID == nil || *got.RunID != newest {
+		t.Fatalf("run_id = %v, want the new skipped run %d", got.RunID, newest)
+	}
+}
+
+func TestPublishStatusStaysHeldAfterAnAddressPurgeWithNothingLeft(t *testing.T) {
+	app, pool := staticStatusApp(t, uploadsConfigured)
+	var actor uuid.UUID
+	if err := pool.QueryRow(t.Context(), `SELECT id FROM users LIMIT 1`).Scan(&actor); err != nil {
+		t.Fatalf("read actor: %v", err)
+	}
+	connectStatusHost(t, pool, false)
+	insertFinishedPublish(t, pool, actor, "Published 'Waiting'", skippedPayload(heldChange(actor, "Published 'Waiting'")), true)
+	worker := deploy.NewWorker(pool, deploy.Settings{Debounce: time.Millisecond}, deploy.PublisherFunc(func(context.Context, deploy.PublishEvent) error { return nil }))
+	if err := worker.Work(t.Context(), &river.Job[deploy.StaticDeployArgs]{Args: deploy.StaticDeployArgs{Reason: "content_changed", AddressPurge: true}}); err != nil {
+		t.Fatalf("run the address purge: %v", err)
+	}
+	var kind, summary string
+	if err := pool.QueryRow(t.Context(), `SELECT kind, summary FROM deploys ORDER BY id DESC LIMIT 1`).Scan(&kind, &summary); err != nil {
+		t.Fatalf("read the run: %v", err)
+	}
+	if kind != deploy.KindCachePurge || summary != "Purged single addresses" {
+		t.Errorf("run = %q %q, want an address purge", kind, summary)
+	}
+	got := statusOf(t, app)
+	if got.State != "held" || got.Count != 1 || len(got.Changes) != 1 || got.Changes[0].Summary != "Published 'Waiting'" {
+		t.Fatalf("status = %+v, want the one update that is not uploaded yet", got)
 	}
 }
 

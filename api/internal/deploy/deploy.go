@@ -946,6 +946,11 @@ func (w *Worker) startRun(ctx context.Context, job *river.Job[StaticDeployArgs],
 			buildsStatic = false
 		}
 		desc := describeRun(job.Args.Reason, r.changes, r.tags)
+		// A run before this one can have taken the purge's work. Recorded as a
+		// publish, it would count as the upload that held updates wait for.
+		if len(r.changes) == 0 && payloadTagsOnly(r.addressPurge, r.tags) {
+			desc = Change{Kind: KindCachePurge, Summary: "Purged single addresses"}
+		}
 		r.actorID = desc.ActorID
 		r.impersonatorID = desc.ImpersonatorID
 		r.summary = desc.Summary
@@ -1300,6 +1305,15 @@ func (w *Worker) finishRun(ctx context.Context, r startedRun, publishErr error, 
 			r.id, status, detail, report.pagesTotal, report.pagesDone, reason, page, payload)
 		if err != nil {
 			return fmt.Errorf("record deploy %d: %w", r.id, err)
+		}
+		// A locked row is left for the next upload: deleting a user locks their
+		// earlier runs first, and waiting for it could undo this record.
+		if _, err := tx.Exec(ctx, `UPDATE deploys SET payload = payload - 'held'
+			WHERE id IN (SELECT id FROM deploys WHERE id < $1 AND payload ? 'held' FOR UPDATE SKIP LOCKED)
+			AND EXISTS (SELECT 1 FROM deploys finished WHERE finished.id = $1 AND finished.status = 'succeeded'
+				AND finished.kind IN ('unknown', 'publish', 'republish')
+				AND NOT COALESCE((finished.payload->>'upload_skipped')::boolean, false))`, r.id); err != nil {
+			return fmt.Errorf("clear held deploy changes before %d: %w", r.id, err)
 		}
 		return nil
 	})
