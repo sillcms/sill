@@ -29,8 +29,9 @@ type Follower struct {
 
 	// applied is the version this server runs, uuid.Nil for no connection, and nil
 	// before the first read and during a switch.
-	applied   atomic.Pointer[uuid.UUID]
-	nextCheck time.Time
+	applied       atomic.Pointer[uuid.UUID]
+	nextCheck     time.Time
+	failedVersion *uuid.UUID
 }
 
 func NewFollower(store *Store, monitor *logging.Monitor, transport http.RoundTripper) *Follower {
@@ -197,8 +198,13 @@ func (f *Follower) sync(ctx context.Context) error {
 func (f *Follower) switchTo(ctx context.Context, version uuid.UUID, config *logging.ExporterConfig) error {
 	f.applied.Store(nil)
 	if err := f.Monitor.Swap(ctx, config); err != nil {
+		if f.failedVersion == nil || *f.failedVersion != version {
+			slog.WarnContext(ctx, "the monitoring connection could not be applied; it will be retried", "event", "monitoring.switch_failed")
+			f.failedVersion = &version
+		}
 		return err
 	}
+	f.failedVersion = nil
 	f.applied.Store(&version)
 	return nil
 }

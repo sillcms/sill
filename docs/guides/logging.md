@@ -61,6 +61,7 @@ Records that dashboards and alerts should key on carry a stable `event` field. M
 | `db.migration_lock_timeout` | warn | A migration waited too long for a table lock at startup and will be tried again |
 | `db.migration_deadlock` | warn | A migration and another session, such as a save on a server that still runs, waited for each other at startup. PostgreSQL ended the migration, which will be tried again |
 | `metrics.job_count_failed` | warn | The number of waiting and failed jobs could not be read for one metrics export |
+| `monitoring.switch_failed` | warn | This server could not apply a monitoring connection; one warning per version until a switch succeeds, without the error text or connection details |
 | `server.stopped` | error | An HTTP server stopped unexpectedly |
 
 Every record made during a request carries its `request_id` when the code logs through `logging.FromContext(ctx)`, the same id the client sees in `X-Request-Id`. When the request runs under an OpenTelemetry span, records also carry `trace_id` and `span_id`, so a log line opens its trace.
