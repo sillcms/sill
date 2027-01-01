@@ -377,7 +377,7 @@ func TestNetworkAccessGatewaySaveKeepsItAndRejectsTheOldPass(t *testing.T) {
 func TestNetworkAccessGatewayCheckRoute(t *testing.T) {
 	verifier, key, now, _ := newGatewayPassVerifier(t)
 	pass := signGatewayPass(t, key, now)
-	app, _ := newApp(t, func(d *httpapi.Deps) {
+	app, pool := newApp(t, func(d *httpapi.Deps) {
 		d.NetworkGateway = verifier
 		d.NetworkAccessStore = netaccess.NewStore(d.Pool, nil)
 	})
@@ -419,5 +419,23 @@ func TestNetworkAccessGatewayCheckRoute(t *testing.T) {
 	status, out = send("")
 	if status != 429 {
 		t.Fatalf("eleventh check = %d %s, want the ten-in-ten-minutes limit", status, out)
+	}
+	authStore := auth.NewStore(pool)
+	user := testdb.User(t, pool, "administrator")
+	scopedToken, _, err := authStore.IssueToken(t.Context(), user, auth.Credential{}, auth.NewToken{Name: "scoped", Scopes: []string{string(auth.CapSettingsManage)}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	req := httptest.NewRequest(http.MethodPost, path, strings.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Authorization", "Bearer "+scopedToken)
+	resp, err := app.Test(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, _ = io.ReadAll(resp.Body)
+	_ = resp.Body.Close()
+	if resp.StatusCode != 403 || !strings.Contains(string(out), "scoped tokens") {
+		t.Fatalf("scoped token check = %d %s, want a scoped-token refusal", resp.StatusCode, out)
 	}
 }
