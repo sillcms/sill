@@ -1,6 +1,6 @@
 /// <reference types="bun" />
 import '../test-dom';
-import { afterEach, beforeEach, expect, jest, setSystemTime, test } from 'bun:test';
+import { afterEach, beforeEach, expect, jest, setSystemTime, spyOn, test } from 'bun:test';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { createMemoryHistory, createRootRoute, createRoute, createRouter, RouterProvider } from '@tanstack/react-router';
 import { act, useState } from 'react';
@@ -231,13 +231,14 @@ function deployRun(status: DeployRun['status'], started: string): DeployRun {
   };
 }
 
-async function mount(view: 'form' | 'visual' = 'form', shown: Entry = entry, who: Profile = me, prefs: UserPreferences = {}, preview = false, siteState?: Partial<AdminSite>) {
+async function mount(view: 'form' | 'visual' = 'form', shown: Entry = entry, who: Profile = me, prefs: UserPreferences = {}, preview = false, siteState?: Partial<AdminSite> | null) {
   localStorage.setItem(`sill.editor.view.${who.id}`, view);
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   client.setQueryData(sessionQuery.queryKey, who);
   client.setQueryData(preferencesQuery.queryKey, prefs);
   client.setQueryData(contentModelQuery.queryKey, BUILT_IN_MODEL);
-  client.setQueryData(siteQuery.queryKey, { name: 'Site', site_url: 'http://site.test', timezone: 'UTC', effective_render_mode: 'live', automatic_publishing: true, languages: [], ...siteState });
+  // null: the editor has to ask for the site's settings itself.
+  if (siteState !== null) client.setQueryData(siteQuery.queryKey, { name: 'Site', site_url: 'http://site.test', timezone: 'UTC', effective_render_mode: 'live', automatic_publishing: true, languages: [], ...siteState });
   client.setQueryData(sectionStylesQuery.queryKey, { theme: 'business', styles: {} });
   const root = createRootRoute();
   const page = createRoute({ getParentRoute: () => root, path: '/', component: () => <EntryEditor entry={shown} onReload={() => {}} startLivePreview={preview} /> });
@@ -1920,3 +1921,50 @@ test("another user signing in sends none of this user's text and leaves a copy o
   expect(readDrafts(localStorage, me.id, entry.id)[0]?.draft.values.title).toBe('Mine');
   expect(readDrafts(localStorage, 'u2', entry.id)).toEqual([]);
 });
+
+// A static site has no page that draws a draft, so its address must not be asked
+// for one, also not while the editor doesn't know the site's mode.
+const STATIC_PREVIEW = "A static site can't show drafts. Publish to see this entry online, or have the site switched to live.";
+const UNKNOWN_PREVIEW = "The site's settings are not loaded yet, so the preview can't open. Try again in a moment.";
+for (const { site, message, state, answerSite } of [
+  { site: 'a static site', message: STATIC_PREVIEW, state: { effective_render_mode: 'static' as const }, answerSite: undefined },
+  { site: 'a site whose settings are on their way', message: UNKNOWN_PREVIEW, state: null, answerSite: () => new Promise<Response>(() => {}) },
+  { site: 'a site whose settings could not be read', message: UNKNOWN_PREVIEW, state: null, answerSite: async () => Response.json({ status: 403, detail: 'forbidden' }, { status: 403 }) },
+]) {
+  test(`${site} offers no preview of a draft and says why`, async () => {
+    const asked: string[] = [];
+    const answer = globalThis.fetch;
+    globalThis.fetch = Object.assign(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = new URL(input instanceof Request ? input.url : String(input), 'http://localhost');
+      if (/live-preview|preview-links/.test(url.pathname)) asked.push(url.pathname);
+      if (answerSite && url.pathname.endsWith('/admin/site')) return answerSite();
+      return answer(input, init);
+    }, { preconnect: answer.preconnect });
+    const opened = spyOn(window, 'open').mockReturnValue(null);
+    const { unmount } = await mount('visual', entry, me, {}, true, state);
+    try {
+      expect(document.querySelector('.ed-view-btn')).toBeNull();
+      expect(document.querySelector('.ed-top-live')).toBeNull();
+      expect(document.querySelector('iframe')).toBeNull();
+      expect(document.querySelector('.ed-title')).not.toBeNull();
+
+      for (const button of ['.ed-top-preview', '.ed-phone-bar button']) {
+        await act(async () => closeToasts());
+        await settle();
+        expect(document.body.textContent).not.toContain(message);
+        await click(q(button));
+        expect(document.body.textContent).toContain(message);
+      }
+      await press(q('.ed-more-btn'));
+      const items = [...document.querySelectorAll('[role="menuitem"]')].map((item) => item.textContent ?? '');
+      expect(items.length).toBeGreaterThan(0);
+      expect(items.filter((item) => item.includes('Share preview'))).toEqual([]);
+      expect(opened).not.toHaveBeenCalled();
+      expect(asked).toEqual([]);
+    } finally {
+      opened.mockRestore();
+      globalThis.fetch = answer;
+      await unmount();
+    }
+  });
+}

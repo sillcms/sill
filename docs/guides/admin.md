@@ -214,7 +214,7 @@ A comment stores the writer's display name, email address, text, entry, the comm
 
 ## Live preview
 
-The entry editor's Preview pane draws your unsaved edits with the active theme at desktop, tablet and phone widths. Nothing is saved: the draft lives in the memory of one API process and goes when it expires, when you sign out or when the session is revoked.
+The entry editor's Preview pane draws your unsaved edits with the active theme at desktop, tablet and phone widths. Nothing is saved: the draft lives in the memory of one API process and goes when it expires, when you sign out or when the session is revoked. A static site has no previews; see [Hosting](hosting.md).
 
 - **The link is a bearer link.** The pane's address (`/preview/lp_…/`) shows the draft to anyone who holds it for as long as the session that sent it stays signed in, up to 30 minutes after the last send. The open pane sends again every few minutes, so it does not run out while you read. Do not paste the address elsewhere.
 - **Limits.** A draft over 512 KB is refused (`413`). One session holds at most 20 drafts, one editor's sessions together at most 8 MiB and the process at most 64 MiB. Past the draft limit that session's oldest drafts are dropped first; past a byte limit that editor's own oldest drafts are, from any of their sessions. Another editor's drafts are never dropped.

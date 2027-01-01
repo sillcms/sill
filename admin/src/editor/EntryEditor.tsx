@@ -147,7 +147,11 @@ export function EntryEditor({
   const readOnly = !(session.data && canEditBody(entry, session.data));
   // Whoever may edit the entry is locked out only by its schedule.
   const editor = session.data ? mayEdit(entry, session.data) : false;
-  const livePreviewAllowed = session.data ? canLivePreview(entry, session.data) : false;
+  const isStatic = site.data?.effective_render_mode === 'static';
+  // A static site has no page that draws a draft, so previews wait until the site
+  // is known to be live.
+  const isLive = site.data?.effective_render_mode === 'live';
+  const livePreviewAllowed = isLive && session.data ? canLivePreview(entry, session.data) : false;
   const timeZone = scheduleTimeZone(site.data?.timezone, session.data?.time_zone);
   const timeZoneLabel = site.data?.timezone ? 'Site time zone' : session.data?.time_zone ? 'Your time zone' : 'Browser time zone';
   const timeZonePhrase = site.data?.timezone ? 'the site time zone' : session.data?.time_zone ? 'your time zone' : 'the browser time zone';
@@ -162,7 +166,7 @@ export function EntryEditor({
   const mounted = useRef(false);
   const staticSite = useRef(false);
   useEffect(() => {
-    staticSite.current = site.data?.effective_render_mode === 'static';
+    staticSite.current = isStatic;
   });
   useEffect(() => {
     mounted.current = true;
@@ -509,6 +513,15 @@ export function EntryEditor({
   });
 
   function openPreview() {
+    if (isStatic) {
+      showToast("A static site can't show drafts. Publish to see this entry online, or have the site switched to live.");
+      return;
+    }
+    if (!isLive) {
+      void site.refetch();
+      showToast("The site's settings are not loaded yet, so the preview can't open. Try again in a moment.");
+      return;
+    }
     // Opened now, inside the click, so a popup blocker lets it through; the
     // address follows once the link exists.
     const win = window.open('', '_blank');
@@ -531,7 +544,7 @@ export function EntryEditor({
   }
 
   function watchPublishState(saved: Entry, offline: boolean): boolean {
-    if (site.data?.effective_render_mode !== 'static') return false;
+    if (!site.data || !isStatic) return false;
     stopPublishWatch.current?.();
     const automatic = site.data.automatic_publishing !== false;
     const publishing = { label: 'Open Publishing', href: '/publishing' };
@@ -818,7 +831,7 @@ export function EntryEditor({
       <MenuItem icon={<Eye size={16} />} onClick={openPreview} disabled={conflict || preview.isPending}>
         Preview
       </MenuItem>
-      {session.data && canSharePreview(entry, session.data) && (
+      {session.data && isLive && canSharePreview(entry, session.data) && (
         <MenuItem icon={<Share2 size={16} />} onClick={() => setSharing(true)} disabled={conflict}>
           Share preview…
         </MenuItem>
