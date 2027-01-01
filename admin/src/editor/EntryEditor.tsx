@@ -929,22 +929,22 @@ export function EntryEditor({
         </span>
       </PageSlot>
       <PageSlot name="action">
-        <Button className="ed-focus-button" onClick={() => toggleFocusMode()} aria-pressed={focusMode}>
+        <Button className="ed-focus-button" title="Focus mode" onClick={() => toggleFocusMode()} aria-pressed={focusMode}>
           <Maximize2 size={16} aria-hidden />
           <span className="ed-top-label">Focus mode</span>
         </Button>
-        <Button className="ed-top-preview" onClick={openPreview} busy={preview.isPending} disabled={conflict}>
+        <Button className="ed-top-preview" title="Preview" onClick={openPreview} busy={preview.isPending} disabled={conflict}>
           <Eye size={16} aria-hidden />
           <span className="ed-top-label">Preview</span>
         </Button>
         {visualAllowed && (
-          <Button className="ed-view-btn" aria-pressed={visual} onClick={() => chooseView(visual ? 'form' : 'visual')}>
+          <Button className="ed-view-btn" title="Visual" aria-pressed={visual} onClick={() => chooseView(visual ? 'form' : 'visual')}>
             <MousePointerClick size={16} aria-hidden />
             <span className="ed-top-label">Visual</span>
           </Button>
         )}
         {livePreviewAllowed && !visual && (
-          <Button className="ed-top-live" aria-pressed={livePreview} onClick={() => setLivePreview((on) => !on)}>
+          <Button className="ed-top-live" title="Live preview" aria-pressed={livePreview} onClick={() => setLivePreview((on) => !on)}>
             <MonitorSmartphone size={16} aria-hidden />
             <span className="ed-top-label">Live preview</span>
           </Button>
@@ -954,9 +954,9 @@ export function EntryEditor({
             <Button className="ed-top-decide ed-top-request" onClick={() => setRequesting(true)}>
               Request changes
             </Button>
-            <Button className="ed-top-decide" variant="success" onClick={() => approve.mutate()} busy={approve.isPending} disabled={conflict}>
+            <Button className="ed-top-decide" title="Approve" variant="success" onClick={() => approve.mutate()} busy={approve.isPending} disabled={conflict}>
               <CircleCheck size={16} aria-hidden />
-              Approve
+              <span className="ed-top-label">Approve</span>
             </Button>
           </>
         )}

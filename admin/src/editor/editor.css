@@ -1094,12 +1094,14 @@ button.ed-seo-check:focus-visible {
   white-space: nowrap;
 }
 
-/* The desktop top bar. The entry title gives way first and truncates with an
-   ellipsis, then the reviewer's name does; the stage and review badges keep
-   their size. As the bar narrows, the site's name and the save state's words
-   go, then the top Request changes button (also in the More menu), then the
-   type crumb and Preview's word. The crumb clips as a last resort, with a
-   margin so focus rings still show. */
+/* The desktop top bar. As it narrows, the site's name, the save state's words
+   and the buttons' words go, then the top Request changes button (also in the
+   More menu). When the crumb would still get less room than a short title and
+   its badges need, the editor's buttons move to a second row together, so the
+   bar never runs off the page.
+   In the crumb the entry title gives way first and truncates with an ellipsis,
+   then the reviewer's name does; the stage and review badges keep their size.
+   The crumb clips as a last resort, with a margin so focus rings still show. */
 .shell:has(.ed) .shell-top {
   container: ed-top / inline-size;
 }
@@ -1113,14 +1115,14 @@ button.ed-seo-check:focus-visible {
   flex: none;
 }
 
-/* The title shrinks first, down to 3em; only then does the reviewer's name
+/* The title shrinks first, down to 6em with its chevron; only then does the reviewer's name
    give way. Shrinking is shared in proportion to flex-shrink times width, so
    the title's factor is large enough that the stage's share rounds to nothing
    (a share of even half a pixel put an ellipsis on the name). The badges never
    shrink. */
 .shell:has(.ed) .shell-crumb > .shell-crumb-i:has(.shell-here) {
   flex: 0 100000 auto;
-  min-width: 3em;
+  min-width: 6em;
 }
 
 /* A grid whose last track, the reviewer's name, has a zero minimum: the
@@ -1145,17 +1147,39 @@ button.ed-seo-check:focus-visible {
   text-overflow: ellipsis;
 }
 
-.shell:has(.ed) .shell-tools {
-  flex: none;
+@media (min-width: 768px) {
+  .shell:has(.ed) .shell-top {
+    flex-wrap: wrap;
+    gap: var(--sp-8);
+  }
+
+  .shell:has(.ed) .shell-crumb {
+    flex-basis: 220px;
+  }
+
+  .shell:has(.ed) .shell-crumb:has(.ed-review) {
+    flex-basis: 320px;
+  }
+
+  .shell:has(.ed) .shell-tools {
+    display: contents;
+  }
+
+  .shell:has(.ed) .shell-action {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    gap: var(--sp-8);
+    margin-left: auto;
+  }
 }
 
-@container ed-top (width < 1320px) {
-  /* The site switcher keeps its favicon; its name stays the button's label. */
-  .shell-site :is(.shell-site-n, .shell-ic) {
+@container ed-top (width < 1800px) {
+  .shell-action > .ed-top-request {
     display: none;
   }
 
-  .ed-save-top .ed-save-text {
+  :is(.ed-top-live, .ed-view-btn) .ed-top-label {
     position: absolute;
     width: 1px;
     height: 1px;
@@ -1165,26 +1189,78 @@ button.ed-seo-check:focus-visible {
   }
 }
 
-@container ed-top (width < 1150px) {
-  .ed-top-request {
+/* The phone's bar has its own rows, so it keeps the word. */
+@media (min-width: 768px) {
+  @container ed-top (width < 1800px) {
+    .ed-focus-button .ed-top-label {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      overflow: hidden;
+      clip-path: inset(50%);
+      white-space: nowrap;
+    }
+  }
+}
+
+@container ed-top (width < 1320px) {
+  /* The site switcher keeps its favicon; its name stays the button's label.
+     The sidebar lists the type. */
+  .shell-site :is(.shell-site-n, .shell-ic),
+  .shell-search :is(.shell-search-label, .ui-kbd),
+  .shell-crumb > .shell-crumb-i:not(:has(.shell-here)) {
     display: none;
+  }
+
+  .ed-save-top .ed-save-text,
+  .shell-top:has(.ed-top-decide) .ed-top-preview .ed-top-label {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+}
+
+@container ed-top (width < 1200px) {
+  .ed-top-preview .ed-top-label {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
   }
 }
 
 @container ed-top (width < 1000px) {
-  /* The sidebar lists the type; the review badges need the room. */
-  .shell-crumb > .shell-crumb-i:not(:has(.shell-here)),
   .shell-lang .shell-ic {
     display: none;
   }
+}
 
-  :is(.ed-top-preview, .ed-top-live, .ed-view-btn) .ed-top-label {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    overflow: hidden;
-    clip-path: inset(50%);
-    white-space: nowrap;
+@media (min-width: 768px) {
+  @container ed-top (width < 640px) {
+    /* Also in the More menu. */
+    .shell-action > .ed-top-preview,
+    .shell-lang > svg {
+      display: none;
+    }
+
+    .ed-top-decide .ed-top-label {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      overflow: hidden;
+      clip-path: inset(50%);
+      white-space: nowrap;
+    }
+
+    /* The first row, beside the sidebar button. */
+    .shell:has(.ed) .shell-crumb:has(.ed-review) {
+      flex-basis: calc(100% - 56px);
+    }
   }
 }
 
