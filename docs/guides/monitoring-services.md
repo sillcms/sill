@@ -230,10 +230,10 @@ Two files show and watch the metrics once they reach a Prometheus or a service t
 | `SillDeployHookFailed` | A deploy hook failed after all its retries in the last 15 minutes |
 | `SillJobsPileUp` | More than 100 jobs wait for 10 minutes |
 | `SillJobDiscarded` | A job was given up after its last try in the last 15 minutes |
-| `SillMailNotDelivered` | More than 3 mails were refused or failed in 30 minutes |
+| `SillMailNotDelivered` | More than about 3 mails were refused or failed in 30 minutes |
 | `SillDatabasePoolNearlyUsedUp` | A server uses more than 90 % of its database connections for 5 minutes |
 
-The limits are starting points: change them to fit your site. No metric shows that the front door has lost its connection for clearing pages, so search the logs for that one. In Grafana with Loki: `{service_name="go-cms"} | event="cache.purge_listener_stopped"`.
+The limits are starting points: change them to fit your site. Prometheus estimates an increase from the values it has, so a limit on a small number is not exact, above all when metrics arrive less often than every minute. No metric shows that the front door has lost its connection for clearing pages, so search the logs for that one. In Grafana with Loki: `{service_name="go-cms"} | event="cache.purge_listener_stopped"`.
 
 Both files were tried with a running Sill, Prometheus 3.17.0 and Grafana 13.4.1 on one computer. The import into Grafana Cloud and the log search haven't been tried. To send metrics to your own Prometheus 3, start it with `--web.enable-otlp-receiver` and set `OTEL_EXPORTER_OTLP_METRICS_ENDPOINT` to its address followed by `/api/v1/otlp/v1/metrics`. That address accepts metrics from anyone who reaches it, so keep it on a private network.
 

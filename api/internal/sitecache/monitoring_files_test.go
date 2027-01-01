@@ -65,7 +65,10 @@ func dashboardQueries(t *testing.T) []string {
 			Targets []struct{ Expr string }
 		}
 		Templating struct {
-			List []struct{ Definition string }
+			List []struct {
+				Definition string
+				Query      json.RawMessage
+			}
 		}
 	}
 	if err := json.Unmarshal(content, &dashboard); err != nil {
@@ -78,8 +81,15 @@ func dashboardQueries(t *testing.T) []string {
 		}
 	}
 	for _, variable := range dashboard.Templating.List {
-		if name, ok := strings.CutPrefix(variable.Definition, "label_values("); ok {
-			name, _, _ = strings.Cut(name, ",")
+		if variable.Definition == "" {
+			continue
+		}
+		var query struct{ Query string }
+		if err := json.Unmarshal(variable.Query, &query); err != nil {
+			t.Fatal(err)
+		}
+		for _, text := range []string{variable.Definition, query.Query} {
+			name, _, _ := strings.Cut(strings.TrimPrefix(text, "label_values("), ",")
 			queries = append(queries, name)
 		}
 	}

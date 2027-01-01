@@ -117,7 +117,8 @@ query with a five-second timeout; a failed query is logged as
 `metrics.job_count_failed` and omits that collection without stopping the other
 instruments. Pool observations read in-memory statistics.
 Each result of publish runs, deploy hooks and mail, and the discarded jobs, start at
-zero with the server, so the first failure already shows as an increase.
+zero with the server, so a first failure shows as an increase once a zero was
+exported before it.
 These collectors add no database queries to visitor requests.
 
 ## Connect a service in the admin
