@@ -5,9 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"gocms/api/internal/email"
-	"gocms/api/internal/logging"
-	"gocms/api/internal/netaccess"
 	"io/fs"
 	"net"
 	"net/mail"
@@ -21,6 +18,10 @@ import (
 	"strings"
 	"syscall"
 	"time"
+
+	"gocms/api/internal/email"
+	"gocms/api/internal/logging"
+	"gocms/api/internal/netaccess"
 )
 
 // DeployHook is one named deploy hook read from configuration. Its URL is a
