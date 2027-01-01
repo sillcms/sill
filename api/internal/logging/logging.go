@@ -171,7 +171,11 @@ func setup(cfg Config, stdout io.Writer) (func(context.Context) error, *Monitor,
 }
 
 func configuredInstanceID() string {
-	for _, attr := range resource.Environment().Attributes() {
+	environment, err := resource.New(context.Background(), resource.WithFromEnv())
+	if err != nil {
+		return ""
+	}
+	for _, attr := range environment.Attributes() {
 		if attr.Key == semconv.ServiceInstanceIDKey {
 			return strings.TrimSpace(attr.Value.AsString())
 		}

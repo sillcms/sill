@@ -116,13 +116,13 @@ func TestExportedSignalsCarryTheSameInstanceID(t *testing.T) {
 	}
 }
 
-func instanceIDFromOneSetup(t *testing.T) string {
+func instanceIDFromOneSetup(t *testing.T, resourceAttributes string) string {
 	t.Helper()
 	recorder := &otlRecorder{}
 	collector := httptest.NewServer(http.HandlerFunc(recorder.serve))
 	defer collector.Close()
 	var stdout bytes.Buffer
-	shutdown := identitySetup(t, collector.URL, "", &stdout)
+	shutdown := identitySetup(t, collector.URL, resourceAttributes, &stdout)
 
 	emitIdentitySignals(t)
 	if err := shutdown(context.Background()); err != nil {
@@ -137,8 +137,8 @@ func instanceIDFromOneSetup(t *testing.T) string {
 }
 
 func TestASecondSetupGetsAnotherInstanceID(t *testing.T) {
-	first := instanceIDFromOneSetup(t)
-	second := instanceIDFromOneSetup(t)
+	first := instanceIDFromOneSetup(t, "")
+	second := instanceIDFromOneSetup(t, "")
 	if first == second {
 		t.Fatalf("first and second service.instance.id both = %q", first)
 	}
@@ -162,5 +162,22 @@ func TestOperatorInstanceIDWinsForLogsAndMetrics(t *testing.T) {
 	}
 	if metricID != "web-1" {
 		t.Fatalf("metrics service.instance.id = %q, want web-1", metricID)
+	}
+}
+
+func TestUnreadableResourceAttributesFallBackToARandomInstanceID(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		attribute string
+	}{
+		{"empty", "service.instance.id="},
+		{"unreadable", "broken,service.instance.id=web-1"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			id := instanceIDFromOneSetup(t, tc.attribute)
+			if _, err := uuid.Parse(id); err != nil {
+				t.Fatalf("service.instance.id = %q, want a random UUID: %v", id, err)
+			}
+		})
 	}
 }
