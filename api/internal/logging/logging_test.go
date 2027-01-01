@@ -118,7 +118,7 @@ func TestStdlibLogStructuredAfterSetup(t *testing.T) {
 
 func testApp() *fiber.App {
 	app := fiber.New(fiber.Config{ErrorHandler: fiber.DefaultErrorHandler})
-	app.Use(RequestLogger())
+	app.Use(RequestLogger(RequestLogAll))
 	app.Get("/healthz", func(c fiber.Ctx) error { return c.SendString("ok") })
 	app.Get("/ok/:id", func(c fiber.Ctx) error { return c.SendString("ok") })
 	app.Get("/bad", func(c fiber.Ctx) error { return c.SendStatus(fiber.StatusBadRequest) })
@@ -173,6 +173,57 @@ func TestRequestLogNoSecrets(t *testing.T) {
 	}
 	if strings.Contains(buf.String(), "supersecret") {
 		t.Error("log line leaks a secret")
+	}
+}
+
+func TestRequestLogModes(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		mode  RequestLog
+		want  map[string]bool
+		count int
+	}{
+		{"all", RequestLogAll, map[string]bool{"/ok": true, "/missing": true, "/broken": true, "/slow": true}, 4},
+		{"problems", RequestLogProblems, map[string]bool{"/missing": true, "/broken": true, "/slow": true}, 3},
+		{"none", RequestLogNone, map[string]bool{}, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var buf bytes.Buffer
+			setupTestLogger(t, &buf, "json")
+			now := time.Now()
+			previousNow := requestNow
+			requestNow = func() time.Time { return now }
+			t.Cleanup(func() { requestNow = previousNow })
+
+			app := fiber.New(fiber.Config{ErrorHandler: fiber.DefaultErrorHandler})
+			app.Use(RequestLogger(tc.mode))
+			app.Get("/ok", func(c fiber.Ctx) error { return c.SendString("ok") })
+			app.Get("/slow", func(c fiber.Ctx) error {
+				now = now.Add(slowRequestDuration)
+				return c.SendString("slow")
+			})
+			app.Get("/broken", func(c fiber.Ctx) error { return fiber.NewError(fiber.StatusInternalServerError, "boom") })
+			for _, path := range []string{"/ok", "/missing", "/broken", "/slow"} {
+				request(t, app, path, nil)
+			}
+
+			lines := jsonLines(t, &buf)
+			if len(lines) != tc.count {
+				t.Fatalf("got %d request lines, want %d: %q", len(lines), tc.count, buf.String())
+			}
+			for _, line := range lines {
+				path, _ := line["path"].(string)
+				if !tc.want[path] {
+					t.Errorf("unexpected request line for %s", path)
+				}
+				if line["msg"] != "request" {
+					t.Errorf("line msg = %v, want request", line["msg"])
+				}
+				if path == "/slow" && line["duration_ms"].(float64) != 1000 {
+					t.Errorf("slow duration_ms = %v, want 1000", line["duration_ms"])
+				}
+			}
+		})
 	}
 }
 
@@ -344,7 +395,7 @@ func TestFromContextCarriesRequestID(t *testing.T) {
 	var buf bytes.Buffer
 	setupTestLogger(t, &buf, "json")
 	app := fiber.New()
-	app.Use(RequestLogger())
+	app.Use(RequestLogger(RequestLogAll))
 	app.Get("/work", func(c fiber.Ctx) error {
 		FromContext(c.Context()).Info("inside handler")
 		return c.SendStatus(fiber.StatusNoContent)
@@ -403,7 +454,7 @@ func TestRequestLogKeepsStreamedResponse(t *testing.T) {
 	var releaseOnce sync.Once
 	releaseWriter := func() { releaseOnce.Do(func() { close(release) }) }
 	app := fiber.New(fiber.Config{ErrorHandler: fiber.DefaultErrorHandler})
-	app.Use(RequestLogger())
+	app.Use(RequestLogger(RequestLogAll))
 	app.Get("/stream", func(c fiber.Ctx) error {
 		return c.SendStreamWriter(func(w *bufio.Writer) {
 			if _, err := w.WriteString("first\n"); err != nil {

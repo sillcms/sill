@@ -299,7 +299,7 @@ func TestRequestLogAndProblemShareGeneratedRequestID(t *testing.T) {
 	logs := captureSlog(t)
 	app := fiber.New(fiber.Config{ErrorHandler: errorHandler})
 	app.Use(requestIDMiddleware)
-	app.Use(logging.RequestLogger())
+	app.Use(logging.RequestLogger(logging.RequestLogAll))
 	app.Get("/missing", func(c fiber.Ctx) error { return fiber.ErrNotFound })
 
 	resp, err := app.Test(httptest.NewRequest(http.MethodGet, "/missing", nil))

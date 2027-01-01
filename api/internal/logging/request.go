@@ -16,6 +16,10 @@ const requestIDHeader = "X-Request-Id"
 
 const requestIDKey = "gocms.logging.request_id"
 
+const slowRequestDuration = time.Second
+
+var requestNow = time.Now
+
 type cacheStateKey struct{}
 
 // RequestLog chooses which requests write a log record.
@@ -81,13 +85,13 @@ func plainPath(path string) string {
 	return strings.ToLower(path)
 }
 
-// RequestLogger writes one structured record for each request it wraps.
-func RequestLogger() fiber.Handler {
+// RequestLogger writes the structured records mode chooses for the requests it wraps.
+func RequestLogger(mode RequestLog) fiber.Handler {
 	return func(c fiber.Ctx) error {
 		if c.Path() == "/healthz" || c.Path() == "/readyz" {
 			return c.Next()
 		}
-		start := time.Now()
+		start := requestNow()
 		requestID := EnsureRequestID(c)
 
 		chainErr := c.Next()
@@ -97,30 +101,37 @@ func RequestLogger() fiber.Handler {
 			}
 		}
 
-		status := c.Response().StatusCode()
-		attrs := []any{
-			"method", c.Method(),
-			"path", Path(c.Path()),
-		}
-		if route := routePattern(c); route != "" {
-			attrs = append(attrs, "route", route)
-		}
-		attrs = append(attrs,
-			"status", status,
-			"duration_ms", float64(time.Since(start))/float64(time.Millisecond),
-			"bytes", responseBytes(c),
-			"request_id", requestID,
-		)
-		if cache := CacheStatus(c); cache != "" {
-			attrs = append(attrs, "cache", cache)
-		}
-		attrs = append(attrs,
-			"client_ip", c.IP(),
-			"user_agent", c.Get(fiber.HeaderUserAgent),
-		)
-		slog.Log(c.Context(), requestLevel(status), "request", attrs...)
+		writeRequestRecord(c, mode, requestID, requestNow().Sub(start))
 		return nil
 	}
+}
+
+func writeRequestRecord(c fiber.Ctx, mode RequestLog, requestID string, duration time.Duration) {
+	status := c.Response().StatusCode()
+	if mode == RequestLogNone || mode == RequestLogProblems && status < 400 && duration < slowRequestDuration {
+		return
+	}
+	attrs := []any{
+		"method", c.Method(),
+		"path", Path(c.Path()),
+	}
+	if route := routePattern(c); route != "" {
+		attrs = append(attrs, "route", route)
+	}
+	attrs = append(attrs,
+		"status", status,
+		"duration_ms", float64(duration)/float64(time.Millisecond),
+		"bytes", responseBytes(c),
+		"request_id", requestID,
+	)
+	if cache := CacheStatus(c); cache != "" {
+		attrs = append(attrs, "cache", cache)
+	}
+	attrs = append(attrs,
+		"client_ip", c.IP(),
+		"user_agent", c.Get(fiber.HeaderUserAgent),
+	)
+	slog.Log(c.Context(), requestLevel(status), "request", attrs...)
 }
 
 // responseBytes is the buffered body length. Reading Body() on a response set

@@ -373,7 +373,7 @@ func NewApp(cfg Config) (*fiber.App, error) {
 	app.Use(door.usePagePath)
 	app.Use(markPreview)
 	if cfg.LogRequests != logging.RequestLogNone {
-		app.Use(logging.RequestLogger())
+		app.Use(logging.RequestLogger(cfg.LogRequests))
 	}
 	if metrics != nil {
 		app.Use(metrics.middleware())
