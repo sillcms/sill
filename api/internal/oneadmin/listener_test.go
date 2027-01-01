@@ -13,9 +13,9 @@ import (
 )
 
 func TestMediaProxyBoundsTheFrontDoorDial(t *testing.T) {
-	before := mediaDialTimeout
-	mediaDialTimeout = 50 * time.Millisecond
-	t.Cleanup(func() { mediaDialTimeout = before })
+	before := mediaFrontDoorDialer.Timeout
+	mediaFrontDoorDialer.Timeout = 50 * time.Millisecond
+	t.Cleanup(func() { mediaFrontDoorDialer.Timeout = before })
 	handler := NewHandler(Config{SiteOrigin: "http://192.0.2.1:81"})
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
