@@ -227,6 +227,40 @@ func TestRequestLogModes(t *testing.T) {
 	}
 }
 
+func TestRequestLogProblemsSkipsAnEventStream(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		status int
+		want   int
+	}{
+		{"slow success", fiber.StatusOK, 0},
+		{"client error", fiber.StatusBadRequest, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var buf bytes.Buffer
+			setupTestLogger(t, &buf, "json")
+			now := time.Now()
+			previousNow := requestNow
+			requestNow = func() time.Time { return now }
+			t.Cleanup(func() { requestNow = previousNow })
+
+			app := fiber.New(fiber.Config{ErrorHandler: fiber.DefaultErrorHandler})
+			app.Use(RequestLogger(RequestLogProblems))
+			app.Get("/events", func(c fiber.Ctx) error {
+				c.Set(fiber.HeaderContentType, "text/event-stream; charset=utf-8")
+				now = now.Add(slowRequestDuration)
+				return c.SendStatus(tc.status)
+			})
+			request(t, app, "/events", nil)
+
+			lines := jsonLines(t, &buf)
+			if len(lines) != tc.want {
+				t.Fatalf("got %d request lines, want %d: %q", len(lines), tc.want, buf.String())
+			}
+		})
+	}
+}
+
 func TestRequestLogLevelsAndHealthz(t *testing.T) {
 	var buf bytes.Buffer
 	setupTestLogger(t, &buf, "json")
