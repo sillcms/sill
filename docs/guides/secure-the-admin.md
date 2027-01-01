@@ -271,7 +271,7 @@ A connected app that cannot send the gateway's pass stops working when gateway m
 
 ### The way back in
 
-If the gateway settings are wrong and nobody can get in, set `ADMIN_NETWORK_ACCESS=off` on every server of the site and restart Sill. When the rule itself is in `ADMIN_NETWORK_ACCESS`, replace the whole document with `off`. The stored or configured rule is not applied while `off` is set. Correct the gateway or its document, remove `off`, and restart again.
+If the gateway settings are wrong and nobody can get in, set `ADMIN_NETWORK_ACCESS=off` on every server of the site and restart Sill. When the rule itself is in `ADMIN_NETWORK_ACCESS`, replace the whole document with `off`. The stored or configured rule is not applied while `off` is set. Turn the stored gateway off or correct the document, remove `off`, and restart again. Saving a gateway that is `on` still needs a request through it.
 
 This check was built and tested with locally signed passes that follow the providers' published formats. It was not yet tried with a real Cloudflare Access or Google IAP account.
 

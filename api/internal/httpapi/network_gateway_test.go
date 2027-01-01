@@ -579,3 +579,34 @@ func TestOAuthAuthorizeShowsAPageWhenTheGatewayRefuses(t *testing.T) {
 		t.Fatalf("authorize = %d %v %s, want the page", resp.StatusCode, resp.Header, body)
 	}
 }
+
+func TestNetworkAccessGatewaySaveNeedsThePassWhileSwitchedOffHere(t *testing.T) {
+	verifier, key, now, _ := newGatewayPassVerifier(t)
+	pass := signGatewayPass(t, key, now)
+	app, pool := newApp(t, func(d *httpapi.Deps) {
+		d.NetworkAccessStore = netaccess.NewStore(d.Pool, nil)
+		d.NetworkGateway = verifier
+		d.NetworkAccessOff = true
+	})
+	_, _, cookie := passwordUser(t, app, pool, auth.RoleAdministrator)
+	const base = "/api/v1/admin/security/network-access"
+	body := `{"mode":"off","networks":[],"gateway":{"mode":"on","provider":"cloudflare_access","team_domain":"team.cloudflareaccess.com","audience":"` + testGatewayAudience + `"}}`
+	status, out := gatewayCookieCall(t, app, http.MethodPut, base, cookie, body, "")
+	if status != 422 || !strings.Contains(string(out), `"code":"gateway_pass_missing"`) {
+		t.Fatalf("save without a pass = %d %s, want gateway_pass_missing: servers without the off setting apply it at once", status, out)
+	}
+	status, out = gatewayCookieCall(t, app, http.MethodPut, base, cookie, body, pass)
+	if status != 200 {
+		t.Fatalf("save with a pass = %d %s, want 200", status, out)
+	}
+	var saved struct {
+		Data netaccess.State `json:"data"`
+	}
+	if err := json.Unmarshal(out, &saved); err != nil {
+		t.Fatal(err)
+	}
+	status, out = gatewayCookieCall(t, app, http.MethodPut, base, cookie, `{"mode":"off","networks":[],"gateway":{"mode":"off"},"version":"`+saved.Data.Version.String()+`"}`, "")
+	if status != 200 {
+		t.Fatalf("turn the gateway off without a pass = %d %s, want the way back to work", status, out)
+	}
+}

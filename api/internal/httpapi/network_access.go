@@ -39,7 +39,7 @@ func (e gatewayPassMissing) Error() string {
 }
 
 func requireGatewayPass(c fiber.Ctx, d Deps, settings netaccess.Gateway) error {
-	if d.NetworkAccessOff || settings.Mode != "on" {
+	if settings.Mode != "on" {
 		return nil
 	}
 	result := gateway.Result{Reason: "keys_unavailable"}
