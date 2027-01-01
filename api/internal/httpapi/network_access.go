@@ -162,7 +162,7 @@ func registerNetworkAccessRoutes(adm fiber.Router, d Deps) {
 			}
 			gatewaySettings = valid
 		}
-		if gatewaySettings.Mode == "on" && !gatewaySettings.SameApplication(current.Gateway) {
+		if gatewaySettings.Provider != "" && !gatewaySettings.SameApplication(current.Gateway) {
 			if err := refuseGatewayCheck(c); err != nil {
 				return err
 			}

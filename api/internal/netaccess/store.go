@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"net/netip"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -25,9 +26,14 @@ type State struct {
 	Former    *Rule      `json:"-"`
 }
 
-// AuditName says in the audit log which of the two checks the rule turned on.
+// AuditName says in the audit log which of the two checks the rule turned on,
+// and whose gateway it trusts.
 func (r Rule) AuditName() string {
-	return "networks " + r.Mode + ", gateway " + cmp.Or(r.Gateway.Mode, "off")
+	name := "networks " + r.Mode + ", gateway " + cmp.Or(r.Gateway.Mode, "off")
+	if r.Gateway.Provider != "" {
+		name += " (" + strings.TrimSpace(r.Gateway.TeamDomain+" "+r.Gateway.Audience) + ")"
+	}
+	return name
 }
 
 // Settled is the state that applies at now: past an unconfirmed deadline, the

@@ -692,12 +692,30 @@ func TestNetworkAccessGatewaySaveSharesTheCheckLimit(t *testing.T) {
 	}
 	version := `"version":"` + saved.Data.Version.String() + `"`
 	other := `{"mode":"off","networks":[],` + version + `,"gateway":{"mode":"on",` + strings.Replace(settings, `"team.`, `"other.`, 1) + `}}`
-	if status, out = gatewayCookieCall(t, app, http.MethodPut, base, cookie, other, pass); status != 429 {
-		t.Fatalf("the eleventh try = %d %s, want the limit", status, out)
+	// Storing it as watch first would only split the same try in two.
+	for _, mode := range []string{"on", "watch", "off"} {
+		try := strings.Replace(other, `"gateway":{"mode":"on"`, `"gateway":{"mode":"`+mode+`"`, 1)
+		if status, out = gatewayCookieCall(t, app, http.MethodPut, base, cookie, try, pass); status != 429 {
+			t.Fatalf("another gateway stored as %s after ten tries = %d %s, want the limit", mode, status, out)
+		}
 	}
 	// The gateway in force is no new address: its rule can still be changed.
 	same := `{"mode":"watch","networks":[],` + version + `}`
 	if status, out = gatewayCookieCall(t, app, http.MethodPut, base, cookie, same, pass); status != 200 {
 		t.Fatalf("a change beside the same gateway = %d %s, want 200", status, out)
+	}
+	if err := json.Unmarshal(out, &saved); err != nil {
+		t.Fatal(err)
+	}
+	gone := `{"mode":"watch","networks":[],"version":"` + saved.Data.Version.String() + `","gateway":{"mode":"off"}}`
+	if status, out = gatewayCookieCall(t, app, http.MethodPut, base, cookie, gone, ""); status != 200 {
+		t.Fatalf("removing the gateway = %d %s, want 200 whatever the limit", status, out)
+	}
+	var name string
+	if err := pool.QueryRow(t.Context(), `SELECT object_name FROM audit_log WHERE action = 'network_access.changed' ORDER BY created_at, id LIMIT 1`).Scan(&name); err != nil {
+		t.Fatal(err)
+	}
+	if want := "networks off, gateway on (team.cloudflareaccess.com " + testGatewayAudience + ")"; name != want {
+		t.Fatalf("audit name = %q, want %q", name, want)
 	}
 }
