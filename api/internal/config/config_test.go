@@ -110,6 +110,22 @@ func TestLoadDefaults(t *testing.T) {
 	}
 }
 
+func TestLoadReadsNetworkAccessEnvironment(t *testing.T) {
+	t.Setenv("DATABASE_URL", "postgres://example")
+	t.Setenv("ADMIN_NETWORK_ACCESS", "off")
+	cfg, err := Load()
+	if err != nil {
+		t.Fatalf("Load off: %v", err)
+	}
+	if !cfg.AdminNetworkAccessOff {
+		t.Fatal("ADMIN_NETWORK_ACCESS=off did not load")
+	}
+	t.Setenv("ADMIN_NETWORK_ACCESS", "on")
+	if _, err := Load(); err == nil || !strings.Contains(err.Error(), "ADMIN_NETWORK_ACCESS") {
+		t.Fatalf("Load on error = %v, want ADMIN_NETWORK_ACCESS refused", err)
+	}
+}
+
 func TestLoadReadsRequestRateLimits(t *testing.T) {
 	t.Setenv("DATABASE_URL", "postgres://example")
 	for _, name := range []string{"PUBLIC_SEARCH_RATE", "ADMIN_SEARCH_RATE", "ENTRY_SAVE_RATE"} {
