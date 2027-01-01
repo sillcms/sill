@@ -111,8 +111,8 @@ func TestPagesPublisherUploadsCurrentBuildWithWrangler(t *testing.T) {
 	argsLog := filepath.Join(logDir, "args")
 	envLog := filepath.Join(logDir, "env")
 	command := writeFakeWrangler(t, logDir, `
-printf '%s\n' "$*" > `+argsLog+`
-env | sort > `+envLog+`
+printf '%s\n' "$*" > `+staticShellQuote(argsLog)+`
+env | sort > `+staticShellQuote(envLog)+`
 printf '%s\n' '{"type":"pages-deploy","version":1,"pages_project":"site-one","deployment_id":"d1","url":"https://site-one.pages.dev"}' >> "$WRANGLER_OUTPUT_FILE_PATH"
 `)
 
@@ -204,7 +204,7 @@ func TestPagesPublisherRefusesAFileOverThePagesLimit(t *testing.T) {
 		t.Fatalf("close big file: %v", err)
 	}
 	argsLog := filepath.Join(logDir, "args")
-	command := writeFakeWrangler(t, logDir, `printf '%s\n' "$*" > `+argsLog+`
+	command := writeFakeWrangler(t, logDir, `printf '%s\n' "$*" > `+staticShellQuote(argsLog)+`
 printf '%s\n' '{"type":"pages-deploy","version":1,"url":"https://d.site-one.pages.dev"}' >> "$WRANGLER_OUTPUT_FILE_PATH"
 `)
 
@@ -234,7 +234,7 @@ func TestPagesPublisherRefusesABuildOverThePagesFileLimit(t *testing.T) {
 		}
 	}
 	argsLog := filepath.Join(logDir, "args")
-	command := writeFakeWrangler(t, logDir, `printf '%s\n' "$*" > `+argsLog+`
+	command := writeFakeWrangler(t, logDir, `printf '%s\n' "$*" > `+staticShellQuote(argsLog)+`
 printf '%s\n' '{"type":"pages-deploy","version":1,"url":"https://d.site-one.pages.dev"}' >> "$WRANGLER_OUTPUT_FILE_PATH"
 `)
 
@@ -284,7 +284,7 @@ func TestPagesPublisherRecordsAMissingStoredProjectBeforeUploading(t *testing.T)
 	writeCurrentBuild(t, outputDir, map[string]string{"index.html": "<h1>ok</h1>"})
 	argsLog := filepath.Join(logDir, "args")
 	command := writeFakeWrangler(t, logDir, `printf '%s
-' "$*" > `+argsLog+`
+' "$*" > `+staticShellQuote(argsLog)+`
 printf '%s
 ' '{"type":"pages-deploy","version":1,"pages_project":"stored-site","deployment_id":"d1","url":"https://stored-site.pages.dev"}' >> "$WRANGLER_OUTPUT_FILE_PATH"
 `)
@@ -326,7 +326,7 @@ func TestPagesPublisherRefusesAReplacedStoredProjectBeforeUploading(t *testing.T
 	logDir := t.TempDir()
 	writeCurrentBuild(t, outputDir, map[string]string{"index.html": "<h1>ok</h1>"})
 	argsLog := filepath.Join(logDir, "args")
-	command := writeFakeWrangler(t, logDir, `printf '%s\n' "$*" > `+argsLog+`
+	command := writeFakeWrangler(t, logDir, `printf '%s\n' "$*" > `+staticShellQuote(argsLog)+`
 printf '%s\n' '{"type":"pages-deploy","version":1,"pages_project":"stored-site","deployment_id":"d1","url":"https://stored-site.pages.dev"}' >> "$WRANGLER_OUTPUT_FILE_PATH"
 `)
 	connections, err := deploy.NewHostConnectionStore(pool, "test session encryption key")
@@ -376,7 +376,7 @@ func TestPagesPublisherRecordsARefusedStoredKeyBeforeUploading(t *testing.T) {
 	logDir := t.TempDir()
 	writeCurrentBuild(t, outputDir, map[string]string{"index.html": "<h1>ok</h1>"})
 	argsLog := filepath.Join(logDir, "args")
-	command := writeFakeWrangler(t, logDir, `printf '%s\n' "$*" > `+argsLog+`
+	command := writeFakeWrangler(t, logDir, `printf '%s\n' "$*" > `+staticShellQuote(argsLog)+`
 printf '%s\n' '{"type":"pages-deploy","version":1,"pages_project":"site-one","deployment_id":"d1","url":"https://site-one.pages.dev"}' >> "$WRANGLER_OUTPUT_FILE_PATH"
 `)
 	connections, err := deploy.NewHostConnectionStore(pool, "test session encryption key")
@@ -469,7 +469,7 @@ func TestPagesPublisherReturnsATemporaryStoredProjectReadFailure(t *testing.T) {
 			logDir := t.TempDir()
 			writeCurrentBuild(t, outputDir, map[string]string{"index.html": "<h1>ok</h1>"})
 			argsLog := filepath.Join(logDir, "args")
-			command := writeFakeWrangler(t, logDir, `printf '%s\n' "$*" > `+argsLog+`
+			command := writeFakeWrangler(t, logDir, `printf '%s\n' "$*" > `+staticShellQuote(argsLog)+`
 printf '%s\n' '{"type":"pages-deploy","version":1,"pages_project":"site-one","deployment_id":"d1","url":"https://site-one.pages.dev"}' >> "$WRANGLER_OUTPUT_FILE_PATH"
 `)
 			connections, err := deploy.NewHostConnectionStore(pool, "test session encryption key")
@@ -516,13 +516,13 @@ func TestPagesPublisherDoesNotRecordTheFirstPublishOnAReplacementConnection(t *t
 	writeCurrentBuild(t, outputDir, map[string]string{"index.html": "<h1>ok</h1>"})
 	started := filepath.Join(logDir, "upload-started")
 	changed := filepath.Join(logDir, "connection-changed")
-	command := writeFakeWrangler(t, logDir, `printf started > `+started+`
+	command := writeFakeWrangler(t, logDir, `printf started > `+staticShellQuote(started)+`
 n=0
-while [ ! -f `+changed+` ] && [ "$n" -lt 400 ]; do
+while [ ! -f `+staticShellQuote(changed)+` ] && [ "$n" -lt 400 ]; do
 	n=$((n + 1))
 	sleep 0.01
 done
-if [ ! -f `+changed+` ]; then
+if [ ! -f `+staticShellQuote(changed)+` ]; then
 	echo 'connection replacement release marker missing' >&2
 	exit 1
 fi
@@ -603,7 +603,7 @@ func TestPagesPublisherUploadsOnlyInStaticMode(t *testing.T) {
 	logDir := t.TempDir()
 	writeCurrentBuild(t, outputDir, map[string]string{"index.html": "<h1>ok</h1>"})
 	argsLog := filepath.Join(logDir, "args")
-	command := writeFakeWrangler(t, logDir, `printf '%s\n' "$*" > `+argsLog+`
+	command := writeFakeWrangler(t, logDir, `printf '%s\n' "$*" > `+staticShellQuote(argsLog)+`
 printf '%s\n' '{"type":"pages-deploy","version":1,"url":"https://d.site-one.pages.dev"}' >> "$WRANGLER_OUTPUT_FILE_PATH"
 `)
 
@@ -625,7 +625,7 @@ func TestWorkerDoesNotUploadToPagesWhenTheStaticBuildFails(t *testing.T) {
 	writeCurrentBuild(t, outputDir, map[string]string{"index.html": "<h1>old</h1>"})
 	buildScript := writeStaticBuildScript(t, webDir, `exit 1`)
 	argsLog := filepath.Join(logDir, "args")
-	wrangler := writeFakeWrangler(t, logDir, `printf '%s\n' "$*" > `+argsLog+`
+	wrangler := writeFakeWrangler(t, logDir, `printf '%s\n' "$*" > `+staticShellQuote(argsLog)+`
 printf '%s\n' '{"type":"pages-deploy","version":1,"url":"https://d.site-one.pages.dev"}' >> "$WRANGLER_OUTPUT_FILE_PATH"
 `)
 	staticPublisher := staticTestPublisher(pool, outputDir, webDir, buildScript)
@@ -657,7 +657,7 @@ printf '<h1>build %s</h1>' "$count" > "$ASTRO_OUT_DIR/index.html"
 	failFlag := filepath.Join(logDir, "fail-once")
 	argsLog := filepath.Join(logDir, "args")
 	wrangler := writeFakeWrangler(t, logDir, `
-printf '%s\n' "$*" >> `+argsLog+`
+printf '%s\n' "$*" >> `+staticShellQuote(argsLog)+`
 if [ ! -f `+staticShellQuote(failFlag)+` ]; then
   touch `+staticShellQuote(failFlag)+`
   printf '%s\n' '{"type":"command-failed","version":1,"message":"network unreachable token-1"}' >> "$WRANGLER_OUTPUT_FILE_PATH"
@@ -906,7 +906,7 @@ func TestPagesPublisherResolvesWranglerBeforeEnteringWebDir(t *testing.T) {
 	writeCurrentBuild(t, outputDir, map[string]string{"index.html": "<h1>ok</h1>"})
 	argsLog := filepath.Join(root, "args")
 	command := writeFakeWrangler(t, binDir, `
-printf '%s\n' "$*" > `+argsLog+`
+printf '%s\n' "$*" > `+staticShellQuote(argsLog)+`
 printf '%s\n' '{"type":"pages-deploy","version":1,"pages_project":"site-one","deployment_id":"d1","url":"https://abc123.site-one.pages.dev"}' >> "$WRANGLER_OUTPUT_FILE_PATH"
 `)
 	if command != filepath.Join(binDir, "wrangler") {
@@ -1009,7 +1009,7 @@ printf '<h1>build %s</h1>' "$count" > "$ASTRO_OUT_DIR/index.html"
 `)
 	argsLog := filepath.Join(logDir, "args")
 	wrangler := writeFakeWrangler(t, logDir, `
-printf '%s\n' "$*" >> `+argsLog+`
+printf '%s\n' "$*" >> `+staticShellQuote(argsLog)+`
 printf '%s\n' '{"type":"command-failed","version":1,"message":"network unreachable"}' >> "$WRANGLER_OUTPUT_FILE_PATH"
 exit 1
 `)
@@ -1058,7 +1058,7 @@ func TestPagesPublisherRecordsSuccessfulUploadsOnTheStoredConnection(t *testing.
 	logDir := t.TempDir()
 	writeCurrentBuild(t, outputDir, map[string]string{"index.html": "<h1>ok</h1>"})
 	argsLog := filepath.Join(logDir, "args")
-	command := writeFakeWrangler(t, logDir, `printf '%s\n' "$*" >> `+argsLog+`
+	command := writeFakeWrangler(t, logDir, `printf '%s\n' "$*" >> `+staticShellQuote(argsLog)+`
 printf '%s\n' '{"type":"pages-deploy","version":1,"pages_project":"stored-site","deployment_id":"d1","url":"https://stored-site.pages.dev"}' >> "$WRANGLER_OUTPUT_FILE_PATH"
 `)
 	connections, err := deploy.NewHostConnectionStore(pool, "test session encryption key")
@@ -1165,8 +1165,8 @@ func TestPagesPublisherUsesTheStoredConnectionWhenTheEnvironmentHasNone(t *testi
 	argsLog := filepath.Join(logDir, "args")
 	envLog := filepath.Join(logDir, "env")
 	command := writeFakeWrangler(t, logDir, `
-printf '%s\n' "$*" > `+argsLog+`
-env | sort > `+envLog+`
+printf '%s\n' "$*" > `+staticShellQuote(argsLog)+`
+env | sort > `+staticShellQuote(envLog)+`
 printf '%s\n' '{"type":"pages-deploy","version":1,"pages_project":"stored-site","deployment_id":"d1","url":"https://stored-site.pages.dev"}' >> "$WRANGLER_OUTPUT_FILE_PATH"
 `)
 	connections, err := deploy.NewHostConnectionStore(pool, "test session encryption key")
@@ -1212,7 +1212,7 @@ func TestPagesPublisherEnvironmentWinsOverTheStoredConnection(t *testing.T) {
 	writeCurrentBuild(t, outputDir, map[string]string{"index.html": "<h1>ok</h1>"})
 	envLog := filepath.Join(logDir, "env")
 	command := writeFakeWrangler(t, logDir, `
-env | sort > `+envLog+`
+env | sort > `+staticShellQuote(envLog)+`
 printf '%s\n' '{"type":"pages-deploy","version":1,"pages_project":"site-one","deployment_id":"d1","url":"https://site-one.pages.dev"}' >> "$WRANGLER_OUTPUT_FILE_PATH"
 `)
 	connections, err := deploy.NewHostConnectionStore(pool, "test session encryption key")
@@ -1246,7 +1246,7 @@ func TestPagesPublisherTurnsOnAutomaticPublishingAfterTheFirstManualPublish(t *t
 	logDir := t.TempDir()
 	writeCurrentBuild(t, outputDir, map[string]string{"index.html": "<h1>ok</h1>"})
 	argsLog := filepath.Join(logDir, "args")
-	command := writeFakeWrangler(t, logDir, `printf '%s\n' "$*" >> `+argsLog+`
+	command := writeFakeWrangler(t, logDir, `printf '%s\n' "$*" >> `+staticShellQuote(argsLog)+`
 printf '%s\n' '{"type":"pages-deploy","version":1,"pages_project":"stored-site","deployment_id":"d1","url":"https://stored-site.pages.dev"}' >> "$WRANGLER_OUTPUT_FILE_PATH"
 `)
 	connections, err := deploy.NewHostConnectionStore(pool, "test session encryption key")
@@ -1359,7 +1359,7 @@ func TestPagesPublisherSkipsAStoredConnectionUntilAutomaticPublishingIsOn(t *tes
 	logDir := t.TempDir()
 	writeCurrentBuild(t, outputDir, map[string]string{"index.html": "<h1>ok</h1>"})
 	argsLog := filepath.Join(logDir, "args")
-	command := writeFakeWrangler(t, logDir, `printf '%s\n' "$*" > `+argsLog+`
+	command := writeFakeWrangler(t, logDir, `printf '%s\n' "$*" > `+staticShellQuote(argsLog)+`
 printf '%s\n' '{"type":"pages-deploy","version":1,"pages_project":"stored-site","deployment_id":"d1","url":"https://stored-site.pages.dev"}' >> "$WRANGLER_OUTPUT_FILE_PATH"
 `)
 	connections, err := deploy.NewHostConnectionStore(pool, "test session encryption key")
@@ -1397,7 +1397,7 @@ func TestPagesPublisherDoesNothingWithoutAPublishableConnection(t *testing.T) {
 	logDir := t.TempDir()
 	writeCurrentBuild(t, outputDir, map[string]string{"index.html": "<h1>ok</h1>"})
 	argsLog := filepath.Join(logDir, "args")
-	command := writeFakeWrangler(t, logDir, `printf '%s\n' "$*" > `+argsLog+`
+	command := writeFakeWrangler(t, logDir, `printf '%s\n' "$*" > `+staticShellQuote(argsLog)+`
 printf '%s\n' '{"type":"pages-deploy","version":1,"url":"https://d.site-one.pages.dev"}' >> "$WRANGLER_OUTPUT_FILE_PATH"
 `)
 	connections, err := deploy.NewHostConnectionStore(pool, "test session encryption key")
@@ -1425,9 +1425,9 @@ func TestPagesPublisherGivesWranglerAnEmptyHomeAndTheConfiguredAPIBase(t *testin
 	homeLog := filepath.Join(logDir, "home")
 	homeCountLog := filepath.Join(logDir, "home-count")
 	command := writeFakeWrangler(t, logDir, `
-env | sort > `+envLog+`
-printf '%s' "$HOME" > `+homeLog+`
-find "$HOME" -mindepth 1 -maxdepth 1 | wc -l | tr -d ' ' > `+homeCountLog+`
+env | sort > `+staticShellQuote(envLog)+`
+printf '%s' "$HOME" > `+staticShellQuote(homeLog)+`
+find "$HOME" -mindepth 1 -maxdepth 1 | wc -l | tr -d ' ' > `+staticShellQuote(homeCountLog)+`
 printf '%s\n' '{"type":"pages-deploy","version":1,"pages_project":"site-one","deployment_id":"d1","url":"https://abc.site-one.pages.dev"}' >> "$WRANGLER_OUTPUT_FILE_PATH"
 `)
 	t.Setenv("HOME", "/home/operator")
@@ -1470,7 +1470,7 @@ func TestPagesPublisherSkipsAStoredConnectionAfterItsKeyDisablesIt(t *testing.T)
 	logDir := t.TempDir()
 	writeCurrentBuild(t, outputDir, map[string]string{"index.html": "<h1>ok</h1>"})
 	argsLog := filepath.Join(logDir, "args")
-	command := writeFakeWrangler(t, logDir, `printf '%s\n' "$*" > `+argsLog+`
+	command := writeFakeWrangler(t, logDir, `printf '%s\n' "$*" > `+staticShellQuote(argsLog)+`
 printf '%s\n' '{"type":"pages-deploy","version":1,"pages_project":"stored-site","deployment_id":"d1","url":"https://stored-site.pages.dev"}' >> "$WRANGLER_OUTPUT_FILE_PATH"
 `)
 	connections, err := deploy.NewHostConnectionStore(pool, "test session encryption key")
@@ -1539,8 +1539,8 @@ func TestPagesPublisherGivesWranglerItsResultFileInAPrivateDirectory(t *testing.
 	modeLog := filepath.Join(logDir, "mode")
 	command := writeFakeWrangler(t, logDir, `
 dir=$(dirname "$WRANGLER_OUTPUT_FILE_PATH")
-printf '%s' "$dir" > `+dirLog+`
-ls -ld "$dir" | cut -c1-10 > `+modeLog+`
+printf '%s' "$dir" > `+staticShellQuote(dirLog)+`
+ls -ld "$dir" | cut -c1-10 > `+staticShellQuote(modeLog)+`
 printf '%s\n' '{"type":"pages-deploy","version":1,"url":"https://d.site-one.pages.dev"}' >> "$WRANGLER_OUTPUT_FILE_PATH"
 `)
 
@@ -1574,7 +1574,7 @@ func TestPagesPublisherKeepsTheCheckoutsCommitFromWrangler(t *testing.T) {
 	writeCurrentBuild(t, outputDir, map[string]string{"index.html": "<h1>ok</h1>"})
 	gitLog := filepath.Join(logDir, "git")
 	command := writeFakeWrangler(t, logDir, `
-if git rev-parse --is-inside-work-tree >/dev/null 2>&1; then echo checkout; else echo "no checkout"; fi > `+gitLog+`
+if git rev-parse --is-inside-work-tree >/dev/null 2>&1; then echo checkout; else echo "no checkout"; fi > `+staticShellQuote(gitLog)+`
 printf '%s\n' '{"type":"pages-deploy","version":1,"url":"https://d.site-one.pages.dev"}' >> "$WRANGLER_OUTPUT_FILE_PATH"
 `)
 
@@ -1630,8 +1630,8 @@ func TestPagesPublisherKeepsWranglersCacheInThePrivateDirectory(t *testing.T) {
 	cacheLog := filepath.Join(logDir, "cache")
 	resultLog := filepath.Join(logDir, "result")
 	command := writeFakeWrangler(t, logDir, `
-printf '%s' "$WRANGLER_CACHE_DIR" > `+cacheLog+`
-dirname "$WRANGLER_OUTPUT_FILE_PATH" | tr -d '\n' > `+resultLog+`
+printf '%s' "$WRANGLER_CACHE_DIR" > `+staticShellQuote(cacheLog)+`
+dirname "$WRANGLER_OUTPUT_FILE_PATH" | tr -d '\n' > `+staticShellQuote(resultLog)+`
 printf '%s\n' '{"type":"pages-deploy","version":1,"url":"https://d.site-one.pages.dev"}' >> "$WRANGLER_OUTPUT_FILE_PATH"
 `)
 
@@ -1658,7 +1658,7 @@ func TestPagesPublisherTellsWranglerToWriteNoLogFile(t *testing.T) {
 	writeCurrentBuild(t, outputDir, map[string]string{"index.html": "<h1>ok</h1>"})
 	settingLog := filepath.Join(logDir, "write-logs")
 	command := writeFakeWrangler(t, logDir, `
-printf '%s' "$WRANGLER_WRITE_LOGS" > `+settingLog+`
+printf '%s' "$WRANGLER_WRITE_LOGS" > `+staticShellQuote(settingLog)+`
 printf '%s\n' '{"type":"pages-deploy","version":1,"url":"https://d.site-one.pages.dev"}' >> "$WRANGLER_OUTPUT_FILE_PATH"
 `)
 
