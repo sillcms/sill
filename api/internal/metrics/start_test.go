@@ -31,6 +31,7 @@ func TestResultCountersStartAtZero(t *testing.T) {
 	want := map[string]int64{
 		"cms.publish.runs succeeded": 0, "cms.publish.runs failed": 0,
 		"cms.publish.hook_deliveries succeeded": 0, "cms.publish.hook_deliveries failed": 0,
+		"cms.jobs.discarded ":    0,
 		"cms.mail.messages sent": 0, "cms.mail.messages refused": 0, "cms.mail.messages withheld": 0, "cms.mail.messages failed": 0,
 	}
 	if !maps.Equal(got, want) {

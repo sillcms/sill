@@ -9,6 +9,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/riverqueue/river"
 	"github.com/riverqueue/river/riverdriver/riverpgxv5"
+	"github.com/riverqueue/river/rivertype"
 	"go.opentelemetry.io/otel/attribute"
 	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
 	"go.opentelemetry.io/otel/sdk/metric/metricdata"
@@ -97,8 +98,12 @@ func TestJobDuration(t *testing.T) {
 		t.Fatal(err)
 	}
 	counts := map[string]uint64{}
+	var discarded int64
 	for _, scope := range data.ScopeMetrics {
 		for _, m := range scope.Metrics {
+			if m.Name == "cms.jobs.discarded" {
+				discarded = m.Data.(metricdata.Sum[int64]).DataPoints[0].Value
+			}
 			if m.Name != "cms.jobs.duration" {
 				continue
 			}
@@ -120,5 +125,53 @@ func TestJobDuration(t *testing.T) {
 	}
 	if len(counts) != 3 || counts["succeeded"] != 1 || counts["failed"] != 3 || counts["snoozed"] != 1 {
 		t.Fatalf("counts = %v, want succeeded:1 failed:3 snoozed:1", counts)
+	}
+	if discarded != 2 {
+		t.Errorf("discarded = %d, want 2: the failed and the panicked job", discarded)
+	}
+}
+
+func TestOnlyAJobWithoutFurtherTriesIsDiscarded(t *testing.T) {
+	failed := errors.New("worker failed")
+	stopped, stop := context.WithCancel(t.Context())
+	stop()
+	late, done := context.WithDeadline(t.Context(), time.Now().Add(-time.Second))
+	defer done()
+	for name, tc := range map[string]struct {
+		ctx     context.Context
+		attempt int
+		err     error
+		want    int64
+	}{
+		"first of two tries": {t.Context(), 1, failed, 0},
+		"last try":           {t.Context(), 2, failed, 1},
+		"last try timed out": {late, 2, context.DeadlineExceeded, 1},
+		"server stops":       {stopped, 2, context.Canceled, 0},
+		"cancelled":          {t.Context(), 2, river.JobCancel(failed), 0},
+		"snoozed":            {t.Context(), 2, river.JobSnooze(time.Hour), 0},
+	} {
+		t.Run(name, func(t *testing.T) {
+			instruments, reader := metricReader(t)
+			middleware := instruments.JobMiddleware()[0].(rivertype.WorkerMiddleware)
+			job := &rivertype.JobRow{Kind: "metric_test", Attempt: tc.attempt, MaxAttempts: 2}
+			if err := middleware.Work(tc.ctx, job, func(context.Context) error { return tc.err }); !errors.Is(err, tc.err) {
+				t.Fatalf("Work = %v, want %v", err, tc.err)
+			}
+			var data metricdata.ResourceMetrics
+			if err := reader.Collect(t.Context(), &data); err != nil {
+				t.Fatal(err)
+			}
+			for _, scope := range data.ScopeMetrics {
+				for _, m := range scope.Metrics {
+					if m.Name == "cms.jobs.discarded" {
+						if got := m.Data.(metricdata.Sum[int64]).DataPoints[0].Value; got != tc.want {
+							t.Errorf("discarded = %d, want %d", got, tc.want)
+						}
+						return
+					}
+				}
+			}
+			t.Error("cms.jobs.discarded isn't exported")
+		})
 	}
 }

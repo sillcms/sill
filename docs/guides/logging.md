@@ -98,6 +98,7 @@ While metrics are sent, the server exports these instruments:
 | `cms.publish.hook_deliveries` | counter in `{delivery}` | `result` (`succeeded`, `failed`) | Watch hooks that exhaust their retries; intermediate attempts and disabled or removed hooks do not count. |
 | `cms.mail.messages` | counter in `{message}` | `result` (`sent`, `refused`, `withheld`, `failed`) | Watch mail-server refusals, marked addresses that withhold notifications, and other delivery failures. A mail that is tried again counts once for each try. |
 | `cms.jobs.duration` | histogram in `s` | `kind`, `result` (`succeeded`, `failed`, `snoozed`) | Watch slow jobs and repeated failures; jobs that were cancelled or crashed count as failed. |
+| `cms.jobs.discarded` | counter in `{job}` | none | Watch jobs that were given up because their last try failed. |
 | `cms.jobs.count` | gauge in `{job}` | `state` (`waiting`, `running`, `retrying`, `discarded`) | Watch waiting or retrying work grow and investigate discarded jobs. |
 | `db.client.connection.count` | observable up-down counter in `{connection}` | `db.client.connection.pool.name`, `db.client.connection.state` (`idle`, `used`) | Watch used connections approach the pool limit. |
 | `db.client.connection.limit` | observable up-down counter in `{connection}` | `db.client.connection.pool.name` | Compare the pool's configured capacity with its used connections. |
@@ -115,6 +116,8 @@ state. All four states report zero when empty. Each collection makes one grouped
 query with a five-second timeout; a failed query is logged as
 `metrics.job_count_failed` and omits that collection without stopping the other
 instruments. Pool observations read in-memory statistics.
+Each result of publish runs, deploy hooks and mail, and the discarded jobs, start at
+zero with the server, so the first failure already shows as an increase.
 These collectors add no database queries to visitor requests.
 
 ## Connect a service in the admin
