@@ -48,6 +48,7 @@ import (
 	"gocms/api/internal/model/types"
 	monitoringconn "gocms/api/internal/monitoring"
 	"gocms/api/internal/netaccess"
+	"gocms/api/internal/netaccess/gateway"
 	"gocms/api/internal/netaccess/subjects"
 	"gocms/api/internal/notifications"
 	"gocms/api/internal/previews"
@@ -461,6 +462,7 @@ func main() {
 		go func() { _ = follower.Run(ctx) }()
 	}
 
+	networkGateway := gateway.NewVerifier(nil, nil, nil)
 	// The front door and the API share this key in memory, so the API can tell
 	// the door's own requests from direct callers.
 	siteKey := sitecache.NewSiteKey()
@@ -469,6 +471,7 @@ func main() {
 		NetworkAccess:        networkAccess,
 		NetworkAccessCounter: networkAccessCounter,
 		NetworkAccessOff:     cfg.AdminNetworkAccessOff,
+		NetworkGateway:       networkGateway,
 		SiteKey:              siteKey,
 		NetworkKey:           networkKey,
 		Origin:               cfg.RenderOriginURL,
@@ -609,6 +612,7 @@ func main() {
 		NetworkAccessCounter:        networkAccessCounter,
 		NetworkAccessSubjects:       networkAccessSubjects,
 		NetworkAccessOff:            cfg.AdminNetworkAccessOff,
+		NetworkGateway:              networkGateway,
 		Metrics:                     instruments,
 		Pool:                        pool,
 		Store:                       contentStore,
