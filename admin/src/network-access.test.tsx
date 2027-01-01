@@ -44,13 +44,22 @@ function fakeApi(start: NetworkAccess, attempts: NetworkAccessAttempt[] = []) {
   const check = { allowed_for_people: false, allowed_for_tokens: false, network: '' };
   const state: { current: NetworkAccess; attempts: NetworkAccessAttempt[]; refusal?: Refusal | undefined; check: typeof check } = { current: start, attempts, check };
   const sent: Sent[] = [];
+  // While set, a read takes the rule as it is now and answers only later.
+  const reads: { hold?: Promise<void> | undefined; held: number } = { held: 0 };
   let version = 1;
   const fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = new URL(String(input), 'http://localhost');
     const path = url.pathname.replace('/api/v1/admin/security/network-access', '');
     if (path === url.pathname) return Response.json({ detail: 'not found' }, { status: 404 });
     if (path === '/blocked') return Response.json({ data: state.attempts });
-    if (!init?.method || init.method === 'GET') return Response.json({ data: state.current });
+    if (!init?.method || init.method === 'GET') {
+      const answer = Response.json({ data: state.current });
+      if (reads.hold) {
+        reads.held++;
+        await reads.hold;
+      }
+      return answer;
+    }
     const body = JSON.parse(String(init.body));
     sent.push({ path, body });
     // A real answer arrives on a later task, when the page already shows that it waits.
@@ -67,7 +76,7 @@ function fakeApi(start: NetworkAccess, attempts: NetworkAccessAttempt[] = []) {
     return Response.json({ data: state.current });
   };
   globalThis.fetch = Object.assign(fetch, { preconnect: realFetch.preconnect });
-  return { state, sent };
+  return { state, sent, reads };
 }
 
 async function mount() {
@@ -224,6 +233,39 @@ test('a rule that would lock you out is not saved and offers to add your address
   await shows('It works for you. Keep it on?');
 });
 
+test('the lock-out dialog offers the address the server refused, not the one from before', async () => {
+  const { state } = fakeApi(withNetworks({ address: '203.0.113.7' }));
+  await mount();
+  // Another VPN since the page was opened.
+  state.current = { ...state.current, address: '198.18.5.20', network: '' };
+  state.refusal = { status: 422, body: { detail: 'your address must belong to an all network', code: 'would_lock_out' } };
+  await choose('Only from allowed networks');
+  await press('Save');
+  await shows('This would lock you out');
+  expect(open().textContent).toContain('198.18.5.20');
+  expect(open().textContent).not.toContain('203.0.113.7');
+});
+
+test('an answer from before a change does not bring the old rule back', async () => {
+  const { state, sent, reads } = fakeApi(withNetworks({ mode: 'on', confirm_by: new Date(Date.now() + 300_000).toISOString() }));
+  const page = await mount();
+  await shows('It works for you.');
+  let release = () => {};
+  reads.hold = new Promise((resolve) => {
+    release = resolve;
+  });
+  const slow = page.refresh();
+  await until(() => reads.held === 1, 'the slow read');
+  reads.hold = undefined;
+  await press('Turn off');
+  await until(() => sent.length === 1 && card().querySelector('.ui-badge')?.textContent === 'Off', 'the change');
+  release();
+  await slow;
+  await act(async () => new Promise((resolve) => setTimeout(resolve, 20)));
+  expect(state.current.mode).toBe('off');
+  expect(card().querySelector('.ui-badge')?.textContent).toBe('Off');
+});
+
 test('the form explains a wrong range, and shows what the server refuses on the field', async () => {
   const { state, sent } = fakeApi(access());
   await mount();
@@ -312,6 +354,7 @@ test('the blocked list names people, tokens and the sign-in page', async () => {
     { ...at, address: '192.0.2.44', kind: 'admin', subject: 'Noa', count: 1, blocked_count: 1 },
     { ...at, address: '198.51.100.77', kind: 'sign_in', subject: '', count: 1400, blocked_count: 1400 },
     { ...at, address: '192.0.2.131', kind: 'token', subject: 'Newsletter', count: 2, blocked_count: 0 },
+    { ...at, address: '192.0.2.200', kind: 'sign_in', subject: '', count: 100, blocked_count: 2 },
     { ...at, address: 'other', kind: 'other', subject: '', day: '1970-01-01', count: 5, blocked_count: 5 },
   ]);
   await mount();
@@ -321,6 +364,7 @@ test('the blocked list names people, tokens and the sign-in page', async () => {
   expect(words).toContain('Sign-in page, 1,400 requests');
   expect(words).toContain('API token “Newsletter”, 2 requests');
   expect(words).toContain('Let in: it was watch only then');
+  expect(words).toContain('2 blocked, 98 let in');
   expect(words).toContain('More attempts, not listed one by one');
   expect(words).not.toContain('other');
 });
@@ -330,6 +374,9 @@ test('watching says who would have been blocked, and off shows no list', async (
   const page = await mount();
   await shows('Would have been blocked, last 7 days');
   await shows('Nobody so far.');
+  state.attempts = [{ day: '2027-01-01', last_at: '2027-01-01T09:12:00Z', address: '192.0.2.44', kind: 'sign_in', subject: '', count: 3, blocked_count: 3 }];
+  await page.refresh();
+  await shows('Blocked: the rule was on then');
   state.current = withNetworks();
   await page.refresh();
   await until(() => !text().includes('last 7 days'), 'the list to go');

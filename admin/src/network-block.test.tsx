@@ -14,13 +14,24 @@ import { RouteError } from './route-error';
 import { toastManager } from './toast';
 
 const realFetch = globalThis.fetch;
-let streams: { closed: boolean }[] = [];
+let streams: FakeEventSource[] = [];
 class FakeEventSource {
+  static CLOSED = 2;
   closed = false;
+  readyState = 1;
+  onError = () => {};
   constructor() {
     streams.push(this);
   }
-  addEventListener() {}
+  addEventListener(type: string, handler: () => void) {
+    const before = this.onError;
+    if (type === 'error') this.onError = () => (before(), handler());
+  }
+  // What the browser does after an answer other than 200.
+  refuse() {
+    this.readyState = 2;
+    this.onError();
+  }
   close() {
     this.closed = true;
   }
@@ -183,4 +194,16 @@ test('the live updates stop while blocked and start again afterwards', async () 
   await press('Try again');
   await until(() => streams.length === 2, 'a new stream');
   expect(streams.map((s) => s.closed)).toEqual([true, false]);
+});
+
+test('live updates refused outside the networks show the page, also when nothing else is asked', async () => {
+  const server = fakeApi(false);
+  await mount();
+  await until(() => note() !== null, 'the note');
+  server.outside = true;
+  await act(async () => streams[0]?.refuse());
+  await until(() => blockedPage() !== null, 'the page');
+  server.outside = false;
+  await press('Try again');
+  await until(() => streams.length === 2, 'a new stream');
 });

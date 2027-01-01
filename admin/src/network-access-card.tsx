@@ -15,6 +15,7 @@ import {
   isAddress,
   isRange,
   type NetworkAccess,
+  type NetworkAccessAttempt,
   type NetworkAccessCheck,
   type NetworkAccessInput,
   networkAccessKeys,
@@ -64,7 +65,9 @@ export function NetworkAccessCard({ access }: { access: NetworkAccess }) {
     setChoice(undefined);
     now.current?.focus();
   };
-  const follow = (saved: NetworkAccess) => {
+  const follow = async (saved: NetworkAccess) => {
+    // A read that began before the change would bring the old rule back.
+    await queryClient.cancelQueries({ queryKey: networkAccessKeys.rule() });
     queryClient.setQueryData(networkAccessKeys.rule(), saved);
     void queryClient.invalidateQueries({ queryKey: networkAccessKeys.attempts() });
   };
@@ -73,7 +76,8 @@ export function NetworkAccessCard({ access }: { access: NetworkAccess }) {
     const code = refusalCode(error);
     if (code === 'would_lock_out') {
       setAdding(undefined);
-      setLockOut(true);
+      // The refused address may be newer than the one on the page.
+      void queryClient.invalidateQueries({ queryKey: networkAccessKeys.rule() }).finally(() => setLockOut(true));
       return true;
     }
     const conflict = error instanceof ApiError && error.status === 409;
@@ -97,8 +101,8 @@ export function NetworkAccessCard({ access }: { access: NetworkAccess }) {
     mutationFn: confirmNetworkAccess,
     meta: { errorToast: false },
     onMutate: () => setProblem(''),
-    onSuccess: (saved) => {
-      follow(saved);
+    onSuccess: async (saved) => {
+      await follow(saved);
       showToast('Network access stays on.');
     },
     onError: (error) => {
@@ -419,6 +423,14 @@ function CheckAnswer({ address, answer, name }: { address: string; answer: Netwo
 
 const FIRST_ROWS = 10;
 
+// What happened to the requests of a row, when the list's title doesn't say it:
+// the rule can change between watching and blocking during a day.
+function outcome(mode: NetworkMode, { count, blocked_count }: NetworkAccessAttempt): string | undefined {
+  if (blocked_count > 0 && blocked_count < count) return `${blocked_count.toLocaleString('en-US')} blocked, ${(count - blocked_count).toLocaleString('en-US')} let in`;
+  if (mode === 'on' && blocked_count === 0) return 'Let in: it was watch only then';
+  return mode === 'watch' && blocked_count > 0 ? 'Blocked: the rule was on then' : undefined;
+}
+
 function Attempts({ mode }: { mode: NetworkMode }) {
   // The servers write their counts once a minute.
   const { data, isPending, refetch } = useQuery({ ...networkAttemptsQuery, refetchInterval: 60_000 });
@@ -441,7 +453,7 @@ function Attempts({ mode }: { mode: NetworkMode }) {
                 {row.kind !== 'other' && <span className="net-name net-range">{row.address}</span>}
                 <span className="net-what">
                   {attemptText(row)}
-                  {mode === 'on' && row.blocked_count === 0 && <span className="pg-note">Let in: it was watch only then</span>}
+                  {outcome(mode, row) && <span className="pg-note">{outcome(mode, row)}</span>}
                 </span>
                 <span className="pg-note net-when">{formatDateTime(row.last_at)}</span>
               </li>
