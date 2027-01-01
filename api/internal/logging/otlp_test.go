@@ -210,3 +210,97 @@ func TestEnvironmentSignalCompressionWinsOverTheGeneralSetting(t *testing.T) {
 		})
 	}
 }
+
+func TestOTLPLogLeavesServiceAndVersionInTheResource(t *testing.T) {
+	recorder := &otlRecorder{}
+	collector := httptest.NewServer(http.HandlerFunc(recorder.serve))
+	defer collector.Close()
+	var stdout bytes.Buffer
+	t.Setenv("LOG_FORMAT", "json")
+	t.Setenv("LOG_LEVEL", "")
+	t.Setenv("OTEL_SERVICE_NAME", "")
+	t.Setenv("OTEL_EXPORTER_OTLP_ENDPOINT", "")
+	t.Setenv("OTEL_EXPORTER_OTLP_LOGS_ENDPOINT", collector.URL+"/v1/logs")
+	t.Setenv("OTEL_EXPORTER_OTLP_METRICS_ENDPOINT", "")
+	t.Setenv("OTEL_EXPORTER_OTLP_COMPRESSION", "")
+	t.Setenv("OTEL_EXPORTER_OTLP_LOGS_COMPRESSION", "")
+	t.Setenv("OTEL_EXPORTER_OTLP_METRICS_COMPRESSION", "")
+	shutdown, _, err := setup(Config{ServiceName: "test-service", Version: "test-version"}, &stdout)
+	if err != nil {
+		t.Fatalf("setup: %v", err)
+	}
+
+	slog.Info("exported plain")
+	slog.Info("exported own", "service", "other-service", "version", "other-version")
+	if err := shutdown(context.Background()); err != nil {
+		t.Fatalf("shutdown: %v", err)
+	}
+
+	requests := recorder.forPath("/v1/logs")
+	if len(requests) == 0 {
+		t.Fatal("collector got no logs request")
+	}
+	seen := map[string]map[string][]string{}
+	for _, request := range requests {
+		var export collogpb.ExportLogsServiceRequest
+		if err := proto.Unmarshal(request.body, &export); err != nil {
+			t.Fatalf("logs body is not a valid export: %v", err)
+		}
+		for _, resourceLogs := range export.ResourceLogs {
+			resourceAttrs := map[string]string{}
+			for _, attr := range resourceLogs.GetResource().GetAttributes() {
+				resourceAttrs[attr.GetKey()] = attr.GetValue().GetStringValue()
+			}
+			if resourceAttrs["service.name"] != "test-service" {
+				t.Fatalf("resource service.name = %q", resourceAttrs["service.name"])
+			}
+			if resourceAttrs["service.version"] != "test-version" {
+				t.Fatalf("resource service.version = %q", resourceAttrs["service.version"])
+			}
+			for _, scope := range resourceLogs.ScopeLogs {
+				for _, record := range scope.LogRecords {
+					attrs := map[string][]string{}
+					for _, attr := range record.GetAttributes() {
+						attrs[attr.GetKey()] = append(attrs[attr.GetKey()], attr.GetValue().GetStringValue())
+					}
+					seen[record.GetBody().GetStringValue()] = attrs
+				}
+			}
+		}
+	}
+	plain, ok := seen["exported plain"]
+	if !ok {
+		t.Fatalf("exported records = %v, want the plain record", seen)
+	}
+	if len(plain["service"]) != 0 || len(plain["version"]) != 0 {
+		t.Fatalf("plain record service attributes = %v, %v, want none", plain["service"], plain["version"])
+	}
+	own, ok := seen["exported own"]
+	if !ok {
+		t.Fatalf("exported records = %v, want the record with its own service attributes", seen)
+	}
+	if len(own["service"]) != 1 || own["service"][0] != "other-service" {
+		t.Fatalf("own record service attributes = %v, want only other-service", own["service"])
+	}
+	if len(own["version"]) != 1 || own["version"][0] != "other-version" {
+		t.Fatalf("own record version attributes = %v, want only other-version", own["version"])
+	}
+
+	lines := jsonLines(t, &stdout)
+	if len(lines) != 2 {
+		t.Fatalf("got %d stdout lines, want the two records", len(lines))
+	}
+	var plainLine bool
+	for _, line := range lines {
+		if line["msg"] != "exported plain" {
+			continue
+		}
+		plainLine = true
+		if line["service"] != "test-service" || line["version"] != "test-version" {
+			t.Fatalf("stdout service fields = %v, %v", line["service"], line["version"])
+		}
+	}
+	if !plainLine {
+		t.Fatal("stdout did not get the plain record")
+	}
+}
