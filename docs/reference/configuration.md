@@ -26,7 +26,8 @@ Upgrade note: set `SESSION_ENCRYPTION_KEY` before deploying this version, or the
 | `ADMIN_SEARCH_RATE` | `120` | Admin search requests per signed-in user per minute; `0` means unlimited. Counted per API instance |
 | `ENTRY_SAVE_RATE` | `120` | Entry creates, duplicates, saves and autosaves, and calls of MCP tools that write, per signed-in user per minute (the editor autosaves at most every 2 seconds); `0` means unlimited. Counted per API instance |
 | `TOKEN_MAX_LIFETIME` | empty | Maximum API token lifetime (Go duration, at least `1s`, e.g. `720h`). New tokens without an expiry or with a later one get expiry capped to it, and tokens older than it stop authenticating; empty turns it off |
-| `ADMIN_NETWORK_ACCESS` | empty | `off` keeps the stored allowed-network rule editable but does not apply it to admin, sign-in, MCP or OAuth requests, for recovery from a wrong rule. Set it on every server of the site: a rule saved through a server with `off` needs no confirmation and applies at once on servers without it. Any other non-empty value refuses startup |
+| `ADMIN_NETWORK_ACCESS` | empty | The [allowed networks](#allowed-networks-in-configuration) as one JSON or YAML document, in place of the list in the admin; or exactly `off`, the way back in after a wrong list. With `off` no list is applied to admin, sign-in, MCP or OAuth requests, and the stored one can still be changed. Set it on every server of the site: a list saved through a server with `off` needs no confirmation and applies at once on servers without it |
+| `ADMIN_NETWORK_ACCESS_FILE` | empty | Path of the same JSON or YAML document in a file. Setting it with a document in `ADMIN_NETWORK_ACCESS` refuses startup; `ADMIN_NETWORK_ACCESS=off` wins and the file is not read |
 | `TRUSTED_PROXIES` | empty | Comma-separated proxy CIDRs whose `X-Forwarded-For` values are trusted when the server reads the caller address for rate limits and allowed networks; empty trusts none |
 | `PAGE_CACHE` | `memory` | Page cache driver: `memory`, `redis` or `off`. `redis` shares one cache between API instances |
 | `PAGE_CACHE_MAX_MB` | `256` | Memory cache byte bound per instance; ignored by `redis`, whose `maxmemory` setting bounds it |
@@ -120,6 +121,27 @@ Upgrade note: set `SESSION_ENCRYPTION_KEY` before deploying this version, or the
 | `SITE_DESCRIPTION` | empty | Optional one-paragraph `llms.txt` and `AGENTS.md` summary; empty falls back to the home page's SEO description |
 | `SITE_LOGO_URL` | none | Optional absolute or site-relative organization logo URL used in structured metadata |
 | `SITE_TWITTER` | none | Optional X (Twitter) handle for the site, with or without `@`, rendered as `twitter:site` |
+
+### Allowed networks in configuration
+
+`ADMIN_NETWORK_ACCESS_FILE` names a JSON or YAML file, and `ADMIN_NETWORK_ACCESS` holds the same document as text. JSON is read through the YAML parser, so either output of Terraform's `jsonencode` or `yamlencode` is accepted. The document is at most 256 KiB and exactly one document; anchors, aliases and merge keys are refused. Unknown or duplicate keys, a missing or wrong `version`, a missing or wrong `mode`, wrong value types, an unreadable file and empty text stop startup. Errors name the line, and the network's position and name when the error belongs to one network.
+
+```yaml
+version: 1
+mode: on
+networks:
+  - name: Office VPN
+    range: 203.0.113.0/28
+  - name: Build server
+    range: 198.51.100.4
+    use: tokens
+```
+
+`version` must be the number `1`. `mode` is `off`, `watch` or `on`; quote `on` and `off` or leave them unquoted, but the booleans `true` and `false` are refused. `networks` may be empty. Each network needs `name` and `range`; `use` is `all` or `tokens`, with `all` when absent. A network in the file has no `id`: the server derives a stable one from the normalized range and use. The same range width, network count and `TRUSTED_PROXIES` limits as an admin-saved rule apply, and validation errors stop startup.
+
+A configured rule replaces the stored rule as soon as the server starts. It is not read again and does not use the database, so changing the file or variable has no effect until a restart. The stored rule is not changed and applies again after the configuration is removed and the server restarts. While the configuration is present, reads report source `configuration`, configured networks have `last_used_at` null, and writes through the API answer `409` with `network_access_configured`. Mode `on` without an `all` network logs one startup warning because people cannot sign in through it.
+
+`ADMIN_NETWORK_ACCESS=off` is the recovery setting, not a document. It wins over `ADMIN_NETWORK_ACCESS_FILE`, keeps the stored rule editable, and stops every network rule from being applied until the variable is removed and the server restarts.
 
 `SITE_URL` is read once when each process starts. `/.well-known/ard.json` and `/.well-known/agent.json` use it for absolute URLs and are publicly cacheable for one hour, so changing `SITE_URL` requires a restart, and shared caches can keep the old origin for up to one hour.
 
