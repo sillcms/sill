@@ -1,6 +1,6 @@
 /// <reference types="bun" />
 import '../test-dom';
-import { afterEach, beforeEach, expect, jest, setSystemTime, test } from 'bun:test';
+import { afterEach, beforeEach, expect, jest, setSystemTime, spyOn, test } from 'bun:test';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { createMemoryHistory, createRootRoute, createRoute, createRouter, RouterProvider } from '@tanstack/react-router';
 import { act, useState } from 'react';
@@ -1919,4 +1919,38 @@ test("another user signing in sends none of this user's text and leaves a copy o
   expect(saves).toHaveLength(0);
   expect(readDrafts(localStorage, me.id, entry.id)[0]?.draft.values.title).toBe('Mine');
   expect(readDrafts(localStorage, 'u2', entry.id)).toEqual([]);
+});
+
+// A static site has no page that draws a draft, so its address must not be asked for one.
+test('a static site offers no preview of a draft and says what to do instead', async () => {
+  const asked: string[] = [];
+  const answer = globalThis.fetch;
+  globalThis.fetch = Object.assign(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = input instanceof Request ? input.url : String(input);
+    if (/live-preview|preview-links/.test(url)) asked.push(url);
+    return answer(input, init);
+  }, { preconnect: answer.preconnect });
+  const opened = spyOn(window, 'open').mockReturnValue(null);
+  const { unmount } = await mount('visual', entry, me, {}, true, { effective_render_mode: 'static' });
+  try {
+    expect(document.querySelector('.ed-view-btn')).toBeNull();
+    expect(document.querySelector('.ed-top-live')).toBeNull();
+    expect(document.querySelector('iframe')).toBeNull();
+    expect(document.querySelector('.ed-title')).not.toBeNull();
+
+    for (const button of ['.ed-top-preview', '.ed-phone-bar button']) {
+      await click(q(button));
+      expect(document.body.textContent).toContain("A static site can't show drafts. Publish to see this entry online, or have the site switched to live.");
+    }
+    await press(q('.ed-more-btn'));
+    const items = [...document.querySelectorAll('[role="menuitem"]')].map((item) => item.textContent ?? '');
+    expect(items.length).toBeGreaterThan(0);
+    expect(items.filter((item) => item.includes('Share preview'))).toEqual([]);
+    expect(opened).not.toHaveBeenCalled();
+    expect(asked).toEqual([]);
+  } finally {
+    opened.mockRestore();
+    globalThis.fetch = answer;
+    await unmount();
+  }
 });

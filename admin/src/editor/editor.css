@@ -1518,9 +1518,10 @@ button.ed-seo-check:focus-visible {
     display: contents;
   }
 
+  /* The back button and the first letters of the title; the rest of the bar wraps. */
   .shell:has(.ed) .shell-lead {
     flex: 1;
-    min-width: 44px;
+    min-width: 96px;
   }
 
   .ed-phone-stage:has(.ed-review) {

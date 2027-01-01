@@ -30,7 +30,7 @@ A deleted upload stays in the older builds until newer ones replace them, and af
 
 With `pages` in `PUBLISHERS`, each successful build is also uploaded to the connected publishing host; see [Publish a static site to Cloudflare Pages](publish-to-cloudflare-pages.md) or [Publish a static site to Netlify](publish-to-netlify.md).
 
-Draft previews need the live renderer. In static mode the front door answers `/preview/<token>` as the static build would, with the 404 page, and a static export has no preview route. To preview drafts, switch the site to `live` on a host that runs the renderer.
+Draft previews need the live renderer. In static mode the front door answers `/preview/<token>` as the static build would, with the 404 page, and a static export has no preview route. The editor then opens in the form view without **Visual**, **Live preview** and **Share preview…**, and **Preview** says why it can't show the draft. To preview drafts, switch the site to `live` on a host that runs the renderer.
 
 ### Comment forms in static mode
 
