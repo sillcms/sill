@@ -115,3 +115,31 @@ func TestExportedSignalsCarryTheSameInstanceID(t *testing.T) {
 		t.Fatalf("metrics service.instance.id = %q, want the logs id %q", metricID, logID)
 	}
 }
+
+func instanceIDFromOneSetup(t *testing.T) string {
+	t.Helper()
+	recorder := &otlRecorder{}
+	collector := httptest.NewServer(http.HandlerFunc(recorder.serve))
+	defer collector.Close()
+	var stdout bytes.Buffer
+	shutdown := identitySetup(t, collector.URL, "", &stdout)
+
+	emitIdentitySignals(t)
+	if err := shutdown(context.Background()); err != nil {
+		t.Fatalf("shutdown: %v", err)
+	}
+
+	logID, metricID := exportedInstanceIDs(t, recorder)
+	if metricID != logID {
+		t.Fatalf("metrics service.instance.id = %q, want the logs id %q", metricID, logID)
+	}
+	return logID
+}
+
+func TestASecondSetupGetsAnotherInstanceID(t *testing.T) {
+	first := instanceIDFromOneSetup(t)
+	second := instanceIDFromOneSetup(t)
+	if first == second {
+		t.Fatalf("first and second service.instance.id both = %q", first)
+	}
+}

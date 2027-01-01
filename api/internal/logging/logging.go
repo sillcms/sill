@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/google/uuid"
 	"go.opentelemetry.io/contrib/bridges/otelslog"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
@@ -82,7 +83,7 @@ func setup(cfg Config, stdout io.Writer) (func(context.Context) error, *Monitor,
 	}))
 
 	monitor := newMonitor()
-	resourceAttrs := []attribute.KeyValue{semconv.ServiceName(service), semconv.ServiceInstanceID("123e4567-e89b-42d3-a456-426614174000")}
+	resourceAttrs := []attribute.KeyValue{semconv.ServiceName(service), semconv.ServiceInstanceID(uuid.NewString())}
 	if version != "" {
 		resourceAttrs = append(resourceAttrs, semconv.ServiceVersion(version))
 	}
