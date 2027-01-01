@@ -1022,6 +1022,40 @@ func TestNetworkAccessForwardedForChains(t *testing.T) {
 	}
 }
 
+func TestNetworkAccessCheckedHeaderNeedsTheInMemoryKey(t *testing.T) {
+	pool := testdb.Open(t)
+	store := netaccess.NewStore(pool, nil)
+	if _, err := store.Save(t.Context(), "on", []netaccess.NetworkInput{{ID: "office", Name: "Office", Range: "192.0.2.0/24", Use: "all"}}, uuid.Nil, uuid.Nil, "192.0.2.1", nil); err != nil {
+		t.Fatal(err)
+	}
+	follower := netaccess.NewFollower(store, nil)
+	if err := follower.Refresh(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	app, _ := newAppWithPool(t, pool, func(d *httpapi.Deps) {
+		d.NetworkAccess = follower
+		d.SiteKey = "network-test-key"
+	})
+	send := func(key string) int {
+		t.Helper()
+		req := httptest.NewRequest("POST", "/oauth/token", strings.NewReader("grant_type=nonsense"))
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		req.Header.Set("X-Sill-Network-Checked", key)
+		resp, err := app.Test(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = resp.Body.Close()
+		return resp.StatusCode
+	}
+	if status := send("forged"); status != http.StatusForbidden {
+		t.Fatalf("forged checked header status = %d, want the network refusal", status)
+	}
+	if status := send("network-test-key"); status != http.StatusBadRequest {
+		t.Fatalf("in-memory checked header status = %d, want the OAuth handler's 400", status)
+	}
+}
+
 func TestNetworkAccessLeavesAllowedAnswerCacheHeadersAlone(t *testing.T) {
 	pool := testdb.Open(t)
 	store := netaccess.NewStore(pool, nil)
