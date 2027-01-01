@@ -156,6 +156,17 @@ func TestMonitoringTestRouteAnswersAndAudit(t *testing.T) {
 }
 
 func TestMonitoringTestConflicts(t *testing.T) {
+	t.Run("switched while version still matches", func(t *testing.T) {
+		monitor := &fakeMonitoring{err: logging.ErrMonitoringSwitched}
+		app, _ := newApp(t, func(d *httpapi.Deps) {
+			d.Monitoring = monitor
+		})
+		status, body := request(t, app, http.MethodPost, "/api/v1/admin/monitoring/test", adminToken, "")
+		if status != http.StatusConflict || !strings.Contains(string(body), "This server doesn't run the connection the page shows. Reload the page, or try again in a minute.") {
+			t.Fatalf("switched = %d %s, want the fixed 409", status, body)
+		}
+	})
+
 	t.Run("logs off", func(t *testing.T) {
 		monitor := &fakeMonitoring{err: logging.ErrMonitoringLogsOff}
 		app, _ := newApp(t, func(d *httpapi.Deps) {

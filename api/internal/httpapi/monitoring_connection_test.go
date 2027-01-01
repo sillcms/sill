@@ -812,7 +812,7 @@ func TestMonitoringTestLogIsOnlyForTheVersionThisServerRuns(t *testing.T) {
 	monitor.during = func() { applied = other }
 	for _, err := range []error{nil, logging.ErrMonitoringLogsOff} {
 		applied, monitor.err = shown, err
-		if status, body := test(`"` + shown.String() + `"`); status != http.StatusConflict || !strings.Contains(body, "is taking over a change") {
+		if status, body := test(`"` + shown.String() + `"`); status != http.StatusConflict || !strings.Contains(body, "This server doesn't run the connection the page shows. Reload the page, or try again in a minute.") {
 			t.Fatalf("test during a switch with error %v = %d %s, want 409 about the change", err, status, body)
 		}
 	}
