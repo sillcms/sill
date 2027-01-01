@@ -1562,8 +1562,8 @@ func (d *frontDoor) handleOAuthAPI(c fiber.Ctx) error {
 	networkPath := netaccess.PathKey(c.Path())
 	if d.networkAccess != nil && !d.networkAccessOff && networkPath != "/.well-known/oauth-protected-resource" && networkPath != "/.well-known/oauth-authorization-server" {
 		rule, ready := d.networkAccess.Current()
-		c.Set(fiber.HeaderCacheControl, "no-store")
 		if !ready {
+			c.Set(fiber.HeaderCacheControl, "no-store")
 			return c.SendStatus(fiber.StatusServiceUnavailable)
 		}
 		address := ClientIP(c, d.trustedProxies)
@@ -1575,6 +1575,7 @@ func (d *frontDoor) handleOAuthAPI(c fiber.Ctx) error {
 			})
 		}
 		if rule.Mode == "on" && !decision.Allowed {
+			c.Set(fiber.HeaderCacheControl, "no-store")
 			if networkPath == "/oauth/authorize" {
 				c.Set(fiber.HeaderContentType, "text/html; charset=utf-8")
 				return c.Status(fiber.StatusForbidden).SendString("<!doctype html><html lang=\"en\"><title>Network not allowed</title><h1>Network not allowed</h1><p>Connect to an allowed network to continue.</p></html>")

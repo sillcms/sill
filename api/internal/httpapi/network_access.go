@@ -242,8 +242,8 @@ func networkAccess(d Deps) fiber.Handler {
 			}
 		}
 		rule, ready := d.NetworkAccess.Current()
-		c.Set(fiber.HeaderCacheControl, "no-store")
 		if !ready {
+			c.Set(fiber.HeaderCacheControl, "no-store")
 			return fiber.NewError(fiber.StatusServiceUnavailable, "network access is not ready")
 		}
 		address := sitecache.ClientIP(c, d.TrustedProxies)
@@ -261,6 +261,7 @@ func networkAccess(d Deps) fiber.Handler {
 		if rule.Mode != "on" || decision.Allowed {
 			return c.Next()
 		}
+		c.Set(fiber.HeaderCacheControl, "no-store")
 		if networkPath(c.Path()) == "/oauth/authorize" {
 			c.Set(fiber.HeaderContentType, "text/html; charset=utf-8")
 			return c.Status(fiber.StatusForbidden).SendString("<!doctype html><html lang=\"en\"><title>Network not allowed</title><h1>Network not allowed</h1><p>Connect to an allowed network to continue.</p></html>")

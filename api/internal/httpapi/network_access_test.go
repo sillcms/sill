@@ -1036,6 +1036,37 @@ func TestNetworkAccessForwardedForChains(t *testing.T) {
 	}
 }
 
+func TestNetworkAccessLeavesAllowedAnswerCacheHeadersAlone(t *testing.T) {
+	pool := testdb.Open(t)
+	store := netaccess.NewStore(pool, nil)
+	if _, err := store.Save(t.Context(), "on", []netaccess.NetworkInput{{ID: "office", Name: "Office", Range: "192.0.2.0/24", Use: "all"}}, uuid.Nil, uuid.Nil, "192.0.2.1", nil); err != nil {
+		t.Fatal(err)
+	}
+	follower := netaccess.NewFollower(store, nil)
+	if err := follower.Refresh(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	_, testPeer, _ := net.ParseCIDR("0.0.0.0/32")
+	app, _ := newAppWithPool(t, pool, func(d *httpapi.Deps) {
+		d.TrustedProxies = []*net.IPNet{testPeer}
+		d.NetworkAccess = follower
+	})
+	req := httptest.NewRequest("GET", "/api/v1/admin/users", nil)
+	req.Header.Set("Authorization", "Bearer "+adminToken)
+	req.Header.Set("X-Forwarded-For", "192.0.2.9")
+	resp, err := app.Test(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("status = %d, want 200", resp.StatusCode)
+	}
+	if got := resp.Header.Get("Cache-Control"); got != "" {
+		t.Fatalf("allowed answer Cache-Control = %q, want the route's own empty header", got)
+	}
+}
+
 func TestNetworkAccessAddsNoRequestQuery(t *testing.T) {
 	seed := testdb.Open(t)
 	store := netaccess.NewStore(seed, nil)
