@@ -99,7 +99,18 @@ func newInstrumentSet(provider metric.MeterProvider) (*instrumentSet, error) {
 	if err != nil {
 		return nil, fmt.Errorf("job duration: %w", err)
 	}
+	// Without a value before it, the first failure is no increase, and an alert
+	// on the increase stays silent.
+	startAtZero(m.mail, "sent", "refused", "withheld", "failed")
+	startAtZero(m.publish, "succeeded", "failed")
+	startAtZero(m.hook, "succeeded", "failed")
 	return m, nil
+}
+
+func startAtZero(counter metric.Int64Counter, results ...string) {
+	for _, result := range results {
+		counter.Add(context.Background(), 0, metric.WithAttributes(attribute.String("result", result)))
+	}
 }
 
 func (m *Instruments) current() *instrumentSet {
