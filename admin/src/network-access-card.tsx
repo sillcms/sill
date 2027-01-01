@@ -6,7 +6,7 @@ import { Controller, useForm } from 'react-hook-form';
 import { z } from 'zod';
 import { ApiError, errorText, whileOwnedBy } from './api';
 import { formatDateTime } from './format';
-import { Attempts, bothOn, ModeBadge, Trial } from './network-access-parts';
+import { Attempts, ModeBadge, Trial, waitOf } from './network-access-parts';
 import {
   CHANGED_ELSEWHERE,
   checkNetworkAddress,
@@ -63,6 +63,7 @@ export function NetworkAccessCard({ access }: { access: NetworkAccess }) {
     setChoice(undefined);
     now.current?.focus();
   };
+  const { confirmBy, shared } = waitOf(access, 'networks');
   const follow = (saved: NetworkAccess) => followRule(queryClient, saved);
   // The dialog about a lock-out offers to add the person's address, and the
   // refused one may be newer than the one on the page. Reading it is part of
@@ -125,7 +126,7 @@ export function NetworkAccessCard({ access }: { access: NetworkAccess }) {
     onMutate: () => setProblem(''),
     onSuccess: async (saved) => {
       await follow(saved);
-      showToast(bothOn(saved) ? 'Both checks stay on.' : 'Network access stays on.');
+      showToast(shared ? 'The change is kept.' : 'Network access stays on.');
     },
     onError: (error) => {
       if (!explain(error)) setProblem(errorText(error));
@@ -151,9 +152,9 @@ export function NetworkAccessCard({ access }: { access: NetworkAccess }) {
       if (!saved.confirm_by) showToast('Network access saved.');
     });
   const turnOff = () =>
-    change({ mode: 'off' }, () => {
+    change({ mode: 'off' }, (saved) => {
       settle();
-      showToast('Network access is off.');
+      if (!saved.confirm_by) showToast('Network access is off.');
     });
   const remove = (network: NetworkAccessNetwork) =>
     change({ networks: access.networks.filter((n) => n.id !== network.id).map(asInput) });
@@ -165,7 +166,7 @@ export function NetworkAccessCard({ access }: { access: NetworkAccess }) {
     <Card
       title="Network access"
       description="Open the admin only from networks you trust, such as your company VPN. Your public site stays open to everyone."
-      actions={<ModeBadge access={access} mode={access.mode} />}
+      actions={<ModeBadge access={access} part="networks" />}
       footer={!fixed && (
         <>
           <Button busy={busy} disabled={mode === access.mode} onClick={settle}>Discard</Button>
@@ -188,8 +189,8 @@ export function NetworkAccessCard({ access }: { access: NetworkAccess }) {
           </div>
         )}
         {proxy && <ProxyNotice proxy={proxy} />}
-        {access.applied && access.mode === 'on' && access.confirm_by && (
-          <Trial key={`trial ${access.version}`} what="network access" both={bothOn(access)} confirmBy={access.confirm_by} busy={busy} onKeep={() => confirm.mutate(access.version)} onTurnOff={turnOff} />
+        {confirmBy && (
+          <Trial key={`trial ${access.version}`} access={access} part="networks" confirmBy={confirmBy} busy={busy} onKeep={() => confirm.mutate(access.version)} onTurnOff={turnOff} />
         )}
         <div className="net-you">
           <span>You are at</span>

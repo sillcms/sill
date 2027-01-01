@@ -10,21 +10,37 @@ import { LoadError } from './ui/Page';
 // What the cards about allowed networks and the company gateway share. Both are
 // parts of one rule, with one version and one ten-minute wait.
 
-export function ModeBadge({ access, mode }: { access: NetworkAccess; mode: NetworkMode }) {
+type Part = 'networks' | 'gateway';
+
+// The server keeps one wait for the whole rule and doesn't say which part was
+// changed, so turning one check off waits too while the other is on.
+function askingPart(access: NetworkAccess, part: Part): boolean {
+  if (!access.applied || !access.confirm_by) return false;
+  return part === 'networks' ? access.mode !== 'off' || access.networks.length > 0 : access.gateway.mode !== 'off' || !!access.gateway.provider;
+}
+
+// The deadline a part's card asks about, and whether the other card asks too.
+export function waitOf(access: NetworkAccess, part: Part) {
+  const confirmBy = askingPart(access, part) ? access.confirm_by : null;
+  return { confirmBy, shared: askingPart(access, part === 'networks' ? 'gateway' : 'networks') };
+}
+
+const MODE_TEXT = { off: 'off', watch: 'watch only', on: 'on' } as const;
+
+export function ModeBadge({ access, part }: { access: NetworkAccess; part: Part }) {
+  const mode = part === 'networks' ? access.mode : access.gateway.mode;
   if (!access.applied) return <Badge tone="warn">Off on the server</Badge>;
-  if (mode === 'on') return access.confirm_by ? <Badge tone="vio">On, not confirmed</Badge> : <Badge tone="ok">On</Badge>;
-  return mode === 'watch' ? <Badge tone="vio">Watch only</Badge> : <Badge>Off</Badge>;
+  const name = { off: 'Off', watch: 'Watch only', on: 'On' }[mode];
+  if (askingPart(access, part)) return <Badge tone="vio">{name}, not confirmed</Badge>;
+  if (mode === 'on') return <Badge tone="ok">{name}</Badge>;
+  return mode === 'watch' ? <Badge tone="vio">{name}</Badge> : <Badge>{name}</Badge>;
 }
 
 const WAIT_MS = 10 * 60_000;
 
-// The server keeps one wait for the whole rule and doesn't say which part is new.
-const BOTH_CHECKS = 'the allowed networks and the company gateway';
-export const bothOn = (access: NetworkAccess) => access.mode === 'on' && access.gateway.mode === 'on';
-
 // The server decides when the wait is over; this only shows it. A computer
 // clock that is behind would otherwise promise more than the 10 minutes.
-export function Trial({ what, both, confirmBy, busy, onKeep, onTurnOff }: { what: string; both: boolean; confirmBy: string; busy: boolean; onKeep: () => void; onTurnOff: () => void }) {
+export function Trial({ access, part, confirmBy, busy, onKeep, onTurnOff }: { access: NetworkAccess; part: Part; confirmBy: string; busy: boolean; onKeep: () => void; onTurnOff: () => void }) {
   const queryClient = useQueryClient();
   const left = () => Math.min(WAIT_MS, Math.max(0, Date.parse(confirmBy) - Date.now()));
   const [remaining, setRemaining] = useState(left);
@@ -39,18 +55,21 @@ export function Trial({ what, both, confirmBy, busy, onKeep, onTurnOff }: { what
     return () => window.clearInterval(id);
   }, [confirmBy, queryClient]);
   const minutes = Math.ceil(remaining / 60_000);
+  const { shared } = waitOf(access, part);
+  const rule = `allowed networks ${MODE_TEXT[access.mode]}, company gateway ${MODE_TEXT[access.gateway.mode]}`;
+  const what = part === 'networks' ? 'network access' : 'the company gateway';
   return (
     <div className="net-notice net-trial">
       <div>
-        <strong>It works for you. Keep it on?</strong>
+        <strong>{shared ? 'It works for you. Keep this change?' : 'It works for you. Keep it on?'}</strong>
+        {shared && <p>Your answer is for the whole rule: {rule}.</p>}
         <p aria-hidden>Without your answer, Sill goes back to the rule from before in <span className="net-time">{countdown(remaining)}</span>. This is in case you locked yourself out.</p>
-        {both && <p>Your answer is for both: {BOTH_CHECKS}.</p>}
         {/* Changes once a minute, so a screen reader doesn't read out every second. */}
-        <p className="ui-sr" role="status">Keep {both ? BOTH_CHECKS : what} on? Without your answer, Sill goes back to the rule from before in {minutes === 1 ? '1 minute' : `${minutes} minutes`}.</p>
+        <p className="ui-sr" role="status">{shared ? 'Keep this change?' : `Keep ${what} on?`} Without your answer, Sill goes back to the rule from before in {minutes === 1 ? '1 minute' : `${minutes} minutes`}.</p>
       </div>
       <div className="pg-row">
-        <Button variant="primary" busy={busy} onClick={onKeep}>Keep it on</Button>
-        <Button busy={busy} onClick={onTurnOff}>Turn off</Button>
+        <Button variant="primary" busy={busy} onClick={onKeep}>{shared ? 'Keep this change' : 'Keep it on'}</Button>
+        {!shared && <Button busy={busy} onClick={onTurnOff}>Turn off</Button>}
       </div>
     </div>
   );

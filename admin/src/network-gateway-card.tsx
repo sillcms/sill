@@ -21,7 +21,7 @@ import {
   saveNetworkAccess,
   shownElsewhere,
 } from './network-access';
-import { Attempts, bothOn, ModeBadge, Trial } from './network-access-parts';
+import { Attempts, ModeBadge, Trial, waitOf } from './network-access-parts';
 import { showToast } from './toast';
 import { Badge } from './ui/Badge';
 import { Button } from './ui/Button';
@@ -64,6 +64,11 @@ type SettingsValues = z.infer<typeof SettingsSchema>;
 const asSettings = ({ provider, team_domain, audience }: SettingsValues): GatewaySettings =>
   provider === 'cloudflare_access' ? { provider, team_domain, audience } : { provider, audience };
 
+// While a change waits for an answer, the question on the card says what happened.
+function announce(saved: NetworkAccess) {
+  if (!saved.confirm_by && saved.gateway.mode !== 'on') showToast(saved.gateway.mode === 'off' ? 'The company gateway is off.' : 'The company gateway only watches.');
+}
+
 export function CompanyGatewayCard({ access }: { access: NetworkAccess }) {
   const queryClient = useQueryClient();
   const [problem, setProblem] = useState('');
@@ -71,6 +76,7 @@ export function CompanyGatewayCard({ access }: { access: NetworkAccess }) {
   const now = useRef<HTMLDivElement>(null);
   const { gateway } = access;
   const fixed = access.source === 'configuration';
+  const { confirmBy, shared } = waitOf(access, 'gateway');
 
   const follow = async (saved: NetworkAccess) => {
     await followRule(queryClient, saved);
@@ -101,19 +107,19 @@ export function CompanyGatewayCard({ access }: { access: NetworkAccess }) {
     onMutate: () => setProblem(''),
     onSuccess: async (saved) => {
       await follow(saved);
-      showToast(bothOn(saved) ? 'Both checks stay on.' : 'The company gateway stays on.');
+      showToast(shared ? 'The change is kept.' : 'The company gateway stays on.');
     },
     onError: explain,
   });
   const busy = save.isPending || confirm.isPending;
   const setMode = (mode: NetworkMode) =>
-    save.mutate({ ...gateway, mode }, { onSuccess: () => showToast(mode === 'off' ? 'The company gateway is off.' : 'The company gateway only watches.'), onError: explain });
+    save.mutate({ ...gateway, mode }, { onSuccess: (saved) => announce(saved), onError: explain });
 
   return (
     <Card
       title="Company gateway"
-      description="Accept only requests that passed your company's sign-in gateway. Sill checks the gateway's signature on every request."
-      actions={ready && access.applied ? <Badge tone="vio">Ready</Badge> : <ModeBadge access={access} mode={gateway.mode} />}
+      description="Accept only requests that passed your company's sign-in gateway. Sill checks the gateway's signature on every admin request."
+      actions={ready && access.applied ? <Badge tone="vio">Ready</Badge> : <ModeBadge access={access} part="gateway" />}
       footer={
         <div className="net-foot">
           <span className="pg-note">People still sign in to Sill as usual after the gateway.</span>
@@ -129,8 +135,8 @@ export function CompanyGatewayCard({ access }: { access: NetworkAccess }) {
             <p>Change the gateway in <code>ADMIN_NETWORK_ACCESS</code> or <code>ADMIN_NETWORK_ACCESS_FILE</code>, then restart Sill.</p>
           </div>
         )}
-        {access.applied && gateway.mode === 'on' && access.confirm_by && (
-          <Trial key={`trial ${access.version}`} what="the company gateway" both={bothOn(access)} confirmBy={access.confirm_by} busy={busy} onKeep={() => confirm.mutate()} onTurnOff={() => setMode('off')} />
+        {confirmBy && (
+          <Trial key={`trial ${access.version}`} access={access} part="gateway" confirmBy={confirmBy} busy={busy} onKeep={() => confirm.mutate()} onTurnOff={() => setMode('off')} />
         )}
         {gateway.mode === 'watch' && <p className="pg-note">Nobody is refused. Sill counts the requests that come without a pass, so you can see what would stop working.</p>}
         {(fixed || gateway.mode === 'on') && <GatewayFacts gateway={gateway} />}
@@ -140,7 +146,7 @@ export function CompanyGatewayCard({ access }: { access: NetworkAccess }) {
           <p className="pg-note">To change these values, choose Watch only first.</p>
           <div className="pg-row">
             <Button busy={busy} onClick={() => setMode('watch')}>Watch only</Button>
-            {!(access.applied && access.confirm_by) && <Button busy={busy} onClick={() => setMode('off')}>Turn off</Button>}
+            {(!confirmBy || shared) && <Button busy={busy} onClick={() => setMode('off')}>Turn off</Button>}
           </div>
         </>
       )}
@@ -224,11 +230,10 @@ function GatewayForm({ gateway, busy, onReady, onSave, onTurnOff, onRefused }: G
   const store = (mode: 'watch' | 'on') =>
     handleSubmit(async (values) => {
       try {
-        await onSave({ mode, ...asSettings(values) });
+        announce(await onSave({ mode, ...asSettings(values) }));
       } catch (error) {
-        return refused(error);
+        refused(error);
       }
-      if (mode === 'watch') showToast('The company gateway only watches.');
     });
 
   return (

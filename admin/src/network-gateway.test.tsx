@@ -39,7 +39,7 @@ function access(over: Partial<NetworkAccess> = {}): NetworkAccess {
 type Refusal = { status: number; body: Record<string, unknown> };
 
 function fakeApi(start: NetworkAccess, attempts: NetworkAccessAttempt[] = []) {
-  const state: { current: NetworkAccess; check: GatewayCheck; refusal?: Refusal | undefined } = { current: start, check: passed };
+  const state: { current: NetworkAccess; check: GatewayCheck; refusal?: Refusal | undefined; waitsAlways?: boolean } = { current: start, check: passed };
   const sent: { path: string; body: Record<string, unknown> }[] = [];
   let version = 1;
   const fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -57,7 +57,7 @@ function fakeApi(start: NetworkAccess, attempts: NetworkAccessAttempt[] = []) {
     if (path === '/confirm') state.current = { ...state.current, version: next, confirm_by: null };
     else {
       const gateway = body.gateway ?? state.current.gateway;
-      const confirm_by = gateway.mode === 'on' ? new Date(Date.now() + 10 * 60_000).toISOString() : null;
+      const confirm_by = gateway.mode === 'on' || state.waitsAlways ? new Date(Date.now() + 10 * 60_000).toISOString() : null;
       state.current = { ...state.current, mode: body.mode, gateway, version: next, confirm_by };
     }
     return Response.json({ data: state.current });
@@ -239,13 +239,31 @@ test('a network change refused for the gateway says so', async () => {
 
 const office = { id: 'o', name: 'Office', range: '203.0.113.0/28', use: 'all', last_used_at: null } as const;
 
-test('with both checks on, the question names both, because one answer keeps both', async () => {
-  const both = { mode: 'on', networks: [office], network: 'o', gateway: { mode: 'on', ...cloudflare }, confirm_by: new Date(Date.now() + 10 * 60_000).toISOString() } as const;
-  fakeApi(access({ ...both, networks: [...both.networks] }));
+// The server keeps one wait for the whole rule, whichever part was changed.
+test.each([
+  ['on', 'on', 'allowed networks on, company gateway on'],
+  ['on', 'watch', 'allowed networks on, company gateway watch only'],
+  ['on', 'off', 'allowed networks on, company gateway off'],
+  ['off', 'on', 'allowed networks off, company gateway on'],
+] as const)('networks %s and gateway %s: both cards ask, and say what the answer keeps', async (mode, gateway, kept) => {
+  fakeApi(access({ mode, networks: [office], network: 'o', gateway: { mode: gateway, ...cloudflare }, confirm_by: new Date(Date.now() + 10 * 60_000).toISOString() }));
   await mount();
   for (const title of ['Company gateway', 'Network access']) {
-    expect(card(title).textContent).toContain('Your answer is for both: the allowed networks and the company gateway.');
+    expect(card(title).textContent).toContain('It works for you. Keep this change?');
+    expect(card(title).textContent).toContain(`Your answer is for the whole rule: ${kept}.`);
+    expect(card(title).textContent).toContain('not confirmed');
   }
+});
+
+test('turning the gateway off beside allowed networks waits for an answer too', async () => {
+  const { state, sent } = fakeApi(access({ mode: 'on', networks: [office], network: 'o', gateway: { mode: 'on', ...cloudflare } }));
+  state.waitsAlways = true;
+  await mount();
+  await press('Turn off');
+  await shows('company gateway off.');
+  await press('Keep this change');
+  await until(() => !text().includes('It works for you.'), 'the end of the wait');
+  expect(sent.map((s) => s.path)).toEqual(['', '/confirm']);
 });
 
 test('a check says nothing about a gateway somebody else saved meanwhile', async () => {
