@@ -9,7 +9,7 @@ import (
 	"gocms/api/internal/netaccess"
 )
 
-// Subjects names the person or token behind a refused request. The API and the
+// Lookup names the person or token behind a refused request. The API and the
 // front door share one, so they share its limits.
 type Lookup struct {
 	credentials *auth.Store
