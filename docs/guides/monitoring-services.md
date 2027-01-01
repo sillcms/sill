@@ -1,6 +1,6 @@
-# Send logs and metrics to a monitoring service
+# Observability tools
 
-Sill sends its logs and metrics by OpenTelemetry (OTLP over HTTP). Some services take them directly from Sill. For the others you run an OpenTelemetry Collector, a small program that receives the data from Sill and passes it on in the service's own format.
+Send logs and metrics to the service you already use. Sill sends its logs and metrics by OpenTelemetry (OTLP over HTTP). Some services take them directly from Sill. For the others you run an OpenTelemetry Collector, a small program that receives the data from Sill and passes it on in the service's own format.
 
 | Service | Logs | Metrics |
 | --- | --- | --- |

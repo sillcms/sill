@@ -196,7 +196,7 @@ A query with a high mean is slow by itself; one with many calls and a low mean i
 
 ## Recipes
 
-### Monitoring services
+### Observability tools
 
 [Send logs and metrics to a monitoring service](monitoring-services.md) has the steps for Grafana Cloud, groundcover, Datadog, Splunk and an OpenTelemetry Collector.
 
