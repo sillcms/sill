@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"gocms/api/internal/netaccess"
 	"io"
 	"math"
 	"mime"
@@ -102,13 +103,15 @@ type NotFoundRecorder interface {
 }
 
 type Config struct {
-	Origin       string
-	APIOrigin    string
-	SiteURL      string
-	MCPPublicURL string
-	Cache        Store
-	Redirects    RedirectLookup
-	RedirectHits RedirectHitRecorder
+	NetworkAccess    *netaccess.Follower
+	NetworkAccessOff bool
+	Origin           string
+	APIOrigin        string
+	SiteURL          string
+	MCPPublicURL     string
+	Cache            Store
+	Redirects        RedirectLookup
+	RedirectHits     RedirectHitRecorder
 
 	PublicInteractiveOrigin string
 	// BotSeen, when set, is told about each request whose Web Bot Auth
@@ -186,6 +189,8 @@ type SiteBehavior struct {
 }
 
 type frontDoor struct {
+	networkAccess       *netaccess.Follower
+	networkAccessOff    bool
 	origin              *url.URL
 	apiOrigin           *url.URL
 	cache               Store
@@ -318,6 +323,7 @@ func NewApp(cfg Config) (*fiber.App, error) {
 	door := &frontDoor{
 		origin: origin, apiOrigin: apiOrigin, cache: cache, redirects: cfg.Redirects, redirectHits: cfg.RedirectHits, notFound: notFound,
 		client: client, oauthClient: oauthClient, oauthInProcess: cfg.OAuthAPITransport != nil, siteKey: cfg.SiteKey,
+		networkAccess: cfg.NetworkAccess, networkAccessOff: cfg.NetworkAccessOff,
 		timeout: timeout, pageTTL: cfg.PageTTL,
 		cdnTagHeader: cfg.CDNTagHeader, cdnTagSep: cdnTagSeparator(cfg.CDNTagHeader), cdnPurgesByURL: cfg.CDNPurgesByURL,
 		now: now, media: cfg.Media, imagePublicBase: publicMediaBase(cfg.Media),
@@ -1543,6 +1549,21 @@ func (d *frontDoor) fetchAPIPath(c fiber.Ctx, method, requestPath string) (*orig
 }
 
 func (d *frontDoor) handleOAuthAPI(c fiber.Ctx) error {
+	if d.networkAccess != nil && !d.networkAccessOff && !strings.HasPrefix(c.Path(), "/.well-known/") {
+		rule, ready := d.networkAccess.Current()
+		c.Set(fiber.HeaderCacheControl, "no-store")
+		if !ready {
+			return c.SendStatus(fiber.StatusServiceUnavailable)
+		}
+		address := ClientIP(c, d.trustedProxies)
+		if rule.Mode == "on" && !netaccess.Check(address, strings.HasPrefix(c.Get(fiber.HeaderAuthorization), "Bearer "), rule).Allowed {
+			if strings.EqualFold(strings.TrimRight(c.Path(), "/"), "/oauth/authorize") {
+				c.Set(fiber.HeaderContentType, "text/html; charset=utf-8")
+				return c.Status(fiber.StatusForbidden).SendString("<!doctype html><html lang=\"en\"><title>Network not allowed</title><h1>Network not allowed</h1><p>Connect to an allowed network to continue.</p></html>")
+			}
+			return c.Status(fiber.StatusForbidden).JSON(fiber.Map{"type": "about:blank", "status": 403, "title": "Forbidden", "code": "network_not_allowed", "address": address}, "application/problem+json")
+		}
+	}
 	logging.SetCacheStatus(c, "bypass")
 	resp, err := d.fetchPathFrom(d.apiOrigin, c, c.Method(), c.Path(), true)
 	if err != nil {
@@ -1597,7 +1618,7 @@ func (d *frontDoor) fetchPathFrom(origin *url.URL, c fiber.Ctx, method, requestP
 		return nil, err
 	}
 	if preserveCredentials && d.oauthInProcess {
-		req = req.WithContext(context.WithValue(req.Context(), frontDoorClientKeyContextKey{}, ClientKey(c, d.trustedProxies)))
+		req = req.WithContext(context.WithValue(req.Context(), frontDoorClientKeyContextKey{}, ClientIP(c, d.trustedProxies)))
 	}
 	copyRequestHeaders(req, c)
 	// Only this door sets the site key; a visitor's copy never passes.
