@@ -856,15 +856,21 @@ func TestNetworkAccessMatchesPathsTheWayTheRouterDoes(t *testing.T) {
 			t.Errorf("covered path %s = %d %s, want the network refusal", target, status, body)
 		}
 	}
-	for _, target := range []string{
-		"/API/V1/ADMIN/INTEGRATIONS/EMAIL/WEBHOOKS/mailgun",
-		"/api/v1/admin/integrations/email/webhooks/mailgun/",
-		"/api/v1/admin/integrations/email//webhooks/mailgun",
-		"/api/v1/admin/integrations/email/%77ebhooks/mailgun",
+	for _, tt := range []struct {
+		target string
+		want   int
+	}{
+		// The router itself is case-sensitive, strict about a trailing slash and
+		// does not decode these bytes into another route. Its doubled-slash path
+		// reaches the admin group's unauthenticated refusal, not the webhook.
+		{"/API/V1/ADMIN/INTEGRATIONS/EMAIL/WEBHOOKS/mailgun", http.StatusNotFound},
+		{"/api/v1/admin/integrations/email/webhooks/mailgun/", http.StatusNotFound},
+		{"/api/v1/admin/integrations/email//webhooks/mailgun", http.StatusUnauthorized},
+		{"/api/v1/admin/integrations/email/%77ebhooks/mailgun", http.StatusNotFound},
 	} {
-		status, body := send(http.MethodPost, target)
-		if status == http.StatusForbidden && strings.Contains(body, `"code":"network_not_allowed"`) {
-			t.Errorf("excepted webhook path %s got the network refusal", target)
+		status, body := send(http.MethodPost, tt.target)
+		if status != tt.want || status == http.StatusForbidden && strings.Contains(body, `"code":"network_not_allowed"`) {
+			t.Errorf("excepted webhook path %s = %d %s, want %d and never the network refusal", tt.target, status, body, tt.want)
 		}
 	}
 }
