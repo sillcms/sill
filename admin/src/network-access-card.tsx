@@ -170,7 +170,7 @@ export function NetworkAccessCard({ access }: { access: NetworkAccess }) {
         {access.networks.length === 0 ? (
           <p className="net-none">No networks yet. Start with the address your company VPN uses on the internet.</p>
         ) : (
-          <ul className="net-list">
+          <ul className="net-list net-networks">
             {access.networks.map((network) => (
               <li key={network.id}>
                 <div className="net-name">

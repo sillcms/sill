@@ -160,3 +160,18 @@
   height: 24px;
   margin-bottom: var(--sp-16);
 }
+
+.net-answer {
+  margin: var(--sp-8) 0 0;
+}
+
+@media (max-width: 639px) {
+  .net-networks > li {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+
+  .net-networks > li > .ui-btn {
+    grid-area: 1 / 2 / span 2;
+  }
+}

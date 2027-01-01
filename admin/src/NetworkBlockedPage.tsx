@@ -58,12 +58,14 @@ function Blocked({ address, router }: { address: string; router: { invalidate: (
         </Button>
       }
     >
-      <dl className="net-you">
-        <dt>Your address now</dt>
-        <dd className="net-range">{address}</dd>
-      </dl>
-      <div role="alert">{answer && <p className="ui-error">{answer}</p>}</div>
-      <p className="pg-note">Nothing is lost: text you haven't saved stays in this tab. If you are on the right network, send this address to your administrator.</p>
+      <div>
+        <dl className="net-you">
+          <dt>Your address now</dt>
+          <dd className="net-range">{address}</dd>
+        </dl>
+        <div role="alert">{answer && <p className="ui-error net-answer">{answer}</p>}</div>
+      </div>
+      <p className="pg-note">If you were working here, text you haven't saved stays in this tab. If you are on the right network, send this address to your administrator.</p>
     </Dialog>
   );
 }
