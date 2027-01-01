@@ -1175,15 +1175,15 @@ func TestRestoreKeepsTheNetworkAccessRule(t *testing.T) {
 	s, pool, _ := newTestStore(t)
 	db := site{t, pool}
 	admin := db.user("administrator")
-	db.exec(`INSERT INTO network_access (mode, networks) VALUES ('watch', '[{"id":"office","name":"Office","range":"192.0.2.0/24","use":"all"}]')`)
+	db.exec(`INSERT INTO network_access (mode, networks, gateway) VALUES ('watch', '[{"id":"office","name":"Office","range":"192.0.2.0/24","use":"all"}]', '{"mode":"watch","provider":"cloudflare_access","team_domain":"team.cloudflareaccess.com","audience":"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"}')`)
 	db.exec(`INSERT INTO network_access_attempts (address, kind, subject, day, count, blocked_count, last_at) VALUES ('198.51.100.7', 'admin', 'old', '2027-01-01', 1, 1, now())`)
 	backupID := backUp(t, s, pool)
-	db.exec(`UPDATE network_access SET mode = 'on', networks = '[{"id":"tokens","name":"Tokens","range":"2001:db8::/32","use":"tokens"}]'`)
+	db.exec(`UPDATE network_access SET mode = 'on', networks = '[{"id":"tokens","name":"Tokens","range":"2001:db8::/32","use":"tokens"}]', gateway = '{"mode":"on","provider":"google_iap","audience":"/projects/123/apps/456"}'`)
 	db.exec(`DELETE FROM network_access_attempts`)
 	db.exec(`INSERT INTO network_access_attempts (address, kind, subject, day, count, blocked_count, last_at) VALUES ('198.51.100.8', 'token', 'new', '2027-01-02', 2, 2, now())`)
 	rule := func() []string {
 		t.Helper()
-		return db.texts(`SELECT mode || networks::text FROM network_access UNION ALL SELECT address || kind || subject || day || count FROM network_access_attempts`)
+		return db.texts(`SELECT mode || networks::text || gateway::text FROM network_access UNION ALL SELECT address || kind || subject || day || count FROM network_access_attempts`)
 	}
 	before := rule()
 	restoreAs(t, s, pool, admin, backupID)
