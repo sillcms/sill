@@ -1575,7 +1575,9 @@ func (d *frontDoor) handleOAuthAPI(c fiber.Ctx) error {
 		decision := CheckNetwork(address, d.trustedProxies, networkPath == "/oauth/token", rule)
 		if d.networkAccessCounter != nil && (rule.Mode == "watch" || rule.Mode == "on") {
 			if decision.Allowed {
-				d.networkAccessCounter.Used(decision.NetworkID, d.now().UTC())
+				if !d.networkAccess.Configured() {
+					d.networkAccessCounter.Used(decision.NetworkID, d.now().UTC())
+				}
 			} else {
 				d.networkAccessCounter.Record(netaccess.Attempt{
 					Address: address, Kind: "oauth", Subject: d.networkAccessSubjects.Name(c.Context(), address, c.Get(fiber.HeaderAuthorization), c.Cookies(auth.SessionCookieName)), At: d.now().UTC(), Blocked: rule.Mode == "on",
