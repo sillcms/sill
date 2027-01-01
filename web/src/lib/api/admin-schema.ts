@@ -5112,7 +5112,7 @@ export interface paths {
         get: operations["getNetworkAccess"];
         /**
          * Replace the allowed-network rule
-         * @description Replaces mode and networks. version is required once a rule row exists and must be the shown version: a missing or old one is 409. Turning on, or changing the rule while it is on, starts a ten-minute confirmation wait; POST confirm ends it, otherwise the former rule returns. off and watch need no confirmation. Turning on is 422 with would_lock_out when the caller's own address is in no all network. on and watch are 422 with proxy_not_trusted when forwarding headers come from a peer outside TRUSTED_PROXIES. A network overlapping a trusted proxy is refused. A scoped token is refused, and a browser session needs a fresh second-step proof. Needs settings:manage.
+         * @description Replaces mode and networks. version is required once a rule row exists and must be the shown version: a missing or old one is 409. Turning on, or changing the rule while it is on, starts a ten-minute confirmation wait; POST confirm ends it, otherwise the former rule returns. off and watch need no confirmation. Turning on is 422 with would_lock_out when the caller's own address is in no all network. on and watch are 422 with proxy_not_trusted when forwarding headers come from a peer outside TRUSTED_PROXIES. A network overlapping a trusted proxy is refused. API tokens are refused, and the browser session needs a fresh second-step proof. Needs settings:manage.
          */
         put: operations["putNetworkAccess"];
         post?: never;
@@ -5133,7 +5133,7 @@ export interface paths {
         put?: never;
         /**
          * Confirm a changed allowed-network rule
-         * @description Ends the ten-minute confirmation wait for the shown version. The confirming request must itself pass the new rule through an all network, or the answer is 422 with would_lock_out. A scoped token is refused, and a browser session needs a fresh second-step proof. Needs settings:manage.
+         * @description Ends the ten-minute confirmation wait for the shown version. The confirming request must itself pass the new rule through an all network, or the answer is 422 with would_lock_out. API tokens are refused, and the browser session needs a fresh second-step proof. Needs settings:manage.
          */
         post: operations["confirmNetworkAccess"];
         delete?: never;
