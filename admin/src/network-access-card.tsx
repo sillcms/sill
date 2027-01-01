@@ -490,7 +490,7 @@ function Attempts({ mode }: { mode: NetworkMode }) {
         <>
           <ul className="net-list">
             {rows.map((row) => (
-              <li key={`${row.address} ${row.kind} ${row.subject} ${row.day}`}>
+              <li key={`${row.address} ${row.kind} ${row.subject} ${row.day} ${row.reason}`}>
                 {row.kind !== 'other' && <span className="net-name net-range">{row.address}</span>}
                 <span className="net-what">
                   {attemptText(row)}

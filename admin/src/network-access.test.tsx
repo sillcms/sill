@@ -34,7 +34,7 @@ const office: NetworkAccessNetwork = { id: 'office', name: 'Office VPN', range: 
 const build: NetworkAccessNetwork = { id: 'build', name: 'Build server', range: '198.51.100.4/32', use: 'tokens', last_used_at: null };
 
 function access(over: Partial<NetworkAccess> = {}): NetworkAccess {
-  return { mode: 'off', networks: [], version: NONE, confirm_by: null, address: '203.0.113.7', network: '', source: 'admin', applied: true, ...over };
+  return { mode: 'off', networks: [], gateway: { mode: 'off' }, version: NONE, confirm_by: null, address: '203.0.113.7', network: '', source: 'admin', applied: true, ...over };
 }
 const withNetworks = (over: Partial<NetworkAccess> = {}) => access({ networks: [office, build], version: FIRST, network: 'office', ...over });
 
@@ -427,7 +427,7 @@ test('checking an address says who may use it and through which network', async 
 });
 
 test('the blocked list names people, tokens and the sign-in page', async () => {
-  const at = { day: '2027-01-01', last_at: '2027-01-01T09:12:00Z' };
+  const at = { day: '2027-01-01', last_at: '2027-01-01T09:12:00Z', reason: 'network' as const };
   fakeApi(withNetworks({ mode: 'on' }), [
     { ...at, address: '192.0.2.44', kind: 'admin', subject: 'Noa', count: 1, blocked_count: 1 },
     { ...at, address: '198.51.100.77', kind: 'sign_in', subject: '', count: 1400, blocked_count: 1400 },
@@ -452,7 +452,7 @@ test('watching says who would have been blocked, and off shows no list', async (
   const page = await mount();
   await shows('Would have been blocked, last 7 days');
   await shows('Nobody so far.');
-  state.attempts = [{ day: '2027-01-01', last_at: '2027-01-01T09:12:00Z', address: '192.0.2.44', kind: 'sign_in', subject: '', count: 3, blocked_count: 3 }];
+  state.attempts = [{ reason: 'network', day: '2027-01-01', last_at: '2027-01-01T09:12:00Z', address: '192.0.2.44', kind: 'sign_in', subject: '', count: 3, blocked_count: 3 }];
   await press('Refresh');
   await shows('Blocked: the rule was on then');
   state.current = withNetworks();
