@@ -74,7 +74,18 @@ func (s *Store) ReadSettled(ctx context.Context) (State, error) {
 	return state.Settled(s.now()), nil
 }
 
+// Save stores a rule. Turning it on starts the wait for a confirmation.
 func (s *Store) Save(ctx context.Context, mode string, inputs []NetworkInput, version, actor uuid.UUID, address string, trusted []netip.Prefix) (State, error) {
+	return s.save(ctx, mode, inputs, version, actor, address, trusted, true)
+}
+
+// SaveUnapplied stores a rule on a server that applies none. Nobody can be
+// locked out there, so the rule stays without a confirmation.
+func (s *Store) SaveUnapplied(ctx context.Context, mode string, inputs []NetworkInput, version, actor uuid.UUID, address string, trusted []netip.Prefix) (State, error) {
+	return s.save(ctx, mode, inputs, version, actor, address, trusted, false)
+}
+
+func (s *Store) save(ctx context.Context, mode string, inputs []NetworkInput, version, actor uuid.UUID, address string, trusted []netip.Prefix, wait bool) (State, error) {
 	rule, err := Validate(mode, inputs, trusted)
 	if err != nil {
 		return State{}, err
@@ -89,7 +100,7 @@ func (s *Store) Save(ctx context.Context, mode string, inputs []NetworkInput, ve
 		}
 		now := s.now()
 		next := State{Rule: withLastUse(rule, current.Effective(now))}
-		if mode == "on" {
+		if mode == "on" && wait {
 			former := current.Effective(now)
 			if current.ConfirmBy != nil && now.Before(*current.ConfirmBy) && current.Former != nil {
 				former = *current.Former

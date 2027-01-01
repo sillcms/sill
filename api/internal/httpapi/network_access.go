@@ -90,7 +90,11 @@ func registerNetworkAccessRoutes(adm fiber.Router, d Deps) {
 			}
 			trusted = append(trusted, prefix)
 		}
-		state, err := d.NetworkAccessStore.Save(c.Context(), in.Mode, in.Networks, in.Version, u.ID, sitecache.ClientIP(c, d.TrustedProxies), trusted)
+		save := d.NetworkAccessStore.Save
+		if d.NetworkAccessOff {
+			save = d.NetworkAccessStore.SaveUnapplied
+		}
+		state, err := save(c.Context(), in.Mode, in.Networks, in.Version, u.ID, sitecache.ClientIP(c, d.TrustedProxies), trusted)
 		if err != nil {
 			return err
 		}

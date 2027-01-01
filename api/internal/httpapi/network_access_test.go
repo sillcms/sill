@@ -752,6 +752,53 @@ func TestNetworkAccessBlockedList(t *testing.T) {
 	}
 }
 
+// The list is repaired this way after a lock-out: nobody is checked, so a wait
+// for a confirmation would only take the repair back.
+func TestNetworkAccessSavedWhileOffOnTheServerStays(t *testing.T) {
+	now := time.Now()
+	var store *netaccess.Store
+	app, pool := newApp(t, func(d *httpapi.Deps) {
+		_, testPeer, _ := net.ParseCIDR("0.0.0.0/32")
+		d.TrustedProxies = []*net.IPNet{testPeer}
+		store = netaccess.NewStore(d.Pool, func() time.Time { return now })
+		d.NetworkAccessStore = store
+		d.NetworkAccessOff = true
+	})
+	waiting, err := store.Save(t.Context(), "on", []netaccess.NetworkInput{{ID: "old", Name: "Old", Range: "198.51.100.0/24", Use: "all"}}, uuid.Nil, uuid.Nil, "198.51.100.1", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	personWithPassword(t, pool, "network-repair@example.test")
+	if _, err := pool.Exec(t.Context(), `UPDATE users SET role = 'administrator' WHERE email = 'network-repair@example.test'`); err != nil {
+		t.Fatal(err)
+	}
+	req := httptest.NewRequest("PUT", "/api/v1/admin/security/network-access", strings.NewReader(`{"mode":"on","networks":[{"id":"office","name":"Office","range":"192.0.2.0/24","use":"all"}],"version":"`+waiting.Version.String()+`"}`))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set(auth.CSRFHeader, "1")
+	req.Header.Set("X-Forwarded-For", "192.0.2.5")
+	req.AddCookie(sessionCookie(t, login(t, app, "network-repair@example.test", sessionPassword)))
+	resp, err := app.Test(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resp.StatusCode != http.StatusOK || !strings.Contains(string(body), `"confirm_by":null`) {
+		t.Fatalf("save = %d %s, want no wait for a confirmation", resp.StatusCode, body)
+	}
+	now = now.Add(11 * time.Minute)
+	state, err := store.ReadSettled(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if state.Mode != "on" || len(state.Networks) != 1 || state.Networks[0].ID != "office" {
+		t.Errorf("rule after 11 minutes = %s %+v, want the repaired list", state.Mode, state.Networks)
+	}
+}
+
 func TestNetworkAccessAuditWrites(t *testing.T) {
 	var store *netaccess.Store
 	app, pool := newApp(t, func(d *httpapi.Deps) {
