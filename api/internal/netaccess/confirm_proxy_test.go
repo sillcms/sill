@@ -2,11 +2,12 @@ package netaccess_test
 
 import (
 	"errors"
+	"net/netip"
+	"testing"
+
 	"github.com/google/uuid"
 	"gocms/api/internal/netaccess"
 	"gocms/api/internal/testdb"
-	"net/netip"
-	"testing"
 )
 
 func TestConfirmRefusesNewTrustedProxy(t *testing.T) {
