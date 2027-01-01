@@ -242,6 +242,128 @@ func TestNetworkAccessSettings(t *testing.T) {
 	}
 }
 
+func TestNetworkAccessRefusesAnUntrustedForwardingProxy(t *testing.T) {
+	var store *netaccess.Store
+	app, pool := newApp(t, func(d *httpapi.Deps) {
+		store = netaccess.NewStore(d.Pool, nil)
+		d.NetworkAccessStore = store
+	})
+	personWithPassword(t, pool, "network-proxy@example.test")
+	if _, err := pool.Exec(t.Context(), `UPDATE users SET role = 'administrator' WHERE email = 'network-proxy@example.test'`); err != nil {
+		t.Fatal(err)
+	}
+	cookie := sessionCookie(t, login(t, app, "network-proxy@example.test", sessionPassword))
+	const base = "/api/v1/admin/security/network-access"
+	send := func(method, path, body, header string) (int, []byte) {
+		t.Helper()
+		req := httptest.NewRequest(method, path, strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set(auth.CSRFHeader, "1")
+		req.Header.Set(header, "192.0.2.9")
+		req.AddCookie(cookie)
+		resp, err := app.Test(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = resp.Body.Close() }()
+		out, err := io.ReadAll(resp.Body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return resp.StatusCode, out
+	}
+	for _, header := range []string{"X-Forwarded-For", "Forwarded"} {
+		status, body := send("PUT", base, `{"mode":"watch","networks":[]}`, header)
+		if status != 422 || !strings.Contains(string(body), `"code":"proxy_not_trusted"`) || !strings.Contains(string(body), `"proxy":"0.0.0.0"`) {
+			t.Fatalf("%s write = %d %s, want proxy_not_trusted naming the peer", header, status, body)
+		}
+		status, body = send("GET", base, "", header)
+		if status != 200 || !strings.Contains(string(body), `"proxy":"0.0.0.0"`) {
+			t.Fatalf("%s read = %d %s, want the untrusted peer named", header, status, body)
+		}
+	}
+	if n := countRows(t, pool, `SELECT count(*) FROM network_access`); n != 0 {
+		t.Fatalf("an untrusted proxy wrote a rule")
+	}
+
+	trusted, _ := newAppWithPool(t, pool, func(d *httpapi.Deps) {
+		_, testPeer, _ := net.ParseCIDR("0.0.0.0/32")
+		d.TrustedProxies = []*net.IPNet{testPeer}
+		d.NetworkAccessStore = store
+	})
+	req := httptest.NewRequest("PUT", base, strings.NewReader(`{"mode":"watch","networks":[]}`))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set(auth.CSRFHeader, "1")
+	req.Header.Set("X-Forwarded-For", "192.0.2.9")
+	req.AddCookie(cookie)
+	resp, err := trusted.Test(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, _ := io.ReadAll(resp.Body)
+	_ = resp.Body.Close()
+	if resp.StatusCode != 200 {
+		t.Fatalf("trusted proxy write = %d %s, want 200", resp.StatusCode, body)
+	}
+}
+
+func TestNetworkAccessWritesNeedSecondStepProof(t *testing.T) {
+	var store *netaccess.Store
+	app, pool, authStore := twoStepApp(t, trustEveryProxy, func(d *httpapi.Deps) {
+		store = netaccess.NewStore(d.Pool, nil)
+		d.NetworkAccessStore = store
+	})
+	putTwoStepPolicy(t, app, `{"required_roles":[],"allow_trusted_browsers":true}`)
+	cookie, secret, _ := trustedAdmin(t, app, pool, authStore)
+	const base = "/api/v1/admin/security/network-access"
+	watch := preparedAction{path: base, body: `{"mode":"watch","networks":[]}`}
+	resp, body := sendProtected(t, app, cookie, watch, http.MethodPut)
+	assertSecondStepProblem(t, resp, body)
+	if countRows(t, pool, `SELECT count(*) FROM network_access`) != 0 {
+		t.Fatal("network access changed without the second-step proof")
+	}
+
+	proofSecondStep(t, app, pool, cookie, secret)
+	resp, body = sendProtected(t, app, cookie, watch, http.MethodPut)
+	if resp.StatusCode != 200 {
+		t.Fatalf("watch after proof = %d %s, want 200", resp.StatusCode, body)
+	}
+	var saved struct {
+		Data netaccess.State `json:"data"`
+	}
+	if err := json.Unmarshal([]byte(body), &saved); err != nil {
+		t.Fatal(err)
+	}
+	on := preparedAction{path: base, body: `{"mode":"on","networks":[{"id":"office","name":"Office","range":"192.0.2.0/24","use":"all"}],"version":"` + saved.Data.Version.String() + `"}`, headers: map[string]string{"X-Forwarded-For": "192.0.2.9"}}
+	resp, body = sendProtected(t, app, cookie, on, http.MethodPut)
+	if resp.StatusCode != 200 {
+		t.Fatalf("on after proof = %d %s, want 200", resp.StatusCode, body)
+	}
+	if err := json.Unmarshal([]byte(body), &saved); err != nil {
+		t.Fatal(err)
+	}
+	if saved.Data.ConfirmBy == nil {
+		t.Fatal("turning on stored no confirmation deadline")
+	}
+
+	if _, err := pool.Exec(t.Context(), `UPDATE admin_sessions SET second_step_at = NULL`); err != nil {
+		t.Fatal(err)
+	}
+	confirm := preparedAction{path: base + "/confirm", body: `{"version":"` + saved.Data.Version.String() + `"}`, headers: map[string]string{"X-Forwarded-For": "192.0.2.9"}}
+	resp, body = sendProtected(t, app, cookie, confirm, http.MethodPost)
+	assertSecondStepProblem(t, resp, body)
+	if countRows(t, pool, `SELECT count(*) FROM network_access WHERE confirm_by IS NOT NULL`) != 1 {
+		t.Fatal("confirm ended the wait without the second-step proof")
+	}
+	if _, err := pool.Exec(t.Context(), `UPDATE admin_sessions SET second_step_at = now()`); err != nil {
+		t.Fatal(err)
+	}
+	resp, body = sendProtected(t, app, cookie, confirm, http.MethodPost)
+	if resp.StatusCode != 200 {
+		t.Fatalf("confirm after proof = %d %s, want 200", resp.StatusCode, body)
+	}
+}
+
 func TestNetworkAccessCountsAttemptsAndUse(t *testing.T) {
 	pool := testdb.Open(t)
 	store := netaccess.NewStore(pool, nil)
