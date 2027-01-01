@@ -44,7 +44,7 @@ func registerNetworkAccessRoutes(adm fiber.Router, d Deps) {
 			Source  string `json:"source"`
 			Applied bool   `json:"applied"`
 			Proxy   string `json:"proxy,omitempty"`
-		}{state, address, netaccess.Check(address, false, state.Rule).NetworkID, source, !d.NetworkAccessOff, untrustedNetworkProxy(c, d)})
+		}{state, address, netaccess.Check(address, networkBearerEligible(c), state.Rule).NetworkID, source, !d.NetworkAccessOff, untrustedNetworkProxy(c, d)})
 	}
 	adm.Get(base, manage, refuseScopedToken, available, func(c fiber.Ctx) error {
 		state, err := d.NetworkAccessStore.Read(c.Context())

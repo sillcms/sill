@@ -739,3 +739,28 @@ func TestNetworkAccessAddsNoRequestQuery(t *testing.T) {
 		t.Fatalf("queries on/off = %d/%d, want the same nonzero count", on, off)
 	}
 }
+
+func TestNetworkAccessReadNamesTheBearerNetwork(t *testing.T) {
+	pool := testdb.Open(t)
+	store := netaccess.NewStore(pool, nil)
+	if _, err := store.Save(t.Context(), "watch", []netaccess.NetworkInput{{ID: "automation", Name: "Automation", Range: "192.0.2.0/24", Use: "tokens"}}, uuid.Nil, uuid.Nil, "192.0.2.1", nil); err != nil {
+		t.Fatal(err)
+	}
+	app, _ := newAppWithPool(t, pool, func(d *httpapi.Deps) {
+		_, testPeer, _ := net.ParseCIDR("0.0.0.0/32")
+		d.TrustedProxies = []*net.IPNet{testPeer}
+		d.NetworkAccessStore = store
+	})
+	req := httptest.NewRequest("GET", "/api/v1/admin/security/network-access", nil)
+	req.Header.Set("Authorization", "Bearer "+adminToken)
+	req.Header.Set("X-Forwarded-For", "192.0.2.9")
+	resp, err := app.Test(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if resp.StatusCode != 200 || !strings.Contains(string(body), `"network":"automation"`) {
+		t.Fatalf("read = %d %s, want the bearer network", resp.StatusCode, body)
+	}
+}
