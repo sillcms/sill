@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/google/uuid"
@@ -226,5 +227,27 @@ func TestInstanceIDStaysTheSameAfterSwap(t *testing.T) {
 	}
 	if afterMetricID != beforeMetricID {
 		t.Fatalf("metrics service.instance.id after swap = %q, want the id before it %q", afterMetricID, beforeMetricID)
+	}
+}
+
+func TestStdoutHasNoInstanceID(t *testing.T) {
+	recorder := &otlRecorder{}
+	collector := httptest.NewServer(http.HandlerFunc(recorder.serve))
+	defer collector.Close()
+	var stdout bytes.Buffer
+	shutdown, _ := identitySetup(t, collector.URL, "", &stdout)
+
+	emitIdentitySignals(t)
+	if err := shutdown(context.Background()); err != nil {
+		t.Fatalf("shutdown: %v", err)
+	}
+
+	logID, _ := exportedInstanceIDs(t, recorder)
+	lines := jsonLines(t, &stdout)
+	if len(lines) == 0 {
+		t.Fatal("stdout got no log line")
+	}
+	if strings.Contains(stdout.String(), logID) {
+		t.Fatalf("stdout contains service.instance.id %q: %q", logID, stdout.String())
 	}
 }
