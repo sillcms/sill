@@ -161,9 +161,54 @@ func untrustedNetworkProxy(c fiber.Ctx, d Deps) string {
 	return c.IP()
 }
 
+type networkException struct {
+	method string
+	path   string
+	prefix bool
+	reason string
+}
+
+// networkExceptions is every path left outside the rule, with the reason it
+// must stay reachable. The public paths are outside the covered prefixes
+// already; naming them here keeps a new overlapping route from hiding the choice.
+var networkExceptions = []networkException{
+	{path: "/healthz", reason: "a container runner must still see that the process lives"},
+	{path: "/readyz", reason: "a container runner must still see whether the database is reachable"},
+	{path: "/api/public/v1", prefix: true, reason: "visitors use the public API from every network"},
+	{path: "/api/internal/", prefix: true, reason: "visitor comment forms and the front door's internal calls use them"},
+	{path: "/.well-known/oauth-protected-resource", reason: "OAuth clients must discover the resource metadata before they know a network"},
+	{path: "/.well-known/oauth-authorization-server", reason: "OAuth clients must discover the authorization metadata before they know a network"},
+	{path: "/api/v1/openapi.json", reason: "the public API description carries no account data"},
+	{method: fiber.MethodPost, path: "/api/v1/admin/integrations/email/webhooks/:provider", reason: "mail providers cannot join a private network; their signature proves the report"},
+}
+
+func networkExcepted(method, p string) bool {
+	for _, exception := range networkExceptions {
+		if exception.method != "" && method != exception.method {
+			continue
+		}
+		if exception.prefix {
+			if strings.HasPrefix(p, exception.path) {
+				return true
+			}
+			continue
+		}
+		if strings.Contains(exception.path, "/:") {
+			if fiber.RoutePatternMatch(p, exception.path) {
+				return true
+			}
+			continue
+		}
+		if p == exception.path {
+			return true
+		}
+	}
+	return false
+}
+
 func networkCovered(method, raw string) bool {
 	p := networkPath(raw)
-	if method == fiber.MethodPost && fiber.RoutePatternMatch(p, "/api/v1/admin/integrations/email/webhooks/:provider") {
+	if networkExcepted(method, p) {
 		return false
 	}
 	return p == "/api/v1/admin" || strings.HasPrefix(p, "/api/v1/admin/") || p == "/mcp" || p == "/oauth/authorize" || p == "/oauth/token"
