@@ -107,9 +107,10 @@ func TestNetworkAccessReadBackHasDeadline(t *testing.T) {
 			req.AddCookie(cookie)
 			lock.armed.Store(true)
 			start := time.Now()
-			resp, err := app.Test(req, fiber.TestConfig{Timeout: 15 * time.Second})
+			// Below the database's own ten-second lock timeout, which would hide a missing limit.
+			resp, err := app.Test(req, fiber.TestConfig{Timeout: 8 * time.Second})
 			if err != nil {
-				t.Fatalf("read-back did not return 200 within fifteen seconds: %v", err)
+				t.Fatalf("read-back did not return 200 within eight seconds: %v", err)
 			}
 			defer func() { _ = resp.Body.Close() }()
 			if resp.StatusCode != 200 {
