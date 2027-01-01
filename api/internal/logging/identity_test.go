@@ -143,3 +143,24 @@ func TestASecondSetupGetsAnotherInstanceID(t *testing.T) {
 		t.Fatalf("first and second service.instance.id both = %q", first)
 	}
 }
+
+func TestOperatorInstanceIDWinsForLogsAndMetrics(t *testing.T) {
+	recorder := &otlRecorder{}
+	collector := httptest.NewServer(http.HandlerFunc(recorder.serve))
+	defer collector.Close()
+	var stdout bytes.Buffer
+	shutdown := identitySetup(t, collector.URL, "service.instance.id=web-1,deployment.environment=production", &stdout)
+
+	emitIdentitySignals(t)
+	if err := shutdown(context.Background()); err != nil {
+		t.Fatalf("shutdown: %v", err)
+	}
+
+	logID, metricID := exportedInstanceIDs(t, recorder)
+	if logID != "web-1" {
+		t.Fatalf("logs service.instance.id = %q, want web-1", logID)
+	}
+	if metricID != "web-1" {
+		t.Fatalf("metrics service.instance.id = %q, want web-1", metricID)
+	}
+}
