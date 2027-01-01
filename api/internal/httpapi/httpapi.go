@@ -37,6 +37,7 @@ import (
 	"gocms/api/internal/menus"
 	"gocms/api/internal/metrics"
 	"gocms/api/internal/model"
+	"gocms/api/internal/netaccess"
 	"gocms/api/internal/notifications"
 	"gocms/api/internal/previews"
 	"gocms/api/internal/redirects"
@@ -49,16 +50,18 @@ import (
 )
 
 type Deps struct {
-	Metrics     *metrics.Instruments
-	Pool        *pgxpool.Pool
-	Store       *content.Store
-	Comments    *comments.Store
-	Releases    *releases.Store
-	Redirects   *redirects.Store
-	Auth        *auth.Store
-	Deploys     *deploy.Notifier
-	DeployHooks *deploy.HookStore
-	SiteURL     string
+	NetworkAccess    *netaccess.Follower
+	NetworkAccessOff bool
+	Metrics          *metrics.Instruments
+	Pool             *pgxpool.Pool
+	Store            *content.Store
+	Comments         *comments.Store
+	Releases         *releases.Store
+	Redirects        *redirects.Store
+	Auth             *auth.Store
+	Deploys          *deploy.Notifier
+	DeployHooks      *deploy.HookStore
+	SiteURL          string
 	// RenderOrigin is the renderer's internal address (RENDER_ORIGIN_URL),
 	// where the admin's section styles are read.
 	RenderOrigin string
@@ -242,6 +245,7 @@ func New(d Deps) *fiber.App {
 	if d.LogRequests {
 		app.Use(logging.RequestLogger())
 	}
+	app.Use(networkAccess(d))
 
 	app.Get("/healthz", func(c fiber.Ctx) error { return c.SendString("ok") })
 	var readyCheck health.Check

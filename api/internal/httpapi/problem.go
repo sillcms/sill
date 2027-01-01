@@ -17,6 +17,7 @@ import (
 )
 
 type problemDetails struct {
+	Address   string              `json:"address,omitempty"`
 	Type      string              `json:"type"`
 	Title     string              `json:"title"`
 	Status    int                 `json:"status"`
@@ -47,6 +48,7 @@ type problemFieldError struct {
 }
 
 type errorMapping struct {
+	address  string
 	status   int
 	detail   string
 	code     string
@@ -85,6 +87,7 @@ func errorHandler(c fiber.Ctx, err error) error {
 		slog.ErrorContext(c.Context(), "request failed", "event", "request.failed", "method", c.Method(), "path", c.Path(), "request_id", requestID, "err", err)
 	}
 	problem := problemDetails{
+		Address:   mapping.address,
 		Type:      "about:blank",
 		Title:     http.StatusText(mapping.status),
 		Status:    mapping.status,
@@ -106,6 +109,9 @@ func errorHandler(c fiber.Ctx, err error) error {
 }
 
 func mapError(err error) errorMapping {
+	if refusal, ok := errors.AsType[networkRefusal](err); ok {
+		return errorMapping{status: fiber.StatusForbidden, detail: "network not allowed", code: "network_not_allowed", address: refusal.address}
+	}
 	mapping := errorMapping{
 		status:   fiber.StatusInternalServerError,
 		detail:   "internal error",
