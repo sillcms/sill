@@ -15,7 +15,7 @@ import (
 	"google.golang.org/protobuf/proto"
 )
 
-func identitySetup(t *testing.T, endpoint, resourceAttributes string, stdout *bytes.Buffer) func(context.Context) error {
+func identitySetup(t *testing.T, endpoint, resourceAttributes string, stdout *bytes.Buffer) (func(context.Context) error, *Monitor) {
 	t.Helper()
 	t.Setenv("LOG_FORMAT", "json")
 	t.Setenv("LOG_LEVEL", "")
@@ -27,11 +27,11 @@ func identitySetup(t *testing.T, endpoint, resourceAttributes string, stdout *by
 	t.Setenv("OTEL_EXPORTER_OTLP_COMPRESSION", "")
 	t.Setenv("OTEL_EXPORTER_OTLP_LOGS_COMPRESSION", "")
 	t.Setenv("OTEL_EXPORTER_OTLP_METRICS_COMPRESSION", "")
-	shutdown, _, err := setup(Config{}, stdout)
+	shutdown, monitor, err := setup(Config{}, stdout)
 	if err != nil {
 		t.Fatalf("setup: %v", err)
 	}
-	return shutdown
+	return shutdown, monitor
 }
 
 func emitIdentitySignals(t *testing.T) {
@@ -100,7 +100,7 @@ func TestExportedSignalsCarryTheSameInstanceID(t *testing.T) {
 	collector := httptest.NewServer(http.HandlerFunc(recorder.serve))
 	defer collector.Close()
 	var stdout bytes.Buffer
-	shutdown := identitySetup(t, collector.URL, "", &stdout)
+	shutdown, _ := identitySetup(t, collector.URL, "", &stdout)
 
 	emitIdentitySignals(t)
 	if err := shutdown(context.Background()); err != nil {
@@ -122,7 +122,7 @@ func instanceIDFromOneSetup(t *testing.T, resourceAttributes string) string {
 	collector := httptest.NewServer(http.HandlerFunc(recorder.serve))
 	defer collector.Close()
 	var stdout bytes.Buffer
-	shutdown := identitySetup(t, collector.URL, resourceAttributes, &stdout)
+	shutdown, _ := identitySetup(t, collector.URL, resourceAttributes, &stdout)
 
 	emitIdentitySignals(t)
 	if err := shutdown(context.Background()); err != nil {
@@ -149,7 +149,7 @@ func TestOperatorInstanceIDWinsForLogsAndMetrics(t *testing.T) {
 	collector := httptest.NewServer(http.HandlerFunc(recorder.serve))
 	defer collector.Close()
 	var stdout bytes.Buffer
-	shutdown := identitySetup(t, collector.URL, "service.instance.id=web-1,deployment.environment=production", &stdout)
+	shutdown, _ := identitySetup(t, collector.URL, "service.instance.id=web-1,deployment.environment=production", &stdout)
 
 	emitIdentitySignals(t)
 	if err := shutdown(context.Background()); err != nil {
@@ -179,5 +179,52 @@ func TestUnreadableResourceAttributesFallBackToARandomInstanceID(t *testing.T) {
 				t.Fatalf("service.instance.id = %q, want a random UUID: %v", id, err)
 			}
 		})
+	}
+}
+
+func flushIdentityExports(t *testing.T, monitor *Monitor) {
+	t.Helper()
+	if err := monitor.logState.Load().provider.ForceFlush(context.Background()); err != nil {
+		t.Fatalf("flush logs: %v", err)
+	}
+	provider, ok := MeterProvider().(interface{ ForceFlush(context.Context) error })
+	if !ok {
+		t.Fatalf("meter provider %T cannot flush", MeterProvider())
+	}
+	if err := provider.ForceFlush(context.Background()); err != nil {
+		t.Fatalf("flush metrics: %v", err)
+	}
+}
+
+func TestInstanceIDStaysTheSameAfterSwap(t *testing.T) {
+	before := &otlRecorder{}
+	beforeCollector := httptest.NewServer(http.HandlerFunc(before.serve))
+	defer beforeCollector.Close()
+	var stdout bytes.Buffer
+	shutdown, monitor := identitySetup(t, beforeCollector.URL, "", &stdout)
+	defer func() { _ = shutdown(context.Background()) }()
+
+	emitIdentitySignals(t)
+	flushIdentityExports(t, monitor)
+	beforeLogID, beforeMetricID := exportedInstanceIDs(t, before)
+
+	after := &otlRecorder{}
+	afterCollector := httptest.NewServer(http.HandlerFunc(after.serve))
+	defer afterCollector.Close()
+	if err := monitor.Swap(context.Background(), &ExporterConfig{
+		Address: afterCollector.URL, HeaderName: "x-api-key", Key: Secret("identity-key"),
+		Logs: true, Metrics: true, Transport: afterCollector.Client().Transport,
+	}); err != nil {
+		t.Fatalf("swap on: %v", err)
+	}
+	emitIdentitySignals(t)
+	flushIdentityExports(t, monitor)
+
+	afterLogID, afterMetricID := exportedInstanceIDs(t, after)
+	if afterLogID != beforeLogID {
+		t.Fatalf("logs service.instance.id after swap = %q, want the id before it %q", afterLogID, beforeLogID)
+	}
+	if afterMetricID != beforeMetricID {
+		t.Fatalf("metrics service.instance.id after swap = %q, want the id before it %q", afterMetricID, beforeMetricID)
 	}
 }
