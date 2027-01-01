@@ -126,6 +126,84 @@ func TestLoadReadsNetworkAccessEnvironment(t *testing.T) {
 	}
 }
 
+func TestLoadReadsNetworkAccessConfiguration(t *testing.T) {
+	t.Setenv("DATABASE_URL", "postgres://example")
+	document := "version: 1\nmode: watch\nnetworks:\n  - name: Office\n    range: 203.0.113.1/28\n"
+	dir := t.TempDir()
+	file := filepath.Join(dir, "network-access.yaml")
+	if err := os.WriteFile(file, []byte(document), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	check := func(t *testing.T, cfg Config, source string) {
+		t.Helper()
+		if cfg.AdminNetworkAccessRule == nil {
+			t.Fatal("no configured network access rule")
+		}
+		rule := *cfg.AdminNetworkAccessRule
+		if cfg.AdminNetworkAccessSource != source || rule.Mode != "watch" || len(rule.Networks) != 1 {
+			t.Fatalf("source %q rule %+v, want %s watch with one network", cfg.AdminNetworkAccessSource, rule, source)
+		}
+		network := rule.Networks[0]
+		if network.ID != "203.0.113.0/28/all" || network.Name != "Office" || network.Range.String() != "203.0.113.0/28" || network.Use != "all" {
+			t.Fatalf("network = %+v, want the normalized configured network", network)
+		}
+	}
+	t.Run("file", func(t *testing.T) {
+		t.Setenv("ADMIN_NETWORK_ACCESS_FILE", file)
+		t.Setenv("ADMIN_NETWORK_ACCESS", "")
+		cfg, err := Load()
+		if err != nil {
+			t.Fatalf("Load: %v", err)
+		}
+		check(t, cfg, "ADMIN_NETWORK_ACCESS_FILE")
+	})
+	t.Run("text", func(t *testing.T) {
+		t.Setenv("ADMIN_NETWORK_ACCESS_FILE", "")
+		t.Setenv("ADMIN_NETWORK_ACCESS", document)
+		cfg, err := Load()
+		if err != nil {
+			t.Fatalf("Load: %v", err)
+		}
+		check(t, cfg, "ADMIN_NETWORK_ACCESS")
+	})
+	t.Run("both", func(t *testing.T) {
+		t.Setenv("ADMIN_NETWORK_ACCESS_FILE", file)
+		t.Setenv("ADMIN_NETWORK_ACCESS", document)
+		if _, err := Load(); err == nil || !strings.Contains(err.Error(), "ADMIN_NETWORK_ACCESS_FILE") || !strings.Contains(err.Error(), "ADMIN_NETWORK_ACCESS") {
+			t.Fatalf("Load both error = %v, want both variables named", err)
+		}
+	})
+	t.Run("off does not read the file", func(t *testing.T) {
+		broken := filepath.Join(dir, "broken.yaml")
+		if err := os.WriteFile(broken, []byte("version: 2\nmode: on\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		t.Setenv("ADMIN_NETWORK_ACCESS_FILE", broken)
+		t.Setenv("ADMIN_NETWORK_ACCESS", "off")
+		cfg, err := Load()
+		if err != nil {
+			t.Fatalf("Load off: %v", err)
+		}
+		if !cfg.AdminNetworkAccessOff || cfg.AdminNetworkAccessRule != nil {
+			t.Fatalf("off = %v rule %+v, want off without a configured rule", cfg.AdminNetworkAccessOff, cfg.AdminNetworkAccessRule)
+		}
+	})
+	t.Run("missing file", func(t *testing.T) {
+		t.Setenv("ADMIN_NETWORK_ACCESS_FILE", filepath.Join(dir, "missing.yaml"))
+		t.Setenv("ADMIN_NETWORK_ACCESS", "")
+		if _, err := Load(); err == nil || !strings.Contains(err.Error(), "ADMIN_NETWORK_ACCESS_FILE") {
+			t.Fatalf("Load missing file error = %v, want the variable named", err)
+		}
+	})
+	t.Run("broken text names the line", func(t *testing.T) {
+		t.Setenv("ADMIN_NETWORK_ACCESS_FILE", "")
+		t.Setenv("ADMIN_NETWORK_ACCESS", "version: 2\nmode: on\n")
+		if _, err := Load(); err == nil || !strings.Contains(err.Error(), "line 1: version must be 1") {
+			t.Fatalf("Load broken text error = %v, want the parser's line", err)
+		}
+	})
+}
+
 func TestLoadReadsRequestRateLimits(t *testing.T) {
 	t.Setenv("DATABASE_URL", "postgres://example")
 	for _, name := range []string{"PUBLIC_SEARCH_RATE", "ADMIN_SEARCH_RATE", "ENTRY_SAVE_RATE"} {
