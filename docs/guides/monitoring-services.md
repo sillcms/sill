@@ -1,6 +1,6 @@
-# Send logs and metrics to a monitoring service
+# Observability tools
 
-Sill sends its logs and metrics by OpenTelemetry (OTLP over HTTP). Some services take them directly from Sill. For the others you run an OpenTelemetry Collector, a small program that receives the data from Sill and passes it on in the service's own format.
+Send logs and metrics to the service you already use. Sill sends its logs and metrics by OpenTelemetry (OTLP over HTTP). Some services take them directly from Sill. For the others you run an OpenTelemetry Collector, a small program that receives the data from Sill and passes it on in the service's own format.
 
 | Service | Logs | Metrics |
 | --- | --- | --- |
@@ -9,6 +9,7 @@ Sill sends its logs and metrics by OpenTelemetry (OTLP over HTTP). Some services
 | [Datadog](#datadog) | directly or through a collector | only through a collector |
 | [Splunk Cloud and Splunk Enterprise](#splunk) | through a collector | through a collector |
 | [Splunk Observability Cloud](#splunk) | not covered here | through a collector |
+| [Better Stack](#better-stack) | directly | directly, unless it refuses cumulative metrics |
 | [Any other service](#any-other-service) | directly if it takes OTLP over HTTP with one key header | the same, if it takes cumulative metrics |
 
 These steps come from each service's own documentation, and Sill's side is tested with local receivers. Version 0.167.0 of the collector accepts all four collector files below, and each passed a running Sill server's recorded data to a local stand-in for the service in its own format. **None of the services has been tried with a real account yet.**
@@ -80,6 +81,18 @@ Splunk Cloud and Splunk Enterprise receive data through their HTTP Event Collect
 Search the logs for `index=sill_logs "Test log from Sill"`.
 
 Splunk Observability Cloud receives metrics through the collector's `signalfx` exporter, with the access token and realm of your organization.
+
+## Better Stack
+
+In Better Stack, add a source of the type **OpenTelemetry**. Its page shows an ingesting host and a source token.
+
+| In Sill | From Better Stack |
+| --- | --- |
+| Address | `https://` and the ingesting host |
+| Header | `Authorization` |
+| Key | `Bearer`, one space and the source token |
+
+Better Stack's page doesn't say whether it accepts cumulative metrics, the only kind Sill sends. If the metrics look wrong there, switch **Metrics** off and keep the logs. Search the logs for `Test log from Sill`. Source: [Better Stack OpenTelemetry](https://betterstack.com/docs/logs/open-telemetry/).
 
 ## Any other service
 
@@ -229,13 +242,18 @@ Two files show and watch the metrics once they reach a Prometheus or a service t
 | `SillPublishFailed` | A publish run failed in the last 15 minutes |
 | `SillDeployHookFailed` | A deploy hook failed after all its retries in the last 15 minutes |
 | `SillJobsPileUp` | More than 100 jobs wait for 10 minutes |
-| `SillJobDiscarded` | A job was given up after its last try in the last 15 minutes |
+| `SillJobDiscarded` | A job was given up after its last try in the last 15 minutes. Jobs that the queue gives up without running them, such as after a crash during the last try, show only in `cms.jobs.count` |
 | `SillMailNotDelivered` | More than about 3 mails were refused or failed in 30 minutes |
 | `SillDatabasePoolNearlyUsedUp` | A server uses more than 90 % of its database connections for 5 minutes |
 
 The limits are starting points: change them to fit your site. Prometheus estimates an increase from the values it has, so a limit on a small number is not exact, above all when metrics arrive less often than every minute. No metric shows that the front door has lost its connection for clearing pages, so search the logs for that one. In Grafana with Loki: `{service_name="go-cms"} | event="cache.purge_listener_stopped"`.
 
-Both files were tried with a running Sill, Prometheus 3.17.0 and Grafana 13.4.1 on one computer. The import into Grafana Cloud and the log search haven't been tried. To send metrics to your own Prometheus 3, start it with `--web.enable-otlp-receiver` and set `OTEL_EXPORTER_OTLP_METRICS_ENDPOINT` to its address followed by `/api/v1/otlp/v1/metrics`. That address accepts metrics from anyone who reaches it, so keep it on a private network.
+Both files were tried with a running Sill, Prometheus 3.17.0 and Grafana 13.4.1 on one computer. The import into Grafana Cloud and the log search haven't been tried. To send metrics to your own Prometheus 3, start it with `--web.enable-otlp-receiver` and set `OTEL_EXPORTER_OTLP_METRICS_ENDPOINT` to its address followed by `/api/v1/otlp/v1/metrics`. Before you do:
+
+- **Keep the whole Prometheus port private.** Prometheus listens on every network interface without a password, so whoever reaches the port can read all metrics and write false ones. Limit it with `--web.listen-address`, or set a password and TLS with `--web.config.file`.
+- **Keep another service's key to itself.** A key in `OTEL_EXPORTER_OTLP_HEADERS` goes to every address you set, Prometheus included. Put the key of a log service in `OTEL_EXPORTER_OTLP_LOGS_HEADERS`.
+- **A service connected in the admin stops receiving** logs and metrics as soon as the environment sets one of the endpoint variables.
+- **Several servers** that send to one Prometheus each need their own name, such as `OTEL_RESOURCE_ATTRIBUTES=service.instance.id=web-1`. Without it their numbers overwrite each other.
 
 ## When nothing arrives
 

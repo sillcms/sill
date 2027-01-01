@@ -76,7 +76,9 @@ endpoint. Use `OTEL_EXPORTER_OTLP_LOGS_ENDPOINT` or
 `OTEL_EXPORTER_OTLP_METRICS_ENDPOINT` to send only one signal or to split the
 two. The environment exporters read the standard `OTEL_EXPORTER_OTLP_*`
 variables themselves, so vendor tokens for them go in
-`OTEL_EXPORTER_OTLP_HEADERS`. The OTel resource carries `service.name` and
+`OTEL_EXPORTER_OTLP_HEADERS`. Those headers go to the log address and the
+metrics address: when the two are different services, use
+`OTEL_EXPORTER_OTLP_LOGS_HEADERS` and `OTEL_EXPORTER_OTLP_METRICS_HEADERS`. The OTel resource carries `service.name` and
 `service.version`. For the environment's connection, exports are compressed
 with gzip by default. `OTEL_EXPORTER_OTLP_COMPRESSION=none` turns compression
 off; `OTEL_EXPORTER_OTLP_LOGS_COMPRESSION` and
@@ -194,7 +196,7 @@ A query with a high mean is slow by itself; one with many calls and a low mean i
 
 ## Recipes
 
-### Monitoring services
+### Observability tools
 
 [Send logs and metrics to a monitoring service](monitoring-services.md) has the steps for Grafana Cloud, groundcover, Datadog, Splunk and an OpenTelemetry Collector.
 
