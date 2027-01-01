@@ -7,9 +7,11 @@ import (
 	"fmt"
 	"gocms/api/internal/email"
 	"gocms/api/internal/logging"
+	"gocms/api/internal/netaccess"
 	"io/fs"
 	"net"
 	"net/mail"
+	"net/netip"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -29,65 +31,67 @@ type DeployHook struct {
 }
 
 type Config struct {
-	AdminNetworkAccessOff  bool
-	DatabaseURL            logging.Secret
-	ListenAddr             string
-	SiteListenAddr         string
-	RenderOriginURL        string
-	DeployHookURL          logging.Secret
-	DeployHooks            []DeployHook
-	DeployHookSecret       logging.Secret
-	DeployDebounce         time.Duration
-	CMSSigningKey          logging.Secret
-	SessionEncryptionKey   logging.Secret
-	TOTPEncryptionKey      logging.Secret
-	TOTPIssuer             string
-	TwoFactorEnabled       bool
-	PasskeysEnabled        bool
-	WebAuthnRPID           string
-	WebAuthnOrigins        []string
-	PageCache              string
-	PageCacheMaxMB         int
-	PageCacheTTL           time.Duration // zero when PAGE_CACHE_TTL is not set
-	PageCacheRedisURL      logging.Secret
-	Publishers             []string
-	CDNPurgeURL            logging.Secret
-	CDNPurgeMethod         string
-	CDNPurgeAuthHeader     string
-	CDNPurgeAuth           logging.Secret
-	CDNPurgeField          string
-	CDNTagHeader           string
-	CDNPurgeMode           string
-	CDNPurgeBatch          int
-	CDNPurgeMaxURLs        int
-	CDNPurgeAllURL         logging.Secret
-	CDNPurgeAllBody        string
-	CloudflareAccountID    string
-	CloudflareAPIToken     logging.Secret
-	CloudflarePagesProject string
-	CloudflarePagesBranch  string
-	AnalyticsAPIKey        logging.Secret
-	AnalyticsAPIURL        string
-	MediaDriver            string
-	MediaDir               string
-	MediaMaxMB             int
-	BackupDir              string
-	BackupInterval         time.Duration
-	BackupRetention        time.Duration
-	ExportDir              string
-	LogArchiveDir          string
-	LogArchiveDays         int
-	LogRequests            bool
-	WebhookAllowPrivate    bool
-	MonitoringAllowPrivate bool
-	MediaS3Endpoint        string
-	MediaS3Region          string
-	MediaS3Bucket          string
-	MediaS3Prefix          string
-	MediaS3AccessKeyID     string
-	MediaS3SecretAccessKey logging.Secret
-	MediaS3PathStyle       bool
-	MediaPublicURL         string
+	AdminNetworkAccessOff    bool
+	AdminNetworkAccessRule   *netaccess.Rule
+	AdminNetworkAccessSource string
+	DatabaseURL              logging.Secret
+	ListenAddr               string
+	SiteListenAddr           string
+	RenderOriginURL          string
+	DeployHookURL            logging.Secret
+	DeployHooks              []DeployHook
+	DeployHookSecret         logging.Secret
+	DeployDebounce           time.Duration
+	CMSSigningKey            logging.Secret
+	SessionEncryptionKey     logging.Secret
+	TOTPEncryptionKey        logging.Secret
+	TOTPIssuer               string
+	TwoFactorEnabled         bool
+	PasskeysEnabled          bool
+	WebAuthnRPID             string
+	WebAuthnOrigins          []string
+	PageCache                string
+	PageCacheMaxMB           int
+	PageCacheTTL             time.Duration // zero when PAGE_CACHE_TTL is not set
+	PageCacheRedisURL        logging.Secret
+	Publishers               []string
+	CDNPurgeURL              logging.Secret
+	CDNPurgeMethod           string
+	CDNPurgeAuthHeader       string
+	CDNPurgeAuth             logging.Secret
+	CDNPurgeField            string
+	CDNTagHeader             string
+	CDNPurgeMode             string
+	CDNPurgeBatch            int
+	CDNPurgeMaxURLs          int
+	CDNPurgeAllURL           logging.Secret
+	CDNPurgeAllBody          string
+	CloudflareAccountID      string
+	CloudflareAPIToken       logging.Secret
+	CloudflarePagesProject   string
+	CloudflarePagesBranch    string
+	AnalyticsAPIKey          logging.Secret
+	AnalyticsAPIURL          string
+	MediaDriver              string
+	MediaDir                 string
+	MediaMaxMB               int
+	BackupDir                string
+	BackupInterval           time.Duration
+	BackupRetention          time.Duration
+	ExportDir                string
+	LogArchiveDir            string
+	LogArchiveDays           int
+	LogRequests              bool
+	WebhookAllowPrivate      bool
+	MonitoringAllowPrivate   bool
+	MediaS3Endpoint          string
+	MediaS3Region            string
+	MediaS3Bucket            string
+	MediaS3Prefix            string
+	MediaS3AccessKeyID       string
+	MediaS3SecretAccessKey   logging.Secret
+	MediaS3PathStyle         bool
+	MediaPublicURL           string
 
 	SiteRenderMode     string
 	StaticOutputDir    string
@@ -173,8 +177,9 @@ func LoadPasskeyConfig() (enabled bool, rpID string, origins []string, err error
 
 func Load() (Config, error) {
 	networkAccess := os.Getenv("ADMIN_NETWORK_ACCESS")
-	if networkAccess != "" && networkAccess != "off" {
-		return Config{}, fmt.Errorf("ADMIN_NETWORK_ACCESS must be empty or off")
+	networkAccessFile := os.Getenv("ADMIN_NETWORK_ACCESS_FILE")
+	if networkAccess != "off" && networkAccess != "" && networkAccessFile != "" {
+		return Config{}, errors.New("ADMIN_NETWORK_ACCESS and ADMIN_NETWORK_ACCESS_FILE must not both be set")
 	}
 	c := Config{
 		AdminNetworkAccessOff:  networkAccess == "off",
@@ -441,6 +446,37 @@ func Load() (Config, error) {
 				return c, fmt.Errorf("TRUSTED_PROXIES entry %q must be a CIDR", proxy)
 			}
 			c.TrustedProxies = append(c.TrustedProxies, proxy)
+		}
+	}
+	if !c.AdminNetworkAccessOff {
+		var document []byte
+		source := ""
+		if networkAccessFile != "" {
+			var err error
+			document, err = os.ReadFile(networkAccessFile)
+			if err != nil {
+				return c, fmt.Errorf("ADMIN_NETWORK_ACCESS_FILE: %w", err)
+			}
+			source = "ADMIN_NETWORK_ACCESS_FILE"
+		} else if networkAccess != "" {
+			document = []byte(networkAccess)
+			source = "ADMIN_NETWORK_ACCESS"
+		}
+		if source != "" {
+			trusted := make([]netip.Prefix, 0, len(c.TrustedProxies))
+			for _, proxy := range c.TrustedProxies {
+				prefix, err := netip.ParsePrefix(proxy)
+				if err != nil {
+					return c, fmt.Errorf("TRUSTED_PROXIES entry %q must be a CIDR", proxy)
+				}
+				trusted = append(trusted, prefix)
+			}
+			rule, err := netaccess.ParseRule(document, trusted)
+			if err != nil {
+				return c, fmt.Errorf("%s: %w", source, err)
+			}
+			c.AdminNetworkAccessRule = &rule
+			c.AdminNetworkAccessSource = source
 		}
 	}
 	if v := os.Getenv("MEDIA_S3_PATH_STYLE"); v != "" {
