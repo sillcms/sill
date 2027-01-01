@@ -374,7 +374,7 @@ func main() {
 	})
 
 	networkAccessStore := netaccess.NewStore(pool, nil)
-	networkAccess := newNetworkAccessFollower(networkAccessStore, cfg)
+	networkAccess := newNetworkAccessFollower(ctx, networkAccessStore, cfg)
 	go func() {
 		if err := networkAccess.Run(ctx); err != nil && ctx.Err() == nil {
 			slog.Error("network access follower stopped", "event", "netaccess.follower_stopped", "err", err)
@@ -724,9 +724,15 @@ func main() {
 	}
 }
 
-func newNetworkAccessFollower(store *netaccess.Store, cfg config.Config) *netaccess.Follower {
+func newNetworkAccessFollower(ctx context.Context, store *netaccess.Store, cfg config.Config) *netaccess.Follower {
 	if cfg.AdminNetworkAccessRule == nil {
-		return netaccess.NewFollower(store, nil)
+		follower := netaccess.NewFollower(store, nil)
+		readCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+		defer cancel()
+		if err := follower.Refresh(readCtx); err != nil {
+			slog.WarnContext(ctx, "initial network access read failed", "event", "netaccess.initial_read_failed", "err", err)
+		}
+		return follower
 	}
 	rule := *cfg.AdminNetworkAccessRule
 	slog.Info("network access rule loaded", "event", "netaccess.configuration_loaded", "source", cfg.AdminNetworkAccessSource, "mode", rule.Mode, "networks", len(rule.Networks))

@@ -11,6 +11,8 @@ import (
 )
 
 type Follower struct {
+	attempted  atomic.Bool
+	after      func(time.Duration) <-chan time.Time
 	pollEvery  time.Duration
 	configured *Rule
 	store      *Store
@@ -25,7 +27,7 @@ func NewFollower(store *Store, now func() time.Time) *Follower {
 	if now == nil {
 		now = time.Now
 	}
-	return &Follower{pollEvery: 30 * time.Second, store: store, now: now, reading: make(chan struct{}, 1)}
+	return &Follower{after: time.After, pollEvery: 30 * time.Second, store: store, now: now, reading: make(chan struct{}, 1)}
 }
 
 // NewConfiguredFollower follows a rule fixed in the server's configuration. It
@@ -59,6 +61,7 @@ func (f *Follower) Current() (Rule, bool) {
 }
 
 func (f *Follower) Refresh(ctx context.Context) error {
+	f.attempted.Store(true)
 	if f.configured != nil {
 		return nil
 	}
@@ -93,14 +96,28 @@ func (f *Follower) Run(ctx context.Context) error {
 		return ctx.Err()
 	}
 	warned := false
+	retry := time.Second
+	if f.attempted.Load() && f.state.Load() == nil {
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-f.after(retry):
+		}
+		retry *= 2
+	}
 	for {
 		if err := f.listen(ctx, &warned); ctx.Err() != nil {
 			return err
 		}
+		delay := f.pollEvery
+		if f.state.Load() == nil {
+			delay = retry
+			retry = min(2*retry, 30*time.Second)
+		}
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
-		case <-time.After(f.pollEvery):
+		case <-f.after(delay):
 		}
 	}
 }
@@ -138,7 +155,7 @@ func (f *Follower) listen(ctx context.Context, warned *bool) error {
 			select {
 			case <-ctx.Done():
 				return ctx.Err()
-			case <-time.After(f.pollEvery):
+			case <-f.after(f.pollEvery):
 			}
 			continue
 		}
