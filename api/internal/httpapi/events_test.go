@@ -16,6 +16,7 @@ import (
 	"gocms/api/internal/adminevents"
 	"gocms/api/internal/auth"
 	"gocms/api/internal/httpapi"
+	"gocms/api/internal/netaccess"
 	"gocms/api/internal/testdb"
 )
 
@@ -416,4 +417,43 @@ func TestEventStreamOriginFallback(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestEventStreamClosesWhenNetworkNoLongerAllowed(t *testing.T) {
+	pool := testdb.Open(t)
+	store := netaccess.NewStore(pool, nil)
+	saved, err := store.Save(t.Context(), "on", []netaccess.NetworkInput{{ID: "loopback", Name: "Loopback", Range: "127.0.0.1/32", Use: "all"}}, uuid.Nil, uuid.Nil, "127.0.0.1", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	follower := netaccess.NewFollower(store, nil)
+	if err := follower.Refresh(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	app, _ := newAppWithPool(t, pool, func(d *httpapi.Deps) {
+		d.NetworkAccess = follower
+		d.EventHeartbeat = 30 * time.Millisecond
+	})
+	base := eventServer(t, app)
+	_, msgs := openEvents(t, base, eventHeader("Authorization", "Bearer "+adminToken))
+	nextSSE(t, msgs) // retry
+	nextSSE(t, msgs) // connected
+
+	if _, err := store.Save(t.Context(), "on", []netaccess.NetworkInput{{ID: "office", Name: "Office", Range: "192.0.2.0/24", Use: "all"}}, saved.Version, uuid.Nil, "192.0.2.1", nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := follower.Refresh(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		select {
+		case _, ok := <-msgs:
+			if !ok {
+				return
+			}
+		case <-deadlineAfter(deadline):
+		}
+	}
+	t.Fatal("stream stayed open after its address left the allowed networks")
 }
