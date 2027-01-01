@@ -45,12 +45,13 @@ function fakeApi(start: NetworkAccess, attempts: NetworkAccessAttempt[] = []) {
   const state: { current: NetworkAccess; attempts: NetworkAccessAttempt[]; refusal?: Refusal | undefined; check: typeof check } = { current: start, attempts, check };
   const sent: Sent[] = [];
   // While set, a read takes the rule as it is now and answers only later.
-  const reads: { hold?: Promise<void> | undefined; held: number } = { held: 0 };
+  const reads: { hold?: Promise<void> | undefined; held: number; fail?: boolean } = { held: 0 };
   let version = 1;
   const fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = new URL(String(input), 'http://localhost');
     const path = url.pathname.replace('/api/v1/admin/security/network-access', '');
     if (path === url.pathname) return Response.json({ detail: 'not found' }, { status: 404 });
+    if (reads.fail && init?.method !== 'PUT') return Response.json({ detail: 'too many requests' }, { status: 429 });
     if (path === '/blocked') return Response.json({ data: state.attempts });
     if (!init?.method || init.method === 'GET') {
       const answer = Response.json({ data: state.current });
@@ -244,6 +245,34 @@ test('the lock-out dialog offers the address the server refused, not the one fro
   await shows('This would lock you out');
   expect(open().textContent).toContain('198.18.5.20');
   expect(open().textContent).not.toContain('203.0.113.7');
+});
+
+test('without the present address the lock-out dialog offers none, and saving again tries once more', async () => {
+  const { state, sent, reads } = fakeApi(withNetworks({ address: '203.0.113.7' }));
+  await mount();
+  state.current = { ...state.current, address: '198.18.5.20', network: '' };
+  state.refusal = { status: 422, body: { detail: 'your address must belong to an all network', code: 'would_lock_out' } };
+  reads.fail = true;
+  await choose('Only from allowed networks');
+  await press('Save');
+  await until(() => card().querySelector('[role="alert"]')?.textContent?.includes('This would lock you out') ?? false, 'the message');
+  expect(dialog()).toBeNull();
+  reads.fail = false;
+  await press('Save');
+  await until(() => dialog()?.textContent?.includes('198.18.5.20') ?? false, 'the dialog');
+  expect(sent.length).toBe(2);
+});
+
+test('a failed refresh of the blocked list says so', async () => {
+  const { reads } = fakeApi(withNetworks({ mode: 'on' }));
+  await mount();
+  await shows('Nobody so far.');
+  reads.fail = true;
+  await press('Refresh');
+  await shows('Could not refresh the list.');
+  reads.fail = false;
+  await press('Refresh');
+  await until(() => !text().includes('Could not refresh the list.'), 'the message to go');
 });
 
 test('an answer from before a change does not bring the old rule back', async () => {

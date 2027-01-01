@@ -19,6 +19,7 @@ import {
   type NetworkAccessCheck,
   type NetworkAccessInput,
   networkAccessKeys,
+  networkAccessQuery,
   type NetworkAccessNetwork,
   networkAttemptsQuery,
   type NetworkMode,
@@ -76,8 +77,18 @@ export function NetworkAccessCard({ access }: { access: NetworkAccess }) {
     const code = refusalCode(error);
     if (code === 'would_lock_out') {
       setAdding(undefined);
-      // The refused address may be newer than the one on the page.
-      void queryClient.invalidateQueries({ queryKey: networkAccessKeys.rule() }).finally(() => setLockOut(true));
+      // The refused address may be newer than the one on the page, and the
+      // dialog offers to add it: without the present one it stays closed.
+      const present = async () => {
+        await queryClient.cancelQueries({ queryKey: networkAccessKeys.rule() });
+        await queryClient.fetchQuery({ ...networkAccessQuery, staleTime: 0, retry: false });
+      };
+      void present().then(
+        () => setLockOut(true),
+        (failure: unknown) => {
+          if (!shownElsewhere(failure)) setProblem('This would lock you out, so nothing was changed. Your present address could not be read. Save again to retry.');
+        },
+      );
       return true;
     }
     const conflict = error instanceof ApiError && error.status === 409;
@@ -434,7 +445,7 @@ function outcome(mode: NetworkMode, { count, blocked_count }: NetworkAccessAttem
 function Attempts({ mode }: { mode: NetworkMode }) {
   // Not refreshed on a timer: a read of this list counts as activity, and the
   // page would keep an unattended session signed in.
-  const { data, isPending, isFetching, refetch } = useQuery(networkAttemptsQuery);
+  const { data, isPending, isFetching, isRefetchError, refetch } = useQuery(networkAttemptsQuery);
   const [all, setAll] = useState(false);
   const rows = all ? data : data?.slice(0, FIRST_ROWS);
   return (
@@ -443,6 +454,7 @@ function Attempts({ mode }: { mode: NetworkMode }) {
         <h3 id="net-attempts">{mode === 'watch' ? 'Would have been blocked, last 7 days' : 'Blocked, last 7 days'}</h3>
         {data && <Button busy={isFetching} onClick={() => void refetch()}>Refresh</Button>}
       </div>
+      {isRefetchError && <p role="alert" className="pg-alert">Could not refresh the list. It may be out of date.</p>}
       {isPending ? (
         <span className="pg-skel" aria-hidden />
       ) : !data || !rows ? (
