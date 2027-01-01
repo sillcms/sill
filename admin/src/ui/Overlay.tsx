@@ -26,6 +26,7 @@ export function Dialog({
   description,
   actions,
   footer,
+  initialFocus,
   finalFocus,
   opaqueBackdrop = false,
   keepMessages = false,
@@ -34,6 +35,9 @@ export function Dialog({
   open?: boolean;
   onOpenChange?: (open: boolean) => void;
   trigger?: ReactElement;
+  // Where focus starts, when not on the first control. autoFocus would take it before
+  // the dialog knows where to give it back.
+  initialFocus?: RefObject<HTMLElement | null>;
   // Where focus goes when it closes: true for where it was, or an element. False leaves it to the caller.
   finalFocus?: () => HTMLElement | boolean;
   size?: DialogSize;
@@ -64,6 +68,7 @@ export function Dialog({
           className={`ui-dlg ui-dlg-${size} ui-dlg-${placement}`}
           role={role}
           onSubmit={(e) => e.stopPropagation()}
+          {...(initialFocus && { initialFocus })}
           {...(finalFocus && { finalFocus })}
         >
           {!keepMessages && <ClosePlainToasts />}
