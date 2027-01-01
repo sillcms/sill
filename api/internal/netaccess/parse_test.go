@@ -1,0 +1,137 @@
+package netaccess_test
+
+import (
+	"bytes"
+	"fmt"
+	"net/netip"
+	"os"
+	"strings"
+	"testing"
+
+	"gocms/api/internal/netaccess"
+)
+
+func TestParseRuleReadsJSONAndYAML(t *testing.T) {
+	read := func(name string) string {
+		t.Helper()
+		data, err := os.ReadFile("testdata/" + name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(data)
+	}
+	wantNetworks := []struct {
+		id, name, networkRange, use string
+	}{
+		{"203.0.113.0/28/all", "Office VPN", "203.0.113.0/28", "all"},
+		{"2001:db8:42::/48/all", "Office VPN, IPv6", "2001:db8:42::/48", "all"},
+		{"198.51.100.4/32/tokens", "Build server", "198.51.100.4/32", "tokens"},
+	}
+	for _, tt := range []struct {
+		name, document string
+	}{
+		{"terraform JSON", read("terraform.json")},
+		{"terraform YAML", read("terraform.yaml")},
+		{"handwritten YAML", "version: 1\nmode: on\nnetworks:\n  - name: Office VPN\n    range: 203.0.113.0/28\n  - name: Office VPN, IPv6\n    range: 2001:db8:42::/48\n  - name: Build server\n    range: 198.51.100.4\n    use: tokens\n"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			rule, err := netaccess.ParseRule([]byte(tt.document), nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if rule.Mode != "on" || len(rule.Networks) != len(wantNetworks) {
+				t.Fatalf("rule = %+v, want on with %d networks", rule, len(wantNetworks))
+			}
+			for i, want := range wantNetworks {
+				got := rule.Networks[i]
+				if got.ID != want.id || got.Name != want.name || got.Range.String() != want.networkRange || got.Use != want.use {
+					t.Errorf("network %d = %+v, want id %q name %q range %q use %q", i, got, want.id, want.name, want.networkRange, want.use)
+				}
+			}
+		})
+	}
+	for _, tt := range []struct {
+		name, mode, want string
+	}{
+		{"unquoted on", "on", "on"},
+		{"quoted on", `"on"`, "on"},
+		{"unquoted off", "off", "off"},
+		{"quoted off", `"off"`, "off"},
+		{"unquoted watch", "watch", "watch"},
+		{"quoted watch", `"watch"`, "watch"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			rule, err := netaccess.ParseRule([]byte("version: 1\nmode: "+tt.mode+"\n"), nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if rule.Mode != tt.want {
+				t.Fatalf("mode = %q, want %q", rule.Mode, tt.want)
+			}
+		})
+	}
+	t.Run("JSON Unicode escape", func(t *testing.T) {
+		rule, err := netaccess.ParseRule([]byte(`{"version":1,"mode":"on","networks":[{"name":"\u003cOffice\u003e","range":"203.0.113.0/28"}]}`), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := rule.Networks[0].Name; got != "<Office>" {
+			t.Fatalf("name = %q, want <Office>", got)
+		}
+	})
+}
+
+func TestParseRuleRefusals(t *testing.T) {
+	base := "version: 1\nmode: on\nnetworks:\n  - name: Office\n    range: 203.0.113.0/28\n"
+	large := append([]byte("version: 1\nmode: on\n# "), bytes.Repeat([]byte("x"), netaccess.MaxDocumentBytes)...)
+	crowded := "version: 1\nmode: on\nnetworks:\n"
+	for i := range 101 {
+		crowded += fmt.Sprintf("  - name: Office %d\n    range: 10.0.0.%d\n", i, i)
+	}
+	for _, tt := range []struct {
+		name, document, want string
+		trusted              []netip.Prefix
+	}{
+		{"empty text", "", "line 1: empty network access document", nil},
+		{"too large", string(large), "line 1: network access document is larger than 256 KiB", nil},
+		{"two documents", "version: 1\nmode: off\n---\nversion: 1\nmode: off\n", "line 3: exactly one document is allowed", nil},
+		{"anchor", "version: 1\nmode: off\nnetworks: &empty []\n", "line 3: anchors are not allowed", nil},
+		{"alias", "version: 1\nmode: &mode off\nmode: *mode\n", "line 3: aliases are not allowed", nil},
+		{"merge key", "version: 1\nmode: off\n<<: {mode: on}\n", "line 3: merge keys are not allowed", nil},
+		{"unknown key", "version: 1\nmode: off\nnetwork: []\n", `line 3: unknown key "network"`, nil},
+		{"unknown network key", "version: 1\nmode: on\nnetworks:\n  - name: Office\n    range: 203.0.113.0/28\n    cidr: 203.0.113.0/28\n", `line 6: networks[0] "Office": unknown key "cidr"`, nil},
+		{"duplicate key", "version: 1\nversion: 1\nmode: off\n", `line 2: duplicate key "version"`, nil},
+		{"duplicate network key", "version: 1\nmode: on\nnetworks:\n  - name: Office\n    name: Office\n    range: 203.0.113.0/28\n", `line 5: networks[0] "Office": duplicate key "name"`, nil},
+		{"missing version", "mode: off\n", "line 1: version 1 is required", nil},
+		{"other version", "version: 2\nmode: off\n", "line 1: version must be 1", nil},
+		{"version text", `version: "1"` + "\nmode: off\n", "line 1: version must be a number", nil},
+		{"missing mode", "version: 1\n", "line 1: mode is required", nil},
+		{"mode true", "version: 1\nmode: true\n", "line 2: mode must be off, watch or on; true and false are not modes", nil},
+		{"mode false", "version: 1\nmode: false\n", "line 2: mode must be off, watch or on; true and false are not modes", nil},
+		{"wrong document type", "- version\n", "line 1: the document must be a mapping", nil},
+		{"wrong mode type", "version: 1\nmode: [on]\n", "line 2: mode must be text", nil},
+		{"wrong networks type", "version: 1\nmode: off\nnetworks: {}\n", "line 3: networks must be a list", nil},
+		{"wrong network type", "version: 1\nmode: on\nnetworks:\n  - Office\n", "line 4: networks[0]: the network must be a mapping", nil},
+		{"wrong name type", "version: 1\nmode: on\nnetworks:\n  - name: 4\n    range: 203.0.113.0/28\n", "line 4: networks[0]: name must be text", nil},
+		{"missing name", "version: 1\nmode: on\nnetworks:\n  - range: 203.0.113.0/28\n", "line 4: networks[0]: name is required", nil},
+		{"missing range", "version: 1\nmode: on\nnetworks:\n  - name: Office\n", `line 4: networks[0] "Office": range is required`, nil},
+		{"invalid range", "version: 1\nmode: on\nnetworks:\n  - name: Office\n    range: bad\n", `line 5: networks[0] "Office": invalid network range`, nil},
+		{"overlap with trusted proxy", "version: 1\nmode: on\nnetworks:\n  - name: Office\n    range: 203.0.113.0/28\n", `line 5: networks[0] "Office": network overlaps a trusted proxy`, []netip.Prefix{netip.MustParsePrefix("203.0.113.1/32")}},
+		{"too many networks", crowded, "line 4: at most 100 networks are allowed", nil},
+		{"duplicate range", "version: 1\nmode: on\nnetworks:\n  - name: Office\n    range: 203.0.113.1/28\n  - name: Office again\n    range: 203.0.113.2/28\n", `line 7: networks[1] "Office again": duplicate network range`, nil},
+		{"wrong use", "version: 1\nmode: on\nnetworks:\n  - name: Office\n    range: 203.0.113.0/28\n    use: people\n", `line 6: networks[0] "Office": use must be all or tokens`, nil},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			_, err := netaccess.ParseRule([]byte(tt.document), tt.trusted)
+			if err == nil {
+				t.Fatal("ParseRule accepted the document")
+			}
+			if err.Error() != tt.want {
+				t.Fatalf("error = %q, want %q", err, tt.want)
+			}
+			if strings.Contains(err.Error(), base) {
+				t.Fatalf("error repeats the document: %q", err)
+			}
+		})
+	}
+}

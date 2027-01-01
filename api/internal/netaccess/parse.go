@@ -1,0 +1,262 @@
+package netaccess
+
+import (
+	"bytes"
+	"fmt"
+	"io"
+	"net/netip"
+	"strconv"
+	"strings"
+
+	"go.yaml.in/yaml/v3"
+)
+
+const MaxDocumentBytes = 256 * 1024
+
+type networkPosition struct {
+	name       string
+	line       int
+	fieldLines map[string]int
+}
+
+// ParseRule reads one JSON or YAML network access document. YAML 1.2 contains
+// JSON, so both forms pass through the same node tree and the same limits.
+func ParseRule(data []byte, trusted []netip.Prefix) (Rule, error) {
+	if len(bytes.TrimSpace(data)) == 0 {
+		return Rule{}, documentError(1, "empty network access document")
+	}
+	if len(data) > MaxDocumentBytes {
+		return Rule{}, documentError(1, "network access document is larger than 256 KiB")
+	}
+	decoder := yaml.NewDecoder(bytes.NewReader(data))
+	var document yaml.Node
+	if err := decoder.Decode(&document); err != nil {
+		return Rule{}, err
+	}
+	var second yaml.Node
+	if err := decoder.Decode(&second); err != io.EOF {
+		if err != nil {
+			return Rule{}, err
+		}
+		return Rule{}, documentError(second.Line, "exactly one document is allowed")
+	}
+	if err := refuseYAMLReferences(&document); err != nil {
+		return Rule{}, err
+	}
+	if len(document.Content) != 1 || document.Content[0].Kind != yaml.MappingNode {
+		return Rule{}, documentError(document.Line, "the document must be a mapping")
+	}
+	root := document.Content[0]
+	entries, err := mappingEntries(root, "")
+	if err != nil {
+		return Rule{}, err
+	}
+	var versionNode, modeNode, networksNode *yaml.Node
+	for _, entry := range entries {
+		switch entry.key.Value {
+		case "version":
+			versionNode = entry.value
+		case "mode":
+			modeNode = entry.value
+		case "networks":
+			networksNode = entry.value
+		default:
+			return Rule{}, documentError(entry.key.Line, "unknown key %q", entry.key.Value)
+		}
+	}
+	if versionNode == nil {
+		return Rule{}, documentError(root.Line, "version 1 is required")
+	}
+	if versionNode.Kind != yaml.ScalarNode || versionNode.Tag != "!!int" {
+		return Rule{}, documentError(versionNode.Line, "version must be a number")
+	}
+	version, err := strconv.Atoi(versionNode.Value)
+	if err != nil {
+		return Rule{}, documentError(versionNode.Line, "version must be a number")
+	}
+	if version != 1 {
+		return Rule{}, documentError(versionNode.Line, "version must be 1")
+	}
+	if modeNode == nil {
+		return Rule{}, documentError(root.Line, "mode is required")
+	}
+	if modeNode.Kind != yaml.ScalarNode || modeNode.Tag != "!!str" && modeNode.Tag != "!!bool" {
+		return Rule{}, documentError(modeNode.Line, "mode must be text")
+	}
+	if modeNode.Value == "true" || modeNode.Value == "false" {
+		return Rule{}, documentError(modeNode.Line, "mode must be off, watch or on; true and false are not modes")
+	}
+	mode := modeNode.Value
+	var inputs []NetworkInput
+	positions := make([]networkPosition, 0)
+	if networksNode != nil {
+		if networksNode.Kind != yaml.SequenceNode {
+			return Rule{}, documentError(networksNode.Line, "networks must be a list")
+		}
+		inputs = make([]NetworkInput, 0, len(networksNode.Content))
+		for i, node := range networksNode.Content {
+			position := networkPosition{name: networkDisplayName(node), line: node.Line, fieldLines: map[string]int{}}
+			if node.Kind != yaml.MappingNode {
+				return Rule{}, documentError(node.Line, "networks[%d]: the network must be a mapping", i)
+			}
+			in := NetworkInput{ID: fmt.Sprintf("configured-%d", i), Use: "all"}
+			seen := map[string]bool{}
+			for pair := 0; pair+1 < len(node.Content); pair += 2 {
+				key, value := node.Content[pair], node.Content[pair+1]
+				if key.Kind != yaml.ScalarNode || key.Tag != "!!str" {
+					return Rule{}, documentError(key.Line, "networks[%d]: keys must be text", i)
+				}
+				if seen[key.Value] {
+					return Rule{}, documentError(key.Line, "%sduplicate key %q", networkPrefix(i, position.name), key.Value)
+				}
+				seen[key.Value] = true
+				position.fieldLines[key.Value] = value.Line
+				switch key.Value {
+				case "name":
+					if value.Kind != yaml.ScalarNode || value.Tag != "!!str" {
+						return Rule{}, documentError(value.Line, "networks[%d]: name must be text", i)
+					}
+					in.Name = value.Value
+					position.name = value.Value
+				case "range":
+					if value.Kind != yaml.ScalarNode || value.Tag != "!!str" {
+						return Rule{}, documentError(value.Line, "%srange must be text", networkPrefix(i, position.name))
+					}
+					in.Range = value.Value
+				case "use":
+					if value.Kind != yaml.ScalarNode || value.Tag != "!!str" {
+						return Rule{}, documentError(value.Line, "%suse must be text", networkPrefix(i, position.name))
+					}
+					in.Use = value.Value
+				default:
+					return Rule{}, documentError(key.Line, "%sunknown key %q", networkPrefix(i, position.name), key.Value)
+				}
+			}
+			if in.Name == "" {
+				return Rule{}, documentError(node.Line, "networks[%d]: name is required", i)
+			}
+			if in.Range == "" {
+				return Rule{}, documentError(node.Line, "%srange is required", networkPrefix(i, position.name))
+			}
+			inputs = append(inputs, in)
+			positions = append(positions, position)
+		}
+	}
+	rule, err := Validate(mode, inputs, trusted)
+	if err != nil {
+		return Rule{}, validateDocumentError(err, modeNode, networksNode, positions)
+	}
+	for i := range rule.Networks {
+		network := &rule.Networks[i]
+		network.ID = network.Range.String() + "/" + network.Use
+	}
+	return rule, nil
+}
+
+type mappingEntry struct {
+	key, value *yaml.Node
+}
+
+func mappingEntries(node *yaml.Node, prefix string) ([]mappingEntry, error) {
+	entries := make([]mappingEntry, 0, len(node.Content)/2)
+	seen := map[string]bool{}
+	for pair := 0; pair+1 < len(node.Content); pair += 2 {
+		key, value := node.Content[pair], node.Content[pair+1]
+		if key.Kind != yaml.ScalarNode || key.Tag != "!!str" {
+			return nil, documentError(key.Line, "keys must be text")
+		}
+		if seen[key.Value] {
+			return nil, documentError(key.Line, "%sduplicate key %q", prefix, key.Value)
+		}
+		seen[key.Value] = true
+		entries = append(entries, mappingEntry{key: key, value: value})
+	}
+	return entries, nil
+}
+
+func refuseYAMLReferences(node *yaml.Node) error {
+	for _, refusal := range []struct {
+		match   func(*yaml.Node) bool
+		message string
+	}{
+		{func(n *yaml.Node) bool { return n.Kind == yaml.AliasNode }, "aliases are not allowed"},
+		{func(n *yaml.Node) bool { return n.Tag == "!!merge" }, "merge keys are not allowed"},
+		{func(n *yaml.Node) bool { return n.Anchor != "" }, "anchors are not allowed"},
+	} {
+		found := (*yaml.Node)(nil)
+		var walk func(*yaml.Node)
+		walk = func(n *yaml.Node) {
+			if n == nil || found != nil {
+				return
+			}
+			if refusal.match(n) {
+				found = n
+				return
+			}
+			for _, child := range n.Content {
+				walk(child)
+			}
+		}
+		walk(node)
+		if found != nil {
+			return documentError(found.Line, "%s", refusal.message)
+		}
+	}
+	return nil
+}
+
+func networkDisplayName(node *yaml.Node) string {
+	if node.Kind != yaml.MappingNode {
+		return ""
+	}
+	for pair := 0; pair+1 < len(node.Content); pair += 2 {
+		key, value := node.Content[pair], node.Content[pair+1]
+		if key.Value == "name" && value.Kind == yaml.ScalarNode && value.Tag == "!!str" {
+			return value.Value
+		}
+	}
+	return ""
+}
+
+func networkPrefix(index int, name string) string {
+	if name == "" {
+		return fmt.Sprintf("networks[%d]: ", index)
+	}
+	return fmt.Sprintf("networks[%d] %q: ", index, name)
+}
+
+func validateDocumentError(err error, modeNode, networksNode *yaml.Node, positions []networkPosition) error {
+	validation, ok := err.(ValidationError)
+	if !ok {
+		return err
+	}
+	if validation.Field == "mode" {
+		return documentError(modeNode.Line, "%s", validation.Msg)
+	}
+	if validation.Field == "networks" {
+		return documentError(networksNode.Line, "%s", validation.Msg)
+	}
+	parts := strings.Split(validation.Field, ".")
+	if len(parts) < 2 || parts[0] != "networks" {
+		return err
+	}
+	index, indexErr := strconv.Atoi(parts[1])
+	if indexErr != nil || index < 0 || index >= len(positions) {
+		return err
+	}
+	position := positions[index]
+	line := position.line
+	if len(parts) == 3 {
+		if fieldLine := position.fieldLines[parts[2]]; fieldLine != 0 {
+			line = fieldLine
+		}
+	}
+	return documentError(line, "%s%s", networkPrefix(index, position.name), validation.Msg)
+}
+
+func documentError(line int, format string, args ...any) error {
+	if line <= 0 {
+		line = 1
+	}
+	return fmt.Errorf("line %d: %s", line, fmt.Sprintf(format, args...))
+}
