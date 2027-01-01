@@ -177,6 +177,42 @@ func TestEnvironmentCompressionNoneDisablesGzip(t *testing.T) {
 	}
 }
 
+func TestEnvironmentUnknownCompressionKeepsItsEncoding(t *testing.T) {
+	for _, tc := range []struct {
+		name         string
+		general      string
+		logsValue    string
+		metricsValue string
+		wantLogs     string
+		wantMetrics  string
+	}{
+		{"general unknown", "zstd", "", "", "gzip", "gzip"},
+		{"general spaced none", " none", "", "", "gzip", ""},
+		{"logs unknown", "", "zstd", "", "gzip", "gzip"},
+		{"metrics unknown", "", "", "zstd", "gzip", "gzip"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			recorder := &otlRecorder{}
+			collector := httptest.NewServer(http.HandlerFunc(recorder.serve))
+			defer collector.Close()
+			shutdown := compressionTestSetup(t, collector.URL, tc.general, tc.logsValue, tc.metricsValue)
+
+			emitCompressionTestSignals(t, "unknown compression log")
+			if err := shutdown(context.Background()); err != nil {
+				t.Fatalf("shutdown: %v", err)
+			}
+
+			logs, metrics := compressionTestRequests(t, recorder)
+			if logs.contentEncoding != tc.wantLogs {
+				t.Fatalf("logs content encoding = %q, want %q", logs.contentEncoding, tc.wantLogs)
+			}
+			if metrics.contentEncoding != tc.wantMetrics {
+				t.Fatalf("metrics content encoding = %q, want %q", metrics.contentEncoding, tc.wantMetrics)
+			}
+		})
+	}
+}
+
 func TestEnvironmentSignalCompressionWinsOverTheGeneralSetting(t *testing.T) {
 	cases := []struct {
 		name         string
