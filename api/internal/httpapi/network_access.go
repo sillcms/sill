@@ -53,9 +53,9 @@ func registerNetworkAccessRoutes(adm fiber.Router, d Deps) {
 		return view(c, state)
 	})
 	adm.Put(base, manage, refuseScopedToken, requireSecondStep(d), available, func(c fiber.Ctx) error {
-		u, err := sessionCookieUser(c)
-		if err != nil {
-			return err
+		u, ok := auth.UserFromContext(c)
+		if !ok {
+			return fiber.NewError(fiber.StatusUnauthorized, "unauthorized")
 		}
 		type input struct {
 			Mode     string                   `json:"mode"`
@@ -92,9 +92,9 @@ func registerNetworkAccessRoutes(adm fiber.Router, d Deps) {
 		return view(c, state)
 	})
 	adm.Post(base+"/confirm", manage, refuseScopedToken, requireSecondStep(d), available, func(c fiber.Ctx) error {
-		u, err := sessionCookieUser(c)
-		if err != nil {
-			return err
+		u, ok := auth.UserFromContext(c)
+		if !ok {
+			return fiber.NewError(fiber.StatusUnauthorized, "unauthorized")
 		}
 		type input struct {
 			Version uuid.UUID `json:"version"`

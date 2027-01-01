@@ -168,10 +168,6 @@ func TestNetworkAccessSettings(t *testing.T) {
 	if status != 200 || !strings.Contains(string(body), `"source":"environment"`) {
 		t.Fatalf("read = %d %s", status, body)
 	}
-	status, body = request(t, app, "PUT", base, adminToken, `{"mode":"off","networks":[]}`)
-	if status != 403 {
-		t.Fatalf("token write = %d %s", status, body)
-	}
 	authStore := auth.NewStore(pool)
 	user, err := authStore.CreateUser(t.Context(), "network@example.test", "Network admin", auth.RoleAdministrator)
 	if err != nil {
@@ -187,6 +183,8 @@ func TestNetworkAccessSettings(t *testing.T) {
 		{"GET", base, ""},
 		{"POST", base + "/check", `{"address":"192.0.2.1"}`},
 		{"GET", base + "/blocked", ""},
+		{"PUT", base, `{"mode":"off","networks":[]}`},
+		{"POST", base + "/confirm", `{"version":"` + uuid.NewString() + `"}`},
 	} {
 		status, body = request(t, app, tt.method, tt.path, scopedToken, tt.body)
 		if status != 403 || !strings.Contains(string(body), "scoped tokens") {
@@ -241,10 +239,6 @@ func TestNetworkAccessSettings(t *testing.T) {
 	if status != 422 || !strings.Contains(string(body), `"code":"would_lock_out"`) {
 		t.Fatalf("lockout = %d %s", status, body)
 	}
-	status, body = request(t, app, "POST", base+"/confirm", adminToken, `{"version":"`+saved.Data.Version.String()+`"}`)
-	if status != 403 || !strings.Contains(string(body), "browser session") {
-		t.Fatalf("token confirm = %d %s, want a browser-session refusal", status, body)
-	}
 	for _, tt := range []struct {
 		address        string
 		people, tokens bool
@@ -271,6 +265,58 @@ func TestNetworkAccessSettings(t *testing.T) {
 		if check.Data.People != tt.people || check.Data.Tokens != tt.tokens || check.Data.Network != tt.network {
 			t.Errorf("check %s = %+v, want people %v tokens %v network %q", tt.address, check.Data, tt.people, tt.tokens, tt.network)
 		}
+	}
+}
+
+func TestNetworkAccessWritesAcceptUnscopedTokens(t *testing.T) {
+	var store *netaccess.Store
+	app, _ := newApp(t, trustEveryProxy, func(d *httpapi.Deps) {
+		store = netaccess.NewStore(d.Pool, nil)
+		d.NetworkAccessStore = store
+		d.NetworkAccessOff = true
+	})
+	const base = "/api/v1/admin/security/network-access"
+	putBody := `{"mode":"on","networks":[{"id":"office","name":"Office","range":"192.0.2.0/24","use":"all"}]}`
+	req := httptest.NewRequest(http.MethodPut, base, strings.NewReader(putBody))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Authorization", "Bearer "+adminToken)
+	req.Header.Set("X-Forwarded-For", "192.0.2.9")
+	resp, err := app.Test(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, err := io.ReadAll(resp.Body)
+	_ = resp.Body.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("unscoped token write = %d %s, want 200", resp.StatusCode, body)
+	}
+	var saved struct {
+		Data netaccess.State `json:"data"`
+	}
+	if err := json.Unmarshal(body, &saved); err != nil {
+		t.Fatal(err)
+	}
+	if saved.Data.ConfirmBy == nil {
+		t.Fatal("unscoped token turning on stored no confirmation deadline")
+	}
+	req = httptest.NewRequest(http.MethodPost, base+"/confirm", strings.NewReader(`{"version":"`+saved.Data.Version.String()+`"}`))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Authorization", "Bearer "+adminToken)
+	req.Header.Set("X-Forwarded-For", "192.0.2.9")
+	resp, err = app.Test(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	confirmBody, err := io.ReadAll(resp.Body)
+	_ = resp.Body.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("unscoped token confirm = %d %s, want 200", resp.StatusCode, confirmBody)
 	}
 }
 
