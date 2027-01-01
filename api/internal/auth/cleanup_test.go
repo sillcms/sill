@@ -96,3 +96,25 @@ func TestCleanupWorkerKeepsLoginHistoryForTheArchive(t *testing.T) {
 		t.Fatalf("login history exists = %v, %v; want it kept for archiving", exists, err)
 	}
 }
+
+func TestCleanupWorkerDeletesOldNetworkAccessAttempts(t *testing.T) {
+	ctx, pool := testPool(t)
+	if _, err := pool.Exec(ctx, `INSERT INTO network_access (id, mode) VALUES (true, 'watch')`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `INSERT INTO network_access_attempts (address, kind, subject, day, count, blocked_count, last_at)
+		VALUES ('198.51.100.7', 'admin', '', current_date - 8, 1, 1, now() - interval '8 days'),
+		('198.51.100.8', 'admin', '', current_date - 7, 1, 1, now() - interval '7 days')`); err != nil {
+		t.Fatal(err)
+	}
+	if err := auth.NewCleanupWorker(pool, 24*time.Hour, "").Work(ctx, nil); err != nil {
+		t.Fatal(err)
+	}
+	var rows int
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM network_access_attempts`).Scan(&rows); err != nil {
+		t.Fatal(err)
+	}
+	if rows != 1 {
+		t.Fatalf("network access attempt rows = %d, want only the 7-day row", rows)
+	}
+}
