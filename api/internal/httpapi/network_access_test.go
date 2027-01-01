@@ -3,6 +3,7 @@ package httpapi_test
 import (
 	"encoding/json"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -204,5 +205,86 @@ func TestNetworkAccessSettings(t *testing.T) {
 	status, body = request(t, app, "POST", base+"/check", adminToken, `{"address":"192.0.2.1"}`)
 	if status != 200 || !strings.Contains(string(body), `"allowed_for_people":false`) {
 		t.Fatalf("check = %d %s", status, body)
+	}
+}
+
+func TestNetworkAccessCountsAttemptsAndUse(t *testing.T) {
+	pool := testdb.Open(t)
+	store := netaccess.NewStore(pool, nil)
+	if _, err := store.Save(t.Context(), "on", []netaccess.NetworkInput{{ID: "office", Name: "Office", Range: "192.0.2.0/24", Use: "all"}}, uuid.Nil, uuid.Nil, "192.0.2.1", nil); err != nil {
+		t.Fatal(err)
+	}
+	follower := netaccess.NewFollower(store, nil)
+	if err := follower.Refresh(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	counter := netaccess.NewCounter(pool)
+	app, _ := newAppWithPool(t, pool, func(d *httpapi.Deps) {
+		_, testPeer, _ := net.ParseCIDR("0.0.0.0/32")
+		d.TrustedProxies = []*net.IPNet{testPeer}
+		d.NetworkAccess = follower
+		d.NetworkAccessCounter = counter
+	})
+	for _, tt := range []struct {
+		method, path, kind string
+	}{
+		{"GET", "/api/v1/admin/me", "admin"},
+		{"POST", "/api/v1/admin/session", "sign_in"},
+		{"GET", "/mcp", "mcp"},
+		{"POST", "/oauth/token", "oauth"},
+	} {
+		req := httptest.NewRequest(tt.method, tt.path, nil)
+		req.Header.Set("X-Forwarded-For", "198.51.100.7")
+		resp, err := app.Test(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		if resp.StatusCode != 403 {
+			t.Fatalf("%s status = %d, want 403", tt.path, resp.StatusCode)
+		}
+	}
+	req := httptest.NewRequest("GET", "/api/v1/admin/me", nil)
+	req.Header.Set("X-Forwarded-For", "192.0.2.1")
+	resp, err := app.Test(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if resp.StatusCode != 401 {
+		t.Fatalf("inside status = %d body %s, want unauthenticated 401", resp.StatusCode, body)
+	}
+	if err := counter.Flush(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	rows, err := pool.Query(t.Context(), `SELECT kind, count, blocked_count FROM network_access_attempts WHERE address = '198.51.100.7'`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	got := map[string][2]int{}
+	for rows.Next() {
+		var kind string
+		var count, blocked int
+		if err := rows.Scan(&kind, &count, &blocked); err != nil {
+			t.Fatal(err)
+		}
+		got[kind] = [2]int{count, blocked}
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	for _, kind := range []string{"admin", "sign_in", "mcp", "oauth"} {
+		if got[kind] != [2]int{1, 1} {
+			t.Errorf("%s = %v, want one blocked attempt", kind, got[kind])
+		}
+	}
+	state, err := store.Read(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if state.Networks[0].LastUsedAt == nil {
+		t.Fatal("allowed request did not update office last_used_at")
 	}
 }

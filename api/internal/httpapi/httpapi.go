@@ -50,19 +50,20 @@ import (
 )
 
 type Deps struct {
-	NetworkAccess      *netaccess.Follower
-	NetworkAccessStore *netaccess.Store
-	NetworkAccessOff   bool
-	Metrics            *metrics.Instruments
-	Pool               *pgxpool.Pool
-	Store              *content.Store
-	Comments           *comments.Store
-	Releases           *releases.Store
-	Redirects          *redirects.Store
-	Auth               *auth.Store
-	Deploys            *deploy.Notifier
-	DeployHooks        *deploy.HookStore
-	SiteURL            string
+	NetworkAccess        *netaccess.Follower
+	NetworkAccessStore   *netaccess.Store
+	NetworkAccessCounter *netaccess.Counter
+	NetworkAccessOff     bool
+	Metrics              *metrics.Instruments
+	Pool                 *pgxpool.Pool
+	Store                *content.Store
+	Comments             *comments.Store
+	Releases             *releases.Store
+	Redirects            *redirects.Store
+	Auth                 *auth.Store
+	Deploys              *deploy.Notifier
+	DeployHooks          *deploy.HookStore
+	SiteURL              string
 	// RenderOrigin is the renderer's internal address (RENDER_ORIGIN_URL),
 	// where the admin's section styles are read.
 	RenderOrigin string

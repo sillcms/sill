@@ -5,6 +5,7 @@ import (
 	"net/netip"
 	"path"
 	"strings"
+	"time"
 
 	"github.com/gofiber/fiber/v3"
 	"github.com/google/uuid"
@@ -184,7 +185,18 @@ func networkAccess(d Deps) fiber.Handler {
 			return fiber.NewError(fiber.StatusServiceUnavailable, "network access is not ready")
 		}
 		address := sitecache.ClientIP(c, d.TrustedProxies)
-		if rule.Mode != "on" || netaccess.Check(address, networkBearerEligible(c), rule).Allowed {
+		decision := netaccess.Check(address, networkBearerEligible(c), rule)
+		if d.NetworkAccessCounter != nil && (rule.Mode == "watch" || rule.Mode == "on") {
+			now := time.Now().UTC()
+			if decision.Allowed {
+				d.NetworkAccessCounter.Used(decision.NetworkID, now)
+			} else {
+				d.NetworkAccessCounter.Record(netaccess.Attempt{
+					Address: address, Kind: networkAttemptKind(c), At: now, Blocked: rule.Mode == "on",
+				})
+			}
+		}
+		if rule.Mode != "on" || decision.Allowed {
 			return c.Next()
 		}
 		if networkPath(c.Path()) == "/oauth/authorize" {
@@ -193,4 +205,26 @@ func networkAccess(d Deps) fiber.Handler {
 		}
 		return networkRefusal{address: address}
 	}
+}
+
+func networkAttemptKind(c fiber.Ctx) string {
+	p := networkPath(c.Path())
+	if p == "/mcp" {
+		return "mcp"
+	}
+	if p == "/oauth/authorize" || p == "/oauth/token" {
+		return "oauth"
+	}
+	for _, prefix := range []string{"/api/v1/admin/password-reset", "/api/v1/admin/invite", "/api/v1/admin/session/oidc"} {
+		if p == prefix || strings.HasPrefix(p, prefix+"/") {
+			return "sign_in"
+		}
+	}
+	if p == "/api/v1/admin/session" || strings.HasPrefix(p, "/api/v1/admin/session/passkey/") || p == "/api/v1/admin/session/two-factor" {
+		return "sign_in"
+	}
+	if strings.HasPrefix(c.Get(fiber.HeaderAuthorization), "Bearer ") {
+		return "token"
+	}
+	return "admin"
 }
