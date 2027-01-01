@@ -819,6 +819,14 @@ func TestPublishStatusWaitsForAQueuedRetry(t *testing.T) {
 			if got := statusOf(t, app); got.State != "failed" || got.GoesLiveAt == nil {
 				t.Fatalf("status = %+v, want failed with the next try", got)
 			}
+
+			// Its time came, and no worker is free yet.
+			if _, err := pool.Exec(t.Context(), `UPDATE river_job SET state = 'available', scheduled_at = now() WHERE id = $1`, job); err != nil {
+				t.Fatalf("make the job available: %v", err)
+			}
+			if got := statusOf(t, app); got.State != "failed" || got.GoesLiveAt == nil {
+				t.Fatalf("status = %+v, want failed until the next try starts", got)
+			}
 		})
 	}
 }

@@ -206,7 +206,7 @@ type retryStatus struct {
 func queuedRetry(ctx context.Context, tx pgx.Tx) (retryStatus, error) {
 	var out retryStatus
 	// A retry that started has a run newer than the one it repeats.
-	err := tx.QueryRow(ctx, `SELECT COALESCE(bool_or(fresh OR state IN ('retryable', 'scheduled')), false), COALESCE(bool_or(fresh), false)
+	err := tx.QueryRow(ctx, `SELECT COALESCE(bool_or(fresh OR state <> 'running'), false), COALESCE(bool_or(fresh), false)
 		FROM (SELECT j.state, NOT EXISTS (SELECT 1 FROM deploys
 				WHERE id > (j.args->'retry'->>'of')::bigint AND job_id = j.id) AS fresh
 			FROM river_job j
