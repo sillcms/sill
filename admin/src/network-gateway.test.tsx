@@ -39,7 +39,7 @@ function access(over: Partial<NetworkAccess> = {}): NetworkAccess {
 type Refusal = { status: number; body: Record<string, unknown> };
 
 function fakeApi(start: NetworkAccess, attempts: NetworkAccessAttempt[] = []) {
-  const state: { current: NetworkAccess; check: GatewayCheck; refusal?: Refusal | undefined; waitsAlways?: boolean } = { current: start, check: passed };
+  const state: { current: NetworkAccess; check: GatewayCheck; refusal?: Refusal | undefined; waitsAlways?: boolean; holdCheck?: Promise<void> } = { current: start, check: passed };
   const sent: { path: string; body: Record<string, unknown> }[] = [];
   let version = 1;
   const fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -52,7 +52,10 @@ function fakeApi(start: NetworkAccess, attempts: NetworkAccessAttempt[] = []) {
     sent.push({ path, body });
     await new Promise((resolve) => setTimeout(resolve, 5));
     if (state.refusal) return Response.json(state.refusal.body, { status: state.refusal.status });
-    if (path === '/gateway/check') return Response.json({ data: state.check });
+    if (path === '/gateway/check') {
+      await state.holdCheck;
+      return Response.json({ data: state.check });
+    }
     const next = `7f1f6f18-7d6a-4f7d-a8fb-c89f1d9a100${version++}`;
     if (path === '/confirm') state.current = { ...state.current, version: next, confirm_by: null };
     else {
@@ -275,6 +278,31 @@ test('a check says nothing about a gateway somebody else saved meanwhile', async
   await act(async () => client.invalidateQueries());
   await until(() => field('Team domain').value === 'other.cloudflareaccess.com', 'the other gateway');
   expect(card().textContent).not.toContain('Ready');
+});
+
+test('the answer of a check that outlived its form says nothing', async () => {
+  const { state } = fakeApi(access({ gateway: { mode: 'off', ...cloudflare } }));
+  const held = Promise.withResolvers<void>();
+  state.holdCheck = held.promise;
+  const client = await mount();
+  await press('Check my request');
+  state.current = { ...state.current, version: '7f1f6f18-7d6a-4f7d-a8fb-c89f1d9a2000', gateway: { mode: 'off', ...cloudflare, team_domain: 'other.cloudflareaccess.com' } };
+  await act(async () => client.invalidateQueries());
+  await until(() => field('Team domain').value === 'other.cloudflareaccess.com', 'the other gateway');
+  await act(async () => {
+    held.resolve();
+    await new Promise((resolve) => setTimeout(resolve, 30));
+  });
+  expect(card().textContent).not.toContain('Ready');
+});
+
+// The allowed networks were turned off and emptied while the gateway waited, and
+// the one answer makes that final too.
+test('the question names the whole rule also when only one card asks', async () => {
+  fakeApi(access({ gateway: { mode: 'on', ...cloudflare }, confirm_by: new Date(Date.now() + 10 * 60_000).toISOString() }));
+  await mount();
+  await shows('It works for you. Keep it on?');
+  expect(card().textContent).toContain('Your answer is for the whole rule: allowed networks off, company gateway on.');
 });
 
 test('a short list says so when older attempts may be missing', async () => {

@@ -202,12 +202,21 @@ function GatewayForm({ gateway, busy, onReady, onSave, onTurnOff, onRefused }: G
   const passed = typeof answer === 'object' && answer.passed;
   const waiting = busy || check.isPending;
 
+  const gone = useRef(false);
   const show = (next: string | GatewayCheck | undefined) => {
+    if (gone.current) return;
     setAnswer(next);
     onReady(typeof next === 'object' && next.passed);
   };
-  // The form goes when somebody else changes the gateway, and its answer with it.
-  useEffect(() => () => onReady(false), [onReady]);
+  // The form goes when somebody else changes the gateway, and its answer with it,
+  // also one that is still on its way.
+  useEffect(() => {
+    gone.current = false;
+    return () => {
+      gone.current = true;
+      onReady(false);
+    };
+  }, [onReady]);
   // An answer is about the values it was asked for.
   const onChange = () => show(undefined);
 
