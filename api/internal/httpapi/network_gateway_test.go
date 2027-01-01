@@ -192,6 +192,7 @@ func TestNetworkAccessGatewayWatchAndEnvironmentOff(t *testing.T) {
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			var store *netaccess.Store
+			var counter *netaccess.Counter
 			app, pool := newApp(t, trustEveryProxy, func(d *httpapi.Deps) {
 				store = netaccess.NewStore(d.Pool, nil)
 				saveTestGatewayRule(t, store, "off", nil, tt.mode)
@@ -202,7 +203,8 @@ func TestNetworkAccessGatewayWatchAndEnvironmentOff(t *testing.T) {
 				d.NetworkAccess = follower
 				d.NetworkAccessOff = tt.off
 				d.NetworkGateway = verifier
-				d.NetworkAccessCounter = netaccess.NewCounter(d.Pool)
+				counter = netaccess.NewCounter(d.Pool)
+				d.NetworkAccessCounter = counter
 			})
 			req := httptest.NewRequest("GET", "/api/v1/admin/users", nil)
 			req.Header.Set("Authorization", "Bearer "+adminToken)
@@ -229,8 +231,16 @@ func TestNetworkAccessGatewayWatchAndEnvironmentOff(t *testing.T) {
 				t.Fatalf("good pass = %d, want 200", resp.StatusCode)
 			}
 			if tt.mode == "watch" && !tt.off {
-				counter := netaccess.NewCounter(pool)
-				_ = counter
+				if err := counter.Flush(t.Context()); err != nil {
+					t.Fatal(err)
+				}
+				var count, blocked int
+				if err := pool.QueryRow(t.Context(), `SELECT count, blocked_count FROM network_access_attempts WHERE reason = 'gateway'`).Scan(&count, &blocked); err != nil {
+					t.Fatal(err)
+				}
+				if count != 1 || blocked != 0 {
+					t.Fatalf("watch gateway count/blocked = %d/%d, want 1/0", count, blocked)
+				}
 			}
 		})
 	}
