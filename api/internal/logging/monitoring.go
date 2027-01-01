@@ -681,9 +681,28 @@ func logsTLSConfig() *tls.Config {
 	return &tls.Config{RootCAs: roots, Certificates: certificates}
 }
 
+// otlGzip makes gzip the default. The exporters read their compression variables
+// only when no compression option is passed, so the option built from this result
+// must reproduce their signal-first precedence.
+func otlGzip(signal string) bool {
+	for _, key := range []string{"OTEL_EXPORTER_OTLP_" + signal + "_COMPRESSION", "OTEL_EXPORTER_OTLP_COMPRESSION"} {
+		switch strings.ToLower(otlEnv(signal, key)) {
+		case "gzip":
+			return true
+		case "none":
+			return false
+		}
+	}
+	return true
+}
+
 func newMonitoringLogExporter(ctx context.Context, retry bool) (otellog.Exporter, *observedTransport, error) {
 	client, watcher := newOTLPHTTPClient("LOGS", logsPartialSuccess)
-	options := []otlploghttp.Option{otlploghttp.WithHTTPClient(client)}
+	compression := otlploghttp.NoCompression
+	if otlGzip("LOGS") {
+		compression = otlploghttp.GzipCompression
+	}
+	options := []otlploghttp.Option{otlploghttp.WithHTTPClient(client), otlploghttp.WithCompression(compression)}
 	if !retry {
 		options = append(options, otlploghttp.WithRetry(otlploghttp.RetryConfig{Enabled: false}))
 	}

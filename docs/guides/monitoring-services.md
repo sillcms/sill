@@ -11,7 +11,7 @@ Sill sends its logs and metrics by OpenTelemetry (OTLP over HTTP). Some services
 | [Splunk Observability Cloud](#splunk) | not covered here | through a collector |
 | [Any other service](#any-other-service) | directly if it takes OTLP over HTTP with one key header | the same, if it takes cumulative metrics |
 
-These steps come from each service's own documentation, and Sill's side is tested with local receivers. **None of the services has been tried with a real account yet**, and the collector files below have not been run.
+These steps come from each service's own documentation, and Sill's side is tested with local receivers. Version 0.167.0 of the collector accepts all four collector files below, and each passed a running Sill server's recorded data to a local stand-in for the service in its own format. **None of the services has been tried with a real account yet.**
 
 ## Connect directly
 
@@ -71,7 +71,7 @@ For logs alone, connect directly and switch **Metrics** off:
 
 [Datadog's page for OTLP logs](https://docs.datadoghq.com/opentelemetry/setup/otlp_ingest/logs/) shows the address after you choose your site. A `403` answer can also mean that the address belongs to another site.
 
-Search the logs for `service:go-cms "Test log from Sill"`. Source for the metrics rule: [Datadog OTLP metrics intake](https://docs.datadoghq.com/opentelemetry/setup/otlp_ingest/metrics/).
+Search the logs for `service:go-cms "Test log from Sill"`. A request line carries the HTTP status in `status`, the field Datadog reads as the log's level. Source for the metrics rule: [Datadog OTLP metrics intake](https://docs.datadoghq.com/opentelemetry/setup/otlp_ingest/metrics/).
 
 ## Splunk
 

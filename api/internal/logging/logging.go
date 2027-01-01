@@ -90,7 +90,7 @@ func setup(cfg Config, stdout io.Writer) (func(context.Context) error, *Monitor,
 
 	monitor.resource = otelResource
 	swappable := newSwappableLogHandler(&monitor.logState)
-	handlers := []slog.Handler{contextHandler{next: stdoutHandler}, swappable}
+	handlers := []slog.Handler{contextHandler{next: stdoutHandler}.WithAttrs(attrs), swappable}
 	if otlpLogsEndpointConfigured() {
 		exporter, watcher, err := newMonitoringLogExporter(context.Background(), true)
 		if err != nil {
@@ -124,7 +124,11 @@ func setup(cfg Config, stdout io.Writer) (func(context.Context) error, *Monitor,
 	}
 	if otlpMetricsEndpointConfigured() {
 		client, watcher := newOTLPHTTPClient("METRICS", metricsPartialSuccess)
-		exporter, err := otlpmetrichttp.New(context.Background(), otlpmetrichttp.WithHTTPClient(client))
+		compression := otlpmetrichttp.NoCompression
+		if otlGzip("METRICS") {
+			compression = otlpmetrichttp.GzipCompression
+		}
+		exporter, err := otlpmetrichttp.New(context.Background(), otlpmetrichttp.WithHTTPClient(client), otlpmetrichttp.WithCompression(compression))
 		if err != nil {
 			return nil, nil, errMetricsExporter
 		}
@@ -142,7 +146,7 @@ func setup(cfg Config, stdout io.Writer) (func(context.Context) error, *Monitor,
 	} else {
 		handler = slog.NewMultiHandler(handlers...)
 	}
-	handler = levelHandler{min: level, next: handler}.WithAttrs(attrs)
+	handler = levelHandler{min: level, next: handler}
 	slog.SetDefault(slog.New(handler))
 	// SetDefault also exports what the standard log package writes. net/http
 	// uses it to report a broken answer of the monitoring service itself.

@@ -205,7 +205,11 @@ func TestOTLPEndpointFansOut(t *testing.T) {
 	var mu sync.Mutex
 	var received [][]byte
 	collector := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		body, _ := io.ReadAll(r.Body)
+		body, err := readOTLPBody(r)
+		if err != nil {
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
 		mu.Lock()
 		received = append(received, body)
 		mu.Unlock()
@@ -250,7 +254,11 @@ func TestOTLPEndpointExportsMetrics(t *testing.T) {
 	var mu sync.Mutex
 	var received [][]byte
 	collector := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		body, _ := io.ReadAll(r.Body)
+		body, err := readOTLPBody(r)
+		if err != nil {
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
 		mu.Lock()
 		received = append(received, body)
 		mu.Unlock()
