@@ -37,6 +37,10 @@ func (d AccessDecision) GatewayUnavailable() bool {
 func CheckNetworkAndGateway(ctx context.Context, address string, trusted []*net.IPNet, bearer bool, rule netaccess.Rule, verifier GatewayVerifier, passValues []string) AccessDecision {
 	out := AccessDecision{Network: CheckNetwork(address, trusted, bearer, rule)}
 	out.NetworkDenied = !out.Network.Allowed
+	if rule.Mode == "on" && out.NetworkDenied {
+		out.Refusal = "network"
+		return out
+	}
 	if rule.Gateway.Mode != "" && rule.Gateway.Mode != "off" {
 		settings := gateway.Settings{Provider: rule.Gateway.Provider, TeamDomain: rule.Gateway.TeamDomain, Audience: rule.Gateway.Audience}
 		if verifier == nil {
@@ -46,10 +50,7 @@ func CheckNetworkAndGateway(ctx context.Context, address string, trusted []*net.
 		}
 		out.GatewayDenied = !out.Gateway.Passed
 	}
-	if rule.Mode == "on" && out.NetworkDenied {
-		out.Refusal = "network"
-	}
-	if out.Refusal == "" && rule.Gateway.Mode == "on" && out.GatewayDenied {
+	if rule.Gateway.Mode == "on" && out.GatewayDenied {
 		out.Refusal = "gateway"
 	}
 	return out
