@@ -31,6 +31,9 @@ func ParseRule(data []byte, trusted []netip.Prefix) (Rule, error) {
 	decoder := yaml.NewDecoder(bytes.NewReader(data))
 	var document yaml.Node
 	if err := decoder.Decode(&document); err != nil {
+		if err == io.EOF {
+			return Rule{}, documentError(1, "empty network access document")
+		}
 		return Rule{}, err
 	}
 	var second yaml.Node
