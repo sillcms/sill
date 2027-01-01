@@ -93,6 +93,7 @@ func TestParseRuleRefusals(t *testing.T) {
 		trusted              []netip.Prefix
 	}{
 		{"empty text", "", "line 1: empty network access document", nil},
+		{"only a comment", "# no settings\n", "line 1: empty network access document", nil},
 		{"too large", string(large), "line 1: network access document is larger than 256 KiB", nil},
 		{"two documents", "version: 1\nmode: off\n---\nversion: 1\nmode: off\n", "line 3: exactly one document is allowed", nil},
 		{"anchor", "version: 1\nmode: off\nnetworks: &empty []\n", "line 3: anchors are not allowed", nil},
