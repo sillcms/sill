@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -331,7 +332,7 @@ func TestVerifierLimitsFetchesForUnknownKeyIDs(t *testing.T) {
 		t.Fatalf("initial pass = %+v", result)
 	}
 	for i := 0; i < 5; i++ {
-		pass := signPass(t, keys.rsa, "unknown-first", jose.RS256, cloudflareClaims(start))
+		pass := signPass(t, keys.rsa, "unknown-first-"+strconv.Itoa(i), jose.RS256, cloudflareClaims(start))
 		result := verifier.Check(t.Context(), settings, []string{pass})
 		if result.Passed || result.Reason != "bad_signature" {
 			t.Fatalf("unknown key pass %d = %+v, want bad_signature", i, result)
