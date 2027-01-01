@@ -113,6 +113,12 @@ func errorHandler(c fiber.Ctx, err error) error {
 }
 
 func mapError(err error) errorMapping {
+	if errors.Is(err, errGatewayRequired) {
+		return errorMapping{status: fiber.StatusForbidden, code: "gateway_required", detail: "a pass from the sign-in gateway is required"}
+	}
+	if errors.Is(err, errGatewayUnavailable) {
+		return errorMapping{status: fiber.StatusServiceUnavailable, code: "gateway_unavailable", detail: "the sign-in gateway cannot be checked"}
+	}
 	if errors.Is(err, errNetworkAccessConfigured) {
 		return errorMapping{status: fiber.StatusConflict, code: "network_access_configured", detail: "The allowed networks are set in the server's configuration; change ADMIN_NETWORK_ACCESS or ADMIN_NETWORK_ACCESS_FILE and restart the server."}
 	}
