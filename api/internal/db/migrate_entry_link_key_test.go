@@ -23,9 +23,9 @@ func TestMigration152RekeysLinks(t *testing.T) {
 	pool := testdb.Open(t)
 	ctx := t.Context()
 	t.Cleanup(func() {
-		// Without this, Migrate leaves the functions of 149 in place, or those of
-		// 152 that 154 and 157 replace.
-		forget(t, pool, 152, 154, 157)
+		// Without this, Migrate leaves the functions of 149 in place, those of
+		// 152 that 154 and 157 replace, and the index that 164 drops.
+		forget(t, pool, 152, 154, 157, 164)
 		if err := db.Migrate(context.Background(), pool); err != nil {
 			t.Errorf("restore migrations: %v", err)
 		}
@@ -81,7 +81,7 @@ func beforeMigration154(t *testing.T) *pgxpool.Pool {
 	t.Helper()
 	pool := testdb.Open(t)
 	t.Cleanup(func() {
-		forget(t, pool, 154, 157)
+		forget(t, pool, 154, 157, 164)
 		if err := db.Migrate(context.Background(), pool); err != nil {
 			t.Errorf("restore migrations: %v", err)
 		}
