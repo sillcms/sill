@@ -1,12 +1,15 @@
 package httpapi_test
 
 import (
+	"encoding/json"
 	"io"
+	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 
 	"github.com/google/uuid"
+	"gocms/api/internal/auth"
 	"gocms/api/internal/httpapi"
 	"gocms/api/internal/netaccess"
 	"gocms/api/internal/testdb"
@@ -61,5 +64,77 @@ func TestNetworkAccessRefusesBeforeCredentials(t *testing.T) {
 				t.Fatalf("private detail in %s", body)
 			}
 		})
+	}
+}
+
+func TestNetworkAccessSettings(t *testing.T) {
+	var store *netaccess.Store
+	app, pool := newApp(t, func(d *httpapi.Deps) {
+		store = netaccess.NewStore(d.Pool, nil)
+		d.NetworkAccessStore = store
+		d.NetworkAccessOff = true
+	})
+	const base = "/api/v1/admin/security/network-access"
+	status, body := request(t, app, "GET", base, adminToken, "")
+	if status != 200 || !strings.Contains(string(body), `"source":"environment"`) {
+		t.Fatalf("read = %d %s", status, body)
+	}
+	status, body = request(t, app, "PUT", base, adminToken, `{"mode":"off","networks":[]}`)
+	if status != 403 {
+		t.Fatalf("token write = %d %s", status, body)
+	}
+	authStore := auth.NewStore(pool)
+	user, err := authStore.CreateUser(t.Context(), "network@example.test", "Network admin", auth.RoleAdministrator)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = user
+	reset, _, err := authStore.CreateResetToken(t.Context(), "network@example.test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := authStore.ResetPassword(t.Context(), reset, "long-test-password"); err != nil {
+		t.Fatal(err)
+	}
+	resp := login(t, app, "network@example.test", "long-test-password")
+	cookie := sessionCookie(t, resp)
+	put := func(body string) (int, []byte) {
+		t.Helper()
+		req := httptest.NewRequest("PUT", base, strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set(auth.CSRFHeader, "1")
+		req.AddCookie(cookie)
+		r, err := app.Test(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer r.Body.Close()
+		b, err := io.ReadAll(r.Body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return r.StatusCode, b
+	}
+	status, body = put(`{"mode":"watch","networks":[]}`)
+	if status != http.StatusOK {
+		t.Fatalf("save = %d %s", status, body)
+	}
+	var saved struct {
+		Data netaccess.State `json:"data"`
+	}
+	if err := json.Unmarshal(body, &saved); err != nil {
+		t.Fatal(err)
+	}
+	status, body = put(`{"mode":"off","networks":[]}`)
+	if status != 409 {
+		t.Fatalf("missing version = %d %s", status, body)
+	}
+	status, body = put(`{"mode":"on","networks":[],"version":"` + saved.Data.Version.String() + `"}`)
+	if status != 422 || !strings.Contains(string(body), `"code":"would_lock_out"`) {
+		t.Fatalf("lockout = %d %s", status, body)
+	}
+	status, body = request(t, app, "POST", base+"/check", adminToken, `{"address":"192.0.2.1"}`)
+	if status != 200 || !strings.Contains(string(body), `"allowed_for_people":false`) {
+		t.Fatalf("check = %d %s", status, body)
 	}
 }
