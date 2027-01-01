@@ -771,6 +771,58 @@ func TestNetworkAccessAuditWrites(t *testing.T) {
 	}
 }
 
+func TestNetworkAccessMatchesPathsTheWayTheRouterDoes(t *testing.T) {
+	pool := testdb.Open(t)
+	store := netaccess.NewStore(pool, nil)
+	if _, err := store.Save(t.Context(), "on", []netaccess.NetworkInput{{ID: "office", Name: "Office", Range: "192.0.2.0/24", Use: "all"}}, uuid.Nil, uuid.Nil, "192.0.2.1", nil); err != nil {
+		t.Fatal(err)
+	}
+	follower := netaccess.NewFollower(store, nil)
+	if err := follower.Refresh(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	app, _ := newAppWithPool(t, pool, func(d *httpapi.Deps) {
+		d.NetworkAccess = follower
+	})
+	send := func(method, target string) (int, string) {
+		t.Helper()
+		req := httptest.NewRequest(method, target, strings.NewReader(`{}`))
+		req.Header.Set("Content-Type", "application/json")
+		resp, err := app.Test(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = resp.Body.Close() }()
+		body, err := io.ReadAll(resp.Body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return resp.StatusCode, string(body)
+	}
+	for _, target := range []string{
+		"/API/V1/ADMIN/ME",
+		"/api/v1/admin/me/",
+		"/api/v1/admin//me",
+		"/api/v1/admin/%6de",
+	} {
+		status, body := send(http.MethodGet, target)
+		if status != http.StatusForbidden || !strings.Contains(body, `"code":"network_not_allowed"`) {
+			t.Errorf("covered path %s = %d %s, want the network refusal", target, status, body)
+		}
+	}
+	for _, target := range []string{
+		"/API/V1/ADMIN/INTEGRATIONS/EMAIL/WEBHOOKS/mailgun",
+		"/api/v1/admin/integrations/email/webhooks/mailgun/",
+		"/api/v1/admin/integrations/email//webhooks/mailgun",
+		"/api/v1/admin/integrations/email/%77ebhooks/mailgun",
+	} {
+		status, body := send(http.MethodPost, target)
+		if status == http.StatusForbidden && strings.Contains(body, `"code":"network_not_allowed"`) {
+			t.Errorf("excepted webhook path %s got the network refusal", target)
+		}
+	}
+}
+
 func TestNetworkAccessWalksEveryRoute(t *testing.T) {
 	pool := testdb.Open(t)
 	store := netaccess.NewStore(pool, nil)

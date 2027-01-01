@@ -1559,14 +1559,15 @@ func (d *frontDoor) fetchAPIPath(c fiber.Ctx, method, requestPath string) (*orig
 }
 
 func (d *frontDoor) handleOAuthAPI(c fiber.Ctx) error {
-	if d.networkAccess != nil && !d.networkAccessOff && !strings.HasPrefix(c.Path(), "/.well-known/") {
+	networkPath := netaccess.PathKey(c.Path())
+	if d.networkAccess != nil && !d.networkAccessOff && networkPath != "/.well-known/oauth-protected-resource" && networkPath != "/.well-known/oauth-authorization-server" {
 		rule, ready := d.networkAccess.Current()
 		c.Set(fiber.HeaderCacheControl, "no-store")
 		if !ready {
 			return c.SendStatus(fiber.StatusServiceUnavailable)
 		}
 		address := ClientIP(c, d.trustedProxies)
-		bearer := strings.HasPrefix(c.Get(fiber.HeaderAuthorization), "Bearer ") && !strings.EqualFold(strings.TrimRight(c.Path(), "/"), "/oauth/authorize")
+		bearer := strings.HasPrefix(c.Get(fiber.HeaderAuthorization), "Bearer ") && networkPath != "/oauth/authorize"
 		decision := netaccess.Check(address, bearer, rule)
 		if !decision.Allowed && d.networkAccessCounter != nil && (rule.Mode == "watch" || rule.Mode == "on") {
 			d.networkAccessCounter.Record(netaccess.Attempt{
@@ -1574,7 +1575,7 @@ func (d *frontDoor) handleOAuthAPI(c fiber.Ctx) error {
 			})
 		}
 		if rule.Mode == "on" && !decision.Allowed {
-			if strings.EqualFold(strings.TrimRight(c.Path(), "/"), "/oauth/authorize") {
+			if networkPath == "/oauth/authorize" {
 				c.Set(fiber.HeaderContentType, "text/html; charset=utf-8")
 				return c.Status(fiber.StatusForbidden).SendString("<!doctype html><html lang=\"en\"><title>Network not allowed</title><h1>Network not allowed</h1><p>Connect to an allowed network to continue.</p></html>")
 			}

@@ -3,7 +3,6 @@ package httpapi
 import (
 	"net"
 	"net/netip"
-	"path"
 	"strings"
 	"time"
 
@@ -19,7 +18,7 @@ type networkRefusal struct{ address string }
 func (e networkRefusal) Error() string { return "network not allowed" }
 
 func networkPath(raw string) string {
-	return strings.ToLower(path.Clean("/" + raw))
+	return netaccess.PathKey(raw)
 }
 
 func registerNetworkAccessRoutes(adm fiber.Router, d Deps) {
