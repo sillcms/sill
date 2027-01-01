@@ -34,7 +34,10 @@ func (f *fakeMonitoring) Status() logging.MonitoringStatus {
 	return f.status
 }
 
-func (f *fakeMonitoring) TestLog(ctx context.Context) (logging.MonitoringTestResult, error) {
+func (f *fakeMonitoring) TestLogIf(_ context.Context, current func() bool) (logging.MonitoringTestResult, error) {
+	if !current() {
+		return logging.MonitoringTestResult{}, logging.ErrMonitoringSwitched
+	}
 	call := f.calls.Add(1)
 	if f.during != nil {
 		f.during()

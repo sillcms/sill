@@ -16,7 +16,7 @@ import (
 
 type monitoringSource interface {
 	Status() logging.MonitoringStatus
-	TestLog(context.Context) (logging.MonitoringTestResult, error)
+	TestLogIf(context.Context, func() bool) (logging.MonitoringTestResult, error)
 }
 
 type monitoringConnectionStore interface {
@@ -324,12 +324,9 @@ func registerMonitoringRoutes(adm fiber.Router, d Deps) {
 			runsShown = func() bool { return d.MonitoringFollows != nil && d.MonitoringFollows(shown) }
 		}
 		otherVersion := fiber.NewError(fiber.StatusConflict, "The server that answered is taking over a change of this connection. Try again in a minute.")
-		if !runsShown() {
-			return otherVersion
-		}
-		result, err := d.Monitoring.TestLog(c.Context())
+		result, err := d.Monitoring.TestLogIf(c.Context(), runsShown)
 		switch {
-		case !runsShown():
+		case errors.Is(err, logging.ErrMonitoringSwitched), !runsShown():
 			return otherVersion
 		case errors.Is(err, logging.ErrMonitoringLogsOff):
 			return fiber.NewError(fiber.StatusConflict, "logs are not being sent")

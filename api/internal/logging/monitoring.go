@@ -60,6 +60,7 @@ type MonitoringTestResult struct {
 var (
 	ErrMonitoringLogsOff     = errors.New("logs are not being sent")
 	ErrMonitoringTestRunning = errors.New("a monitoring test is already running")
+	ErrMonitoringSwitched    = errors.New("the monitoring exporters are not the expected ones")
 )
 
 // Monitor keeps the status of this server's log and metrics exports.
@@ -111,6 +112,12 @@ func (m *Monitor) Status() MonitoringStatus {
 // TestLog sends one log record through the monitoring test exporter. It waits
 // for the service's answer, for ten seconds at most.
 func (m *Monitor) TestLog(ctx context.Context) (MonitoringTestResult, error) {
+	return m.TestLogIf(ctx, func() bool { return true })
+}
+
+// TestLogIf sends the test only when current still holds after the exporter was
+// picked. A switch after that closes this exporter; it never redirects the test.
+func (m *Monitor) TestLogIf(ctx context.Context, current func() bool) (MonitoringTestResult, error) {
 	if m == nil {
 		return MonitoringTestResult{}, ErrMonitoringLogsOff
 	}
@@ -122,6 +129,9 @@ func (m *Monitor) TestLog(ctx context.Context) (MonitoringTestResult, error) {
 		return MonitoringTestResult{}, ErrMonitoringTestRunning
 	}
 	defer test.mu.Unlock()
+	if !current() {
+		return MonitoringTestResult{}, ErrMonitoringSwitched
+	}
 
 	testCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()

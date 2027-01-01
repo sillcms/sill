@@ -459,6 +459,7 @@ test('a save that ends after its form was closed leaves a newly opened form alon
   const answer = api.hold();
   await pressInDialog('Save');
   const cancel = [...(dialog()?.querySelectorAll('button') ?? [])].find((b) => b.textContent === 'Cancel');
+  expect(cancel).toBeDefined();
   await act(async () => cancel?.click());
   expect(dialog()).not.toBeNull();
   await act(async () => dialog()?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })));

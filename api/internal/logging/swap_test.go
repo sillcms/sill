@@ -672,3 +672,32 @@ func TestANilMonitorSendsNoTestLog(t *testing.T) {
 		t.Fatalf("error = %v, want %v", err, ErrMonitoringLogsOff)
 	}
 }
+
+func TestATestLogNeverGoesToTheServiceThatReplacedItsOwn(t *testing.T) {
+	shutdown, monitor := swapTestSetup(t)
+	defer func() { _ = shutdown(context.Background()) }()
+	connect := func(receiver *otlLogReceiver) {
+		t.Helper()
+		collector := httptest.NewServer(http.HandlerFunc(receiver.serve))
+		t.Cleanup(collector.Close)
+		if err := monitor.Swap(t.Context(), &ExporterConfig{
+			Address: collector.URL, HeaderName: "x-api-key", Key: Secret("key"), Logs: true, Transport: collector.Client().Transport,
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, stillCurrent := range []bool{true, false} {
+		earlier, later := &otlLogReceiver{}, &otlLogReceiver{}
+		connect(earlier)
+		result, err := monitor.TestLogIf(t.Context(), func() bool {
+			connect(later)
+			return stillCurrent
+		})
+		if err == nil || result.Accepted {
+			t.Fatalf("test log during a switch = %+v, %v, want an error", result, err)
+		}
+		if earlier.count() != 0 || later.count() != 0 {
+			t.Fatalf("test log during a switch reached the earlier service %d and the later one %d times, want neither", earlier.count(), later.count())
+		}
+	}
+}
