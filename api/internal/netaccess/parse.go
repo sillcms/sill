@@ -2,6 +2,7 @@ package netaccess
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"io"
 	"net/netip"
@@ -31,13 +32,13 @@ func ParseRule(data []byte, trusted []netip.Prefix) (Rule, error) {
 	decoder := yaml.NewDecoder(bytes.NewReader(data))
 	var document yaml.Node
 	if err := decoder.Decode(&document); err != nil {
-		if err == io.EOF {
+		if errors.Is(err, io.EOF) {
 			return Rule{}, documentError(1, "empty network access document")
 		}
 		return Rule{}, err
 	}
 	var second yaml.Node
-	if err := decoder.Decode(&second); err != io.EOF {
+	if err := decoder.Decode(&second); !errors.Is(err, io.EOF) {
 		if err != nil {
 			return Rule{}, err
 		}
@@ -229,8 +230,8 @@ func networkPrefix(index int, name string) string {
 }
 
 func validateDocumentError(err error, modeNode, networksNode *yaml.Node, positions []networkPosition) error {
-	validation, ok := err.(ValidationError)
-	if !ok {
+	var validation ValidationError
+	if !errors.As(err, &validation) {
 		return err
 	}
 	if validation.Field == "mode" {
