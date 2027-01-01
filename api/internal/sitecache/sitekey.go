@@ -11,7 +11,7 @@ import (
 // the API, and from the renderer to the API.
 const SiteKeyHeader = "X-Sill-Site-Key"
 
-// NetworkCheckedHeader carries the site key when the front door has already
+// NetworkCheckedHeader carries the process-local network key when the front door has already
 // applied the network rule to an OAuth request it forwards inside the process.
 const NetworkCheckedHeader = "X-Sill-Network-Checked"
 
