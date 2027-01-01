@@ -11,6 +11,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -115,7 +116,7 @@ func TestMonitoringTestLogFailureCodes(t *testing.T) {
 			defer collector.Close()
 			shutdown, monitor := monitoringLogsSetup(t, collector.URL+"/hidden-path")
 
-			result, err := monitor.TestLog(context.Background())
+			result, err := monitor.TestLogIf(context.Background(), func() bool { return true })
 			if err != nil {
 				t.Fatalf("test log: %v", err)
 			}
@@ -150,7 +151,7 @@ func TestMonitoringTestLogSuccessAfterFailure(t *testing.T) {
 	defer collector.Close()
 	shutdown, monitor := monitoringLogsSetup(t, collector.URL)
 
-	failed, err := monitor.TestLog(context.Background())
+	failed, err := monitor.TestLogIf(context.Background(), func() bool { return true })
 	if err != nil {
 		t.Fatalf("first test log: %v", err)
 	}
@@ -158,7 +159,7 @@ func TestMonitoringTestLogSuccessAfterFailure(t *testing.T) {
 		t.Fatalf("first result = %+v, want service_error", failed)
 	}
 	answer.Store(http.StatusOK)
-	accepted, err := monitor.TestLog(context.Background())
+	accepted, err := monitor.TestLogIf(context.Background(), func() bool { return true })
 	if err != nil {
 		t.Fatalf("second test log: %v", err)
 	}
@@ -228,7 +229,7 @@ func TestMonitoringLogPartialSuccessIsRejected(t *testing.T) {
 	defer collector.Close()
 	shutdown, monitor := monitoringLogsSetup(t, collector.URL)
 
-	result, err := monitor.TestLog(context.Background())
+	result, err := monitor.TestLogIf(context.Background(), func() bool { return true })
 	if err != nil {
 		t.Fatalf("test log: %v", err)
 	}
@@ -280,7 +281,7 @@ func TestMonitoringTLSStaysOffWhenOneConfiguredFileIsBad(t *testing.T) {
 	t.Setenv("OTEL_EXPORTER_OTLP_LOGS_CLIENT_KEY", missing)
 	shutdown, monitor := monitoringLogsSetup(t, collector.URL)
 
-	result, err := monitor.TestLog(context.Background())
+	result, err := monitor.TestLogIf(context.Background(), func() bool { return true })
 	if err != nil {
 		t.Fatalf("test log: %v", err)
 	}
@@ -343,7 +344,7 @@ func TestMonitoringMetricPartialSuccessIsRejected(t *testing.T) {
 func TestMonitoringTestLogTransportFailureCodes(t *testing.T) {
 	t.Run("unreachable", func(t *testing.T) {
 		shutdown, monitor := monitoringLogsSetup(t, "http://127.0.0.1:1")
-		result, err := monitor.TestLog(context.Background())
+		result, err := monitor.TestLogIf(context.Background(), func() bool { return true })
 		if err != nil {
 			t.Fatalf("test log: %v", err)
 		}
@@ -359,7 +360,7 @@ func TestMonitoringTestLogTransportFailureCodes(t *testing.T) {
 		}))
 		defer collector.Close()
 		shutdown, monitor := monitoringLogsSetup(t, collector.URL)
-		result, err := monitor.TestLog(context.Background())
+		result, err := monitor.TestLogIf(context.Background(), func() bool { return true })
 		if err != nil {
 			t.Fatalf("test log: %v", err)
 		}
@@ -378,7 +379,7 @@ func TestMonitoringTestLogTransportFailureCodes(t *testing.T) {
 		t.Setenv("OTEL_EXPORTER_OTLP_TIMEOUT", "5000")
 		t.Setenv("OTEL_EXPORTER_OTLP_LOGS_TIMEOUT", "20")
 		shutdown, monitor := monitoringLogsSetup(t, collector.URL)
-		result, err := monitor.TestLog(context.Background())
+		result, err := monitor.TestLogIf(context.Background(), func() bool { return true })
 		if err != nil {
 			t.Fatalf("test log: %v", err)
 		}
@@ -430,7 +431,7 @@ func TestMonitoringCertificateVariable(t *testing.T) {
 	t.Setenv("OTEL_EXPORTER_OTLP_LOGS_CERTIFICATE", certFile)
 	shutdown, monitor := monitoringLogsSetup(t, collector.URL)
 
-	result, err := monitor.TestLog(context.Background())
+	result, err := monitor.TestLogIf(context.Background(), func() bool { return true })
 	if err != nil {
 		t.Fatalf("test log: %v", err)
 	}
@@ -501,7 +502,7 @@ func TestMonitoringTestLogKeepsItsOwnFailure(t *testing.T) {
 	defer others.Wait()
 	defer close(stop)
 	for range 200 {
-		result, err := monitor.TestLog(t.Context())
+		result, err := monitor.TestLogIf(t.Context(), func() bool { return true })
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -531,7 +532,7 @@ func TestMonitoringWarningIsAccepted(t *testing.T) {
 	defer collector.Close()
 	shutdown, monitor := monitoringSetup(t, collector.URL)
 
-	result, err := monitor.TestLog(t.Context())
+	result, err := monitor.TestLogIf(t.Context(), func() bool { return true })
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -570,7 +571,7 @@ func TestMonitoringRedirects(t *testing.T) {
 			shutdown, monitor := monitoringLogsSetup(t, collector.URL)
 			defer func() { _ = shutdown(context.Background()) }()
 
-			result, err := monitor.TestLog(t.Context())
+			result, err := monitor.TestLogIf(t.Context(), func() bool { return true })
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -597,11 +598,11 @@ func TestMonitoringRunsOneTestLogAtATime(t *testing.T) {
 
 	first := make(chan error, 1)
 	go func() {
-		_, err := monitor.TestLog(context.Background())
+		_, err := monitor.TestLogIf(context.Background(), func() bool { return true })
 		first <- err
 	}()
 	<-arrived
-	_, err := monitor.TestLog(t.Context())
+	_, err := monitor.TestLogIf(t.Context(), func() bool { return true })
 	close(answer)
 	if !errors.Is(err, ErrMonitoringTestRunning) {
 		t.Errorf("second test log = %v, want %v", err, ErrMonitoringTestRunning)
@@ -628,7 +629,7 @@ func TestMonitoringTestLogKeepsTheAnswerOutOfTheServerLog(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	result, err := monitor.TestLog(t.Context())
+	result, err := monitor.TestLogIf(t.Context(), func() bool { return true })
 	if err != nil || result.Failure != "key_refused" {
 		t.Fatalf("result = %+v, %v, want key_refused", result, err)
 	}
@@ -650,7 +651,7 @@ func TestMonitoringTestLogAfterShutdownIsNotAccepted(t *testing.T) {
 	if err := shutdown(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	if result, err := monitor.TestLog(t.Context()); !errors.Is(err, ErrMonitoringLogsOff) {
+	if result, err := monitor.TestLogIf(t.Context(), func() bool { return true }); !errors.Is(err, ErrMonitoringLogsOff) {
 		t.Fatalf("result = %+v, %v, want %v", result, err, ErrMonitoringLogsOff)
 	}
 }
@@ -668,7 +669,7 @@ func TestMonitoringNeverFollowsARedirectToAnotherHost(t *testing.T) {
 	shutdown, monitor := monitoringLogsSetup(t, collector.URL)
 	defer func() { _ = shutdown(context.Background()) }()
 
-	result, err := monitor.TestLog(t.Context())
+	result, err := monitor.TestLogIf(t.Context(), func() bool { return true })
 	if err != nil || result.Failure != "not_found" {
 		t.Errorf("result = %+v, %v, want not_found", result, err)
 	}
@@ -724,5 +725,11 @@ func TestMonitoringRefusesHTTPAfterHTTPS(t *testing.T) {
 	}
 	if err := keepPost(step("http://collector.example/plain"), []*http.Request{first, second}); !errors.Is(err, http.ErrUseLastResponse) {
 		t.Errorf("HTTP to HTTPS to HTTP = %v, want it refused", err)
+	}
+}
+
+func TestMonitorRequiresAVersionCheck(t *testing.T) {
+	if _, ok := reflect.TypeFor[*Monitor]().MethodByName("TestLog"); ok {
+		t.Fatal("Monitor exposes TestLog; callers must use TestLogIf")
 	}
 }

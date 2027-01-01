@@ -109,12 +109,6 @@ func (m *Monitor) Status() MonitoringStatus {
 	return MonitoringStatus{Logs: m.logs.Load().snapshot(), Metrics: m.metrics.Load().snapshot()}
 }
 
-// TestLog sends one log record through the monitoring test exporter. It waits
-// for the service's answer, for ten seconds at most.
-func (m *Monitor) TestLog(ctx context.Context) (MonitoringTestResult, error) {
-	return m.TestLogIf(ctx, func() bool { return true })
-}
-
 // TestLogIf sends the test only when current still holds after the exporter was
 // picked. A switch after that closes this exporter; it never redirects the test.
 func (m *Monitor) TestLogIf(ctx context.Context, current func() bool) (MonitoringTestResult, error) {
@@ -175,7 +169,7 @@ type captureProcessor struct {
 
 func (p *captureProcessor) Enabled(context.Context, otellog.EnabledParameters) bool { return true }
 
-// OnEmit keeps the error for TestLog, which answers with it. A returned error
+// OnEmit keeps the error for TestLogIf, which answers with it. A returned error
 // would also reach the server log.
 func (p *captureProcessor) OnEmit(ctx context.Context, record *otellog.Record) error {
 	err := p.exporter.Export(ctx, []otellog.Record{*record})
