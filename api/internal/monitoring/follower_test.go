@@ -609,13 +609,24 @@ func TestFollowerWarnsOncePerFailedVersion(t *testing.T) {
 		t.Fatal(err)
 	}
 	next()
-	finish(failure)
-	next()
-	check(2)
-	finish(failure)
-	next()
-	check(2)
+	finish(nil)
+	for deadline := time.Now().Add(3 * time.Second); !follower.Follows(connection.Version); time.Sleep(time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("renamed connection never followed")
+		}
+	}
 	if _, err := pool.Exec(t.Context(), `UPDATE monitoring_connections SET version = $1 WHERE id = $2`, firstVersion, connection.ID); err != nil {
+		t.Fatal(err)
+	}
+	next()
+	finish(failure)
+	next()
+	check(2)
+	finish(failure)
+	next()
+	check(2)
+	label = "Another version"
+	if _, err := store.Update(t.Context(), connection.ID, firstVersion, monitoring.Settings{Label: &label}); err != nil {
 		t.Fatal(err)
 	}
 	finish(failure)
