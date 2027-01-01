@@ -71,6 +71,7 @@ import { Popover, Tooltip } from '../ui/Overlay';
 import { CommandPalette } from './CommandPalette';
 import { PublishState } from './PublishState';
 import { ImpersonationBanner } from './ImpersonationBanner';
+import { shareBarHeight } from './bar-height';
 import { ThemeSwitcher } from './ThemeSwitcher';
 import { TwoStepBanner } from './TwoStepBanner';
 import './shell.css';
@@ -228,7 +229,7 @@ export function Shell({ user, children }: { user: Profile; children: ReactNode }
             ) : (
               user.two_factor_deadline && <TwoStepBanner deadline={user.two_factor_deadline} />
             )}
-            <header className="shell-top">
+            <header className="shell-top" ref={shareBarHeight}>
               <IconButton
                 label={sidebar === 'slim' ? 'Expand sidebar' : 'Collapse sidebar'}
                 className="shell-toggle"
