@@ -75,8 +75,13 @@ func TestNetworkAccessRefusesBeforeCredentials(t *testing.T) {
 			if resp.StatusCode != 403 || resp.Header.Get("Cache-Control") != "no-store" {
 				t.Fatalf("status = %d, headers = %v, body = %s", resp.StatusCode, resp.Header, body)
 			}
-			if path != "/oauth/authorize" && !strings.Contains(string(body), `"code":"network_not_allowed"`) {
-				t.Fatalf("body = %s", body)
+			if path == "/oauth/authorize" {
+				text := strings.ToLower(string(body))
+				if !strings.Contains(resp.Header.Get("Content-Type"), "text/html") || strings.Contains(text, "<script") || strings.Contains(text, "<style") || strings.Contains(text, "style=") {
+					t.Fatalf("OAuth page type %q body %s, want plain HTML without inline script or style", resp.Header.Get("Content-Type"), body)
+				}
+			} else if !strings.Contains(string(body), `"code":"network_not_allowed"`) || !strings.Contains(string(body), `"address":"0.0.0.0"`) {
+				t.Fatalf("body = %s, want network_not_allowed with the caller's address", body)
 			}
 			if strings.Contains(string(body), "Office") || strings.Contains(string(body), "secret") {
 				t.Fatalf("private detail in %s", body)
