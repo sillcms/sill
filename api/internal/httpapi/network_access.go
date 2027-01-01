@@ -188,7 +188,8 @@ func networkExcepted(method, p string) bool {
 			continue
 		}
 		if exception.prefix {
-			if strings.HasPrefix(p, exception.path) {
+			base := strings.TrimSuffix(exception.path, "/")
+			if p == base || strings.HasPrefix(p, base+"/") {
 				return true
 			}
 			continue
