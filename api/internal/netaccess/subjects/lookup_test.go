@@ -2,11 +2,12 @@ package subjects_test
 
 import (
 	"fmt"
+	"testing"
+	"time"
+
 	"gocms/api/internal/auth"
 	"gocms/api/internal/netaccess/subjects"
 	"gocms/api/internal/testdb"
-	"testing"
-	"time"
 )
 
 func TestLookupUsesClockForFivePerSecond(t *testing.T) {
