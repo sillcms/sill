@@ -899,6 +899,29 @@ func TestSkippedUploadClearsNoHeldChanges(t *testing.T) {
 	}
 }
 
+func TestRunOfAnotherKindClearsNoHeldChanges(t *testing.T) {
+	pool := testPool(t)
+	clearPendingWork(t, pool)
+	entry := uuid.New()
+	actor := createEditor(t, pool, "Holder")
+	worker := NewWorker(pool, Settings{Debounce: time.Millisecond})
+	skipped := finishChangeRun(t, pool, worker, "entry:"+entry.String(), Change{Kind: KindPublish, ActorID: &actor.ID, Summary: "Published 'Still held'", EntryID: &entry}, nil, &runReport{uploadSkipped: true})
+	purge := finishChangeRun(t, pool, worker, "site", Change{Kind: KindRepurge}, nil, &runReport{})
+	var kind string
+	if err := pool.QueryRow(context.Background(), `SELECT kind FROM deploys WHERE id = $1`, purge).Scan(&kind); err != nil {
+		t.Fatalf("read purge kind: %v", err)
+	}
+	if kind != KindCachePurge {
+		t.Fatalf("purge kind = %q, want %q", kind, KindCachePurge)
+	}
+
+	payload := finishedPayload(t, pool, skipped)
+	held, _ := payload["held"].([]any)
+	if len(held) != 1 || payload["changes_count"] != float64(1) {
+		t.Fatalf("payload after a cache purge = %#v, want its held change and count", payload)
+	}
+}
+
 func TestSkippedUploadKeepsItsUpdates(t *testing.T) {
 	pool := testPool(t)
 	ctx := context.Background()
