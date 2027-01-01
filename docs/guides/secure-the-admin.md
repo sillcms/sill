@@ -21,7 +21,7 @@ A network rule is an extra lock. Keep the settings above also when the admin is 
 | Your situation | Choose |
 | --- | --- |
 | People work from anywhere, and there is no VPN | A public admin with two-step sign-in for everyone |
-| The company has a VPN with a fixed internet address | [Allow only that address](#allow-only-your-companys-addresses) at the proxy |
+| The company has a VPN with a fixed internet address | [Allow only that address](#allow-only-your-companys-addresses), in Sill or at the proxy |
 | The server and your people are in one private network | [No public address for the admin](#give-the-admin-no-public-address) |
 | The company uses a sign-in gateway | [Put the gateway in front](#put-a-company-gateway-in-front) |
 
@@ -42,7 +42,7 @@ These use the admin's address, so they need the network too:
 
 Leave one address open if Resend or Mailgun [reports returned mail](email.md#learn-of-returned-mail) to Sill: the paths under `/api/v1/admin/integrations/email/webhooks/`. Sill accepts a report there only with the provider's valid signature.
 
-The [MCP endpoint](mcp.md) belongs on a private address in every setup. Connecting an app over OAuth also uses `/oauth/authorize` and `/oauth/token` on the site's address. A rule on the admin's address doesn't cover those two.
+The [MCP endpoint](mcp.md) belongs on a private address in every setup. Connecting an app over OAuth also uses `/oauth/authorize` and `/oauth/token` on the site's address. A rule at the proxy for the admin's address doesn't cover those two. Sill's own list does.
 
 ## Allow only your company's addresses
 
@@ -53,6 +53,25 @@ Ask your network team for the address your VPN uses **on the internet**, often c
 - **Be careful with addresses from `100.64.` to `100.127.`** This range, `100.64.0.0/10`, is [shared by internet providers](https://www.rfc-editor.org/rfc/rfc6598.html) for their own networks, so it doesn't identify a company. [Tailscale gives devices addresses from it](https://tailscale.com/docs/concepts/tailscale-ip-addresses) too. Allow it only when nothing but your tailnet can reach the admin's port.
 - **All admin traffic must go through the VPN.** With a split tunnel, a person's browser may reach the admin from their home address and be refused.
 - **Home and mobile addresses change**, so they make a poor list.
+
+### Set the list in Sill
+
+Sill can check the address itself, before anyone signs in. The list covers the admin, its sign-in page, API tokens, MCP and connecting apps. The public site, comments, preview links and the mail provider's reports stay open. Only administrators can change it.
+
+1. [Check that Sill sees people's own addresses](#check-that-sill-sees-peoples-own-addresses). Behind a proxy that `TRUSTED_PROXIES` doesn't name, Sill refuses to turn the list on.
+2. Connect to the VPN and open **Security** in the admin. The **Network access** card shows the address you are at.
+3. Select **Add network**, and enter a name and the VPN's address or range. Add the IPv6 range the same way. For a build server, choose **API tokens only**: its address then can't be used to sign in.
+4. Choose **Watch only** and save. Nobody is blocked yet. After a few working days, look at **Would have been blocked, last 7 days** and add what is missing.
+5. Choose **Only from allowed networks** and save. Sill refuses the change if your own address isn't in the list.
+6. Select **Keep it on** within 10 minutes. Without that answer, Sill goes back to the rule from before.
+
+People outside the list see a page that asks them to connect to the company network and shows their address. To find out whether someone could get in, enter their address under **Check an address**.
+
+If nobody can get in any more, set `ADMIN_NETWORK_ACCESS=off` on every server of the site and restart Sill. The list stays stored but isn't applied. Correct it, remove the setting and restart again.
+
+### Set the list at the proxy
+
+The proxy refuses people before their request reaches Sill, so it also protects the admin's own pages and files. You can use both lists. Correct both when an address changes.
 
 With Caddy as the proxy, replace the admin's block with this one. The addresses are examples:
 
@@ -118,7 +137,8 @@ Never trust a whole network in `TRUSTED_PROXIES`. Every computer in it could the
 
 | What they see | Cause | What to do |
 | --- | --- | --- |
-| The proxy's `403` text | Their address isn't in the list | Connect to the VPN. If it is on, compare its exit address with the list |
+| "Connect to your company network", with their address | Their address isn't in the list in Sill | Connect to the VPN and select **Try again**. If it is on, an administrator adds the address shown |
+| The proxy's `403` text | Their address isn't in the list at the proxy | Connect to the VPN. If it is on, compare its exit address with the list |
 | The gateway's sign-in page again and again | The gateway's policy doesn't include them | Change the policy at the gateway |
 | Sill's sign-in page refuses them | The network is fine; the account isn't | See [Help someone who lost their device](admin.md#help-someone-who-lost-their-device) |
 | The admin opens, but passkeys fail | The address they opened isn't in `WEBAUTHN_ORIGINS` | Correct it and restart Sill |
