@@ -9,6 +9,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+
 	"gocms/api/internal/logging"
 	"gocms/api/internal/monitoring"
 	"gocms/api/internal/testdb"
@@ -134,7 +137,7 @@ func TestFollowerFindsAMissedChangeAtTheCheckInterval(t *testing.T) {
 	waitForStatus(t, monitor, true, strings.TrimPrefix(secondCollector.URL, "http://"))
 }
 
-func TestFollowerKeepsWhatRunsWhenTheKeyIsUnreadable(t *testing.T) {
+func TestFollowerSendsNothingWhenTheNewKeyIsUnreadable(t *testing.T) {
 	pool := testdb.Open(t)
 	readable, err := monitoring.NewStore(pool, "test session encryption key", true)
 	if err != nil {
@@ -170,10 +173,8 @@ func TestFollowerKeepsWhatRunsWhenTheKeyIsUnreadable(t *testing.T) {
 	if _, err := rotated.Replace(t.Context(), connection.ID, connection.Version, replacement); err != nil {
 		t.Fatal(err)
 	}
-	time.Sleep(150 * time.Millisecond)
-	if status := monitor.Status().Logs; !status.On || status.Host != firstHost {
-		t.Fatalf("status with an unreadable key = %+v, want the first connection still running", status)
-	}
+	// The replaced service must not get this server's records any longer.
+	waitForStatus(t, monitor, false, "")
 }
 
 func TestFollowerStopsWhenTheConnectionIsOffAndItsKeyUnreadable(t *testing.T) {
@@ -228,4 +229,84 @@ func TestExportTransportNeverDialsCloudMetadata(t *testing.T) {
 			t.Errorf("dial %s = %v, want it refused before connecting", address, err)
 		}
 	}
+}
+
+// refuseListen makes every LISTEN fail, as a connection pooler in transaction
+// mode can, while ordinary queries work.
+type refuseListen struct{}
+
+func (refuseListen) TraceQueryStart(ctx context.Context, _ *pgx.Conn, data pgx.TraceQueryStartData) context.Context {
+	if strings.HasPrefix(data.SQL, "LISTEN") {
+		refused, cancel := context.WithCancel(ctx)
+		cancel()
+		return refused
+	}
+	return ctx
+}
+
+func (refuseListen) TraceQueryEnd(context.Context, *pgx.Conn, pgx.TraceQueryEndData) {}
+
+func TestFollowerStillFollowsWhenTheDatabaseRefusesToListen(t *testing.T) {
+	pool := testdb.Open(t)
+	config := pool.Config()
+	config.ConnConfig.Tracer = refuseListen{}
+	deaf, err := pgxpool.NewWithConfig(t.Context(), config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(deaf.Close)
+	store, err := monitoring.NewStore(deaf, "test session encryption key", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	monitor := testMonitor(t)
+	follower := monitoring.NewFollower(store, monitor, monitoring.ExportTransport(true))
+	follower.CheckInterval = 30 * time.Millisecond
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	go func() { _ = follower.Run(ctx) }()
+	connection, err := store.Connect(t.Context(), monitoring.Input{
+		Label: "Operations", Address: acceptingCollector(t).URL, HeaderName: "x-api-key", Key: logging.Secret("key"), Logs: true,
+	}, testdb.User(t, pool, "administrator"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitForStatus(t, monitor, true, "")
+	if _, err := store.Delete(t.Context(), connection.ID, connection.Version); err != nil {
+		t.Fatal(err)
+	}
+	waitForStatus(t, monitor, false, "")
+}
+
+func TestFollowerSendsNothingToAnAddressThisServerDoesNotAllow(t *testing.T) {
+	pool := testdb.Open(t)
+	allowed, err := monitoring.NewStore(pool, "test session encryption key", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	strict, err := monitoring.NewStore(pool, "test session encryption key", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	user := testdb.User(t, pool, "administrator")
+	input := monitoring.Input{Label: "Operations", Address: "http://otel.example.test", HeaderName: "x-api-key", Key: logging.Secret("key"), Logs: true}
+	connection, err := allowed.Connect(t.Context(), input, user)
+	if err != nil {
+		t.Fatal(err)
+	}
+	monitor := testMonitor(t)
+	follower := monitoring.NewFollower(strict, monitor, nil)
+	follower.CheckInterval = 30 * time.Millisecond
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	go func() { _ = follower.Run(ctx) }()
+	time.Sleep(200 * time.Millisecond)
+	if status := monitor.Status().Logs; status.On {
+		t.Fatalf("status = %+v, want plain http off without the setting", status)
+	}
+	input.Address = "https://otel.example.test"
+	if _, err := allowed.Replace(t.Context(), connection.ID, connection.Version, input); err != nil {
+		t.Fatal(err)
+	}
+	waitForStatus(t, monitor, true, "otel.example.test")
 }

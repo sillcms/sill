@@ -134,34 +134,31 @@ func scanConnection(row pgx.Row) (Connection, error) {
 
 // Connection returns the stored connection without its key.
 func (s *Store) Connection(ctx context.Context) (Connection, error) {
-	connection, err := scanConnection(s.pool.QueryRow(ctx, `SELECT `+connectionColumns+` FROM monitoring_connections LIMIT 1`))
-	if err != nil {
-		return connection, err
-	}
-	sealed, err := s.sealedKey(ctx, connection.ID)
-	if err != nil {
-		return connection, err
-	}
-	if _, err := s.open(connection.ID, sealed); err != nil {
-		connection.Key = "unreadable"
-	}
-	return connection, nil
+	return s.connection(ctx, s.pool)
 }
 
-func (s *Store) sealedKey(ctx context.Context, id uuid.UUID) ([]byte, error) {
-	var sealed []byte
-	err := s.pool.QueryRow(ctx, `SELECT key_sealed FROM monitoring_connections WHERE id = $1`, id).Scan(&sealed)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return nil, ErrNoConnection
+func (s *Store) connection(ctx context.Context, q rowQuerier) (Connection, error) {
+	credentials, err := s.credentials(ctx, q)
+	if errors.Is(err, ErrKeyUnreadable) {
+		credentials.Connection.Key = "unreadable"
+		err = nil
 	}
-	return sealed, err
+	return credentials.Connection, err
+}
+
+type rowQuerier interface {
+	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
 }
 
 // Credentials returns the stored key for an export.
 func (s *Store) Credentials(ctx context.Context) (Credentials, error) {
+	return s.credentials(ctx, s.pool)
+}
+
+func (s *Store) credentials(ctx context.Context, q rowQuerier) (Credentials, error) {
 	var credentials Credentials
 	var sealed []byte
-	err := s.pool.QueryRow(ctx, `SELECT `+connectionColumns+`, key_sealed FROM monitoring_connections LIMIT 1`).Scan(
+	err := q.QueryRow(ctx, `SELECT `+connectionColumns+`, key_sealed FROM monitoring_connections LIMIT 1`).Scan(
 		&credentials.Connection.ID, &credentials.Connection.Label, &credentials.Connection.Address, &credentials.Connection.HeaderName,
 		&credentials.Connection.Logs, &credentials.Connection.Metrics, &credentials.Connection.Enabled, &credentials.Connection.Restored,
 		&credentials.Connection.Version, &credentials.Connection.CreatedAt, &credentials.Connection.UpdatedAt, &sealed)
@@ -290,6 +287,9 @@ type Settings struct {
 func (s *Store) Update(ctx context.Context, id, version uuid.UUID, settings Settings) (Connection, error) {
 	return db.InTx(ctx, s.pool, func(tx pgx.Tx) (Connection, error) {
 		current, err := scanConnection(tx.QueryRow(ctx, `SELECT `+connectionColumns+` FROM monitoring_connections WHERE id = $1 FOR UPDATE`, id))
+		if errors.Is(err, ErrNoConnection) {
+			return Connection{}, ErrConnectionChanged
+		}
 		if err != nil {
 			return Connection{}, err
 		}
@@ -323,7 +323,7 @@ func (s *Store) Update(ctx context.Context, id, version uuid.UUID, settings Sett
 		if err := notify(ctx, tx); err != nil {
 			return Connection{}, err
 		}
-		return scanConnection(tx.QueryRow(ctx, `SELECT `+connectionColumns+` FROM monitoring_connections WHERE id = $1`, id))
+		return s.connection(ctx, tx)
 	})
 }
 

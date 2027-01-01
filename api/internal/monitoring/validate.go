@@ -134,13 +134,20 @@ func NormalizeAddress(raw string, allowPrivate bool) (string, error) {
 }
 
 // metadataAddresses hand out a cloud server's credentials outside the
-// link-local ranges: AWS, EKS Pod Identity, Google Cloud and Alibaba Cloud.
+// link-local ranges or control it: AWS, EKS Pod Identity, Google Cloud, Alibaba
+// Cloud and Azure.
 var metadataAddresses = []netip.Addr{
 	netip.MustParseAddr("fd00:ec2::254"),
 	netip.MustParseAddr("fd00:ec2::23"),
 	netip.MustParseAddr("fd20:ce::254"),
 	netip.MustParseAddr("100.100.100.200"),
+	netip.MustParseAddr("168.63.129.16"),
 }
+
+var (
+	nat64     = netip.MustParsePrefix("64:ff9b::/96")
+	sixToFour = netip.MustParsePrefix("2002::/16")
+)
 
 // metadataAddress also covers every link-local address: clouds answer on
 // several of them, and a collector has no reason to use one.
@@ -150,5 +157,11 @@ func metadataAddress(host string) bool {
 		return false
 	}
 	ip = ip.Unmap().WithZone("")
+	// NAT64 and 6to4 addresses carry an IPv4 address that a gateway reaches.
+	if bytes := ip.As16(); ip.Is6() && nat64.Contains(ip) {
+		ip = netip.AddrFrom4([4]byte(bytes[12:16]))
+	} else if ip.Is6() && sixToFour.Contains(ip) {
+		ip = netip.AddrFrom4([4]byte(bytes[2:6]))
+	}
 	return ip.IsLinkLocalUnicast() || slices.Contains(metadataAddresses, ip)
 }

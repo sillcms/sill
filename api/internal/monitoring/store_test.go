@@ -196,3 +196,41 @@ func TestStoreDeleteRemovesOnlyTheShownVersion(t *testing.T) {
 		t.Fatalf("credentials after delete = %v, want ErrNoConnection", err)
 	}
 }
+
+func TestStoreUpdateOfARemovedConnectionIsAConflict(t *testing.T) {
+	pool := testdb.Open(t)
+	store, err := monitoring.NewStore(pool, "test session encryption key", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	off := false
+	if _, err := store.Update(t.Context(), monitoringZeroVersion(), monitoringZeroVersion(), monitoring.Settings{Enabled: &off}); !errors.Is(err, db.ErrConflict) {
+		t.Fatalf("update a removed connection = %v, want a conflict", err)
+	}
+}
+
+func TestStoreUpdateSaysWhenTheKeyIsUnreadable(t *testing.T) {
+	pool := testdb.Open(t)
+	store, err := monitoring.NewStore(pool, "test session encryption key", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	other, err := monitoring.NewStore(pool, "another session encryption key", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	connection, err := store.Connect(t.Context(), monitoring.Input{
+		Label: "Operations", Address: "https://otel.example.test", HeaderName: "x-api-key", Key: logging.Secret("key"), Logs: true,
+	}, testdb.User(t, pool, "administrator"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	off := false
+	updated, err := other.Update(t.Context(), connection.ID, connection.Version, monitoring.Settings{Enabled: &off})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if updated.Key != "unreadable" {
+		t.Fatalf("key = %q, want unreadable as GET shows it", updated.Key)
+	}
+}

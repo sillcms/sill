@@ -3,6 +3,7 @@ package monitoring
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"net"
 	"net/http"
 	"syscall"
@@ -24,8 +25,9 @@ type Follower struct {
 	Transport     http.RoundTripper
 	CheckInterval time.Duration
 
-	applied uuid.UUID
-	loaded  bool
+	applied   uuid.UUID
+	loaded    bool
+	nextCheck time.Time
 }
 
 func NewFollower(store *Store, monitor *logging.Monitor, transport http.RoundTripper) *Follower {
@@ -69,9 +71,8 @@ func metadataRefusingControl(_, address string, _ syscall.RawConn) error {
 	return nil
 }
 
-// Run listens until ctx is cancelled. A database or key read failure keeps the
-// exporters that run now; it is retried at the check interval without logging
-// in a loop.
+// Run listens until ctx is cancelled. A database failure keeps the exporters that
+// run now; it is retried at the check interval without logging in a loop.
 func (f *Follower) Run(ctx context.Context) error {
 	if f == nil || f.Store == nil || f.Monitor == nil {
 		return nil
@@ -81,6 +82,8 @@ func (f *Follower) Run(ctx context.Context) error {
 		if ctx.Err() != nil {
 			return err
 		}
+		// Without LISTEN, as behind some connection poolers, only the checks follow.
+		f.syncWhenDue(ctx)
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
@@ -104,31 +107,33 @@ func (f *Follower) runOnce(ctx context.Context) error {
 		_, _ = conn.Exec(cleanup, `UNLISTEN `+pgx.Identifier{"monitoring_connection"}.Sanitize())
 	}()
 
-	_ = f.sync(ctx)
-	interval := f.CheckInterval
-	if interval <= 0 {
-		interval = 30 * time.Second
-	}
-	nextCheck := time.Now().Add(interval)
+	f.syncNow(ctx)
 	for {
 		wait, cancel := context.WithTimeout(ctx, time.Second)
 		notification, err := conn.Conn().WaitForNotification(wait)
 		cancel()
 		if err != nil {
 			if errors.Is(err, context.DeadlineExceeded) {
-				if time.Now().After(nextCheck) {
-					_ = f.sync(ctx)
-					nextCheck = time.Now().Add(interval)
-				}
+				f.syncWhenDue(ctx)
 				continue
 			}
 			return err
 		}
 		if notification != nil {
-			_ = f.sync(ctx)
-			nextCheck = time.Now().Add(interval)
+			f.syncNow(ctx)
 		}
 	}
+}
+
+func (f *Follower) syncWhenDue(ctx context.Context) {
+	if !time.Now().Before(f.nextCheck) {
+		f.syncNow(ctx)
+	}
+}
+
+func (f *Follower) syncNow(ctx context.Context) {
+	_ = f.sync(ctx)
+	f.nextCheck = time.Now().Add(f.CheckInterval)
 }
 
 func (f *Follower) sync(ctx context.Context) error {
@@ -144,16 +149,29 @@ func (f *Follower) sync(ctx context.Context) error {
 		f.loaded = true
 		return nil
 	}
-	// A connection that is off stops here even when its key can't be read, as
-	// after restoring a copy from a server with another key.
-	if err != nil && (!errors.Is(err, ErrKeyUnreadable) || credentials.Connection.Enabled) {
+	// An unreadable key belongs to a row this server hasn't applied, so what runs
+	// now may go to a service that was replaced or switched off.
+	unreadable := errors.Is(err, ErrKeyUnreadable)
+	if err != nil && !unreadable {
 		return err
 	}
 	if f.loaded && f.applied == credentials.Connection.Version {
 		return nil
 	}
 	var config *logging.ExporterConfig
-	if credentials.Connection.Enabled {
+	enabled := credentials.Connection.Enabled
+	if enabled && unreadable {
+		slog.WarnContext(ctx, "the stored monitoring key can't be read with this server's SESSION_ENCRYPTION_KEY; nothing is sent", "event", "monitoring.key_unreadable")
+		enabled = false
+	}
+	if enabled {
+		// The setting may have changed since the connection was stored.
+		if _, err := NormalizeAddress(credentials.Connection.Address, f.Store.allowPrivate); err != nil {
+			slog.WarnContext(ctx, "the stored monitoring address is not allowed by this server's settings; nothing is sent", "event", "monitoring.address_refused")
+			enabled = false
+		}
+	}
+	if enabled {
 		config = &logging.ExporterConfig{
 			Address:    credentials.Connection.Address,
 			HeaderName: credentials.Connection.HeaderName,
