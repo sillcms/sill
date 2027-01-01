@@ -439,3 +439,49 @@ func TestNetworkAccessGatewayCheckRoute(t *testing.T) {
 		t.Fatalf("scoped token check = %d %s, want a scoped-token refusal", resp.StatusCode, out)
 	}
 }
+
+func TestNetworkAccessGatewayAndNetworkBothOn(t *testing.T) {
+	verifier, key, now, _ := newGatewayPassVerifier(t)
+	pass := signGatewayPass(t, key, now)
+	var store *netaccess.Store
+	app, _ := newApp(t, trustEveryProxy, func(d *httpapi.Deps) {
+		store = netaccess.NewStore(d.Pool, nil)
+		saveTestGatewayRule(t, store, "on", []netaccess.NetworkInput{{ID: "office", Name: "Office", Range: "192.0.2.0/24", Use: "all"}}, "on")
+		follower := netaccess.NewFollower(store, nil)
+		if err := follower.Refresh(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		d.NetworkAccess = follower
+		d.NetworkGateway = verifier
+	})
+	for _, tt := range []struct {
+		name, address, pass, code string
+		want                      int
+	}{
+		{"inside with a pass", "192.0.2.9", pass, "", 200},
+		{"inside without a pass", "192.0.2.9", "", "gateway_required", 403},
+		{"outside with a pass", "198.51.100.9", pass, "network_not_allowed", 403},
+		{"outside without a pass", "198.51.100.9", "", "network_not_allowed", 403},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			req := httptest.NewRequest("GET", "/api/v1/admin/users", nil)
+			req.Header.Set("Authorization", "Bearer "+adminToken)
+			req.Header.Set("X-Forwarded-For", tt.address)
+			if tt.pass != "" {
+				req.Header.Set("Cf-Access-Jwt-Assertion", tt.pass)
+			}
+			resp, err := app.Test(req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			body, _ := io.ReadAll(resp.Body)
+			_ = resp.Body.Close()
+			if resp.StatusCode != tt.want {
+				t.Fatalf("status = %d %s, want %d", resp.StatusCode, body, tt.want)
+			}
+			if tt.code != "" && !strings.Contains(string(body), `"code":"`+tt.code+`"`) {
+				t.Fatalf("body = %s, want code %s", body, tt.code)
+			}
+		})
+	}
+}
