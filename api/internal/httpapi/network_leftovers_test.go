@@ -3,20 +3,22 @@ package httpapi_test
 import (
 	"context"
 	"fmt"
-	"github.com/gofiber/fiber/v3"
-	"github.com/jackc/pgx/v5/pgxpool"
-	"gocms/api/internal/auth"
-	"gocms/api/internal/testdb"
 	"io"
 	"net"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/gofiber/fiber/v3"
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+	"gocms/api/internal/auth"
 	"gocms/api/internal/httpapi"
 	"gocms/api/internal/netaccess"
+	"gocms/api/internal/testdb"
 )
 
 func TestNetworkAccessCheckRefusesTrustedProxyAddress(t *testing.T) {
@@ -39,26 +41,51 @@ func TestNetworkAccessCheckRefusesTrustedProxyAddress(t *testing.T) {
 	}
 }
 
+type networkReadBackLockKey struct{}
+type networkReadBackLock struct {
+	pool  *pgxpool.Pool
+	armed atomic.Bool
+	tx    pgx.Tx
+	err   error
+}
+
+func (l *networkReadBackLock) TraceQueryStart(ctx context.Context, _ *pgx.Conn, data pgx.TraceQueryStartData) context.Context {
+	if data.SQL == "commit" && l.armed.Swap(false) {
+		return context.WithValue(ctx, networkReadBackLockKey{}, true)
+	}
+	return ctx
+}
+func (l *networkReadBackLock) TraceQueryEnd(ctx context.Context, _ *pgx.Conn, data pgx.TraceQueryEndData) {
+	if ctx.Value(networkReadBackLockKey{}) != true || data.Err != nil {
+		return
+	}
+	l.tx, l.err = l.pool.Begin(ctx)
+	if l.err == nil {
+		_, l.err = l.tx.Exec(ctx, `LOCK TABLE network_access IN ACCESS EXCLUSIVE MODE`)
+	}
+}
+
 func TestNetworkAccessReadBackHasDeadline(t *testing.T) {
 	for _, confirm := range []bool{false, true} {
 		t.Run(fmt.Sprint(confirm), func(t *testing.T) {
 			pool := testdb.Open(t)
+			lock := &networkReadBackLock{pool: pool}
 			cfg := pool.Config()
-			cfg.MaxConns = 1
-			reader, err := pgxpool.NewWithConfig(t.Context(), cfg)
+			cfg.ConnConfig.Tracer = lock
+			writer, err := pgxpool.NewWithConfig(t.Context(), cfg)
 			if err != nil {
 				t.Fatal(err)
 			}
-			defer reader.Close()
-			held, err := reader.Acquire(t.Context())
-			if err != nil {
-				t.Fatal(err)
-			}
-			defer held.Release()
-			store := netaccess.NewStore(pool, nil)
-			app, _ := newAppWithPool(t, pool, func(d *httpapi.Deps) {
+			defer writer.Close()
+			defer func() {
+				if lock.tx != nil {
+					_ = lock.tx.Rollback(context.WithoutCancel(t.Context()))
+				}
+			}()
+			store := netaccess.NewStore(writer, nil)
+			app, _ := newAppWithPool(t, writer, func(d *httpapi.Deps) {
 				d.NetworkAccessStore = store
-				d.NetworkAccess = netaccess.NewFollower(netaccess.NewStore(reader, nil), nil)
+				d.NetworkAccess = netaccess.NewFollower(netaccess.NewStore(pool, nil), nil)
 				d.NetworkAccessOff = true
 			})
 			personWithPassword(t, pool, "deadline@example.test")
@@ -78,6 +105,7 @@ func TestNetworkAccessReadBackHasDeadline(t *testing.T) {
 			req.Header.Set("Content-Type", "application/json")
 			req.Header.Set(auth.CSRFHeader, "1")
 			req.AddCookie(cookie)
+			lock.armed.Store(true)
 			start := time.Now()
 			resp, err := app.Test(req, fiber.TestConfig{Timeout: 6 * time.Second})
 			if err != nil {
@@ -87,6 +115,16 @@ func TestNetworkAccessReadBackHasDeadline(t *testing.T) {
 			if resp.StatusCode != 200 || time.Since(start) > 6*time.Second {
 				t.Fatalf("read-back status = %d after %s", resp.StatusCode, time.Since(start))
 			}
+			if lock.err != nil {
+				t.Fatal(lock.err)
+			}
+			if lock.tx == nil {
+				t.Fatal("read-back table was not locked")
+			}
+			if err := lock.tx.Rollback(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			lock.tx = nil
 			state, err := store.Read(context.WithoutCancel(t.Context()))
 			if err != nil {
 				t.Fatal(err)
