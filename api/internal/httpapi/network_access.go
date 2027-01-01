@@ -144,7 +144,7 @@ func registerNetworkAccessRoutes(adm fiber.Router, d Deps) {
 		if err != nil {
 			return err
 		}
-		gatewaySettings := current.Rule.Gateway
+		gatewaySettings := current.Gateway
 		if in.Gateway != nil {
 			valid, err := netaccess.ValidateGateway(*in.Gateway)
 			if err != nil {
@@ -191,7 +191,7 @@ func registerNetworkAccessRoutes(adm fiber.Router, d Deps) {
 			return err
 		}
 		if current.Version == in.Version {
-			if err := requireGatewayPass(c, d, current.Rule.Gateway); err != nil {
+			if err := requireGatewayPass(c, d, current.Gateway); err != nil {
 				return err
 			}
 		}
@@ -376,7 +376,11 @@ func networkAccess(d Deps) fiber.Handler {
 		address := sitecache.ClientIP(c, d.TrustedProxies)
 		decision := sitecache.CheckNetworkAndGateway(c.Context(), address, d.TrustedProxies, networkBearerEligible(c), rule, d.NetworkGateway, sitecache.GatewayPassValues(c, rule.Gateway.Provider))
 		now := time.Now().UTC()
-		sitecache.RecordAccessAttempt(d.NetworkAccessCounter, d.NetworkAccess.Configured(), rule, decision, address, networkAttemptKind(c), d.NetworkAccessSubjects.Name(c.Context(), address, c.Get(fiber.HeaderAuthorization), c.Cookies(auth.SessionCookieName)), now)
+		subject := ""
+		if decision.NetworkDenied || decision.GatewayDenied {
+			subject = d.NetworkAccessSubjects.Name(c.Context(), address, c.Get(fiber.HeaderAuthorization), c.Cookies(auth.SessionCookieName))
+		}
+		sitecache.RecordAccessAttempt(d.NetworkAccessCounter, d.NetworkAccess.Configured(), rule, decision, address, networkAttemptKind(c), subject, now)
 		if decision.Allowed() {
 			return c.Next()
 		}

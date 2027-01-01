@@ -1,6 +1,7 @@
 package netaccess_test
 
 import (
+	"errors"
 	"testing"
 
 	"gocms/api/internal/netaccess"
@@ -56,8 +57,8 @@ func TestValidateGatewayNormalizesAndRefusesSettings(t *testing.T) {
 			if err == nil {
 				t.Fatal("ValidateGateway accepted the settings")
 			}
-			validation, ok := err.(netaccess.ValidationError)
-			if !ok || validation.ValidationField() != tt.field {
+			var validation netaccess.ValidationError
+			if !errors.As(err, &validation) || validation.ValidationField() != tt.field {
 				t.Fatalf("error = %#v, want field %q", err, tt.field)
 			}
 		})
