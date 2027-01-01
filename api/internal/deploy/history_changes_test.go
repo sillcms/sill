@@ -806,6 +806,65 @@ func TestEntryIDSurvivesAFailedRun(t *testing.T) {
 	}
 }
 
+func TestSuccessfulUploadClearsHeldChangesOfEarlierRuns(t *testing.T) {
+	pool := testPool(t)
+	ctx := context.Background()
+	clearPendingWork(t, pool)
+	entry := uuid.New()
+	actor := createEditor(t, pool, "Holder")
+	worker := NewWorker(pool, Settings{Debounce: time.Millisecond})
+	finish := func(summary string, uploadSkipped bool) int64 {
+		t.Helper()
+		recordPublicChange(t, pool, "entry:"+entry.String(), Change{Kind: KindPublish, ActorID: &actor.ID, Summary: summary, EntryID: &entry})
+		run, err := worker.startRun(ctx, staticJob(time.Now().UnixNano(), "content_changed"), false)
+		if err != nil {
+			t.Fatalf("start run: %v", err)
+		}
+		if err := worker.finishRun(ctx, run, nil, &runReport{uploadSkipped: uploadSkipped}); err != nil {
+			t.Fatalf("finish run: %v", err)
+		}
+		return run.id
+	}
+	first := finish("Published 'First held'", true)
+	second := finish("Published 'Second held'", true)
+	upload := finish("Published 'Uploaded'", false)
+
+	rows, err := pool.Query(ctx, `SELECT payload FROM deploys WHERE id = ANY($1) ORDER BY id`, []int64{first, second, upload})
+	if err != nil {
+		t.Fatalf("read finished payloads: %v", err)
+	}
+	defer rows.Close()
+	payloads := []map[string]any{}
+	for rows.Next() {
+		var raw []byte
+		if err := rows.Scan(&raw); err != nil {
+			t.Fatalf("scan finished payload: %v", err)
+		}
+		var payload map[string]any
+		if err := json.Unmarshal(raw, &payload); err != nil {
+			t.Fatalf("decode finished payload: %v", err)
+		}
+		payloads = append(payloads, payload)
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatalf("read finished payloads: %v", err)
+	}
+	if len(payloads) != 3 {
+		t.Fatalf("read %d finished payloads, want 3", len(payloads))
+	}
+	for i, payload := range payloads[:2] {
+		if _, ok := payload["held"]; ok {
+			t.Fatalf("cleared payload %d = %#v, want no held key", i+1, payload)
+		}
+		if payload["changes_count"] != float64(1) || payload["upload_skipped"] != true {
+			t.Fatalf("cleared payload %d = %#v, want its count and upload_skipped", i+1, payload)
+		}
+	}
+	if _, ok := payloads[2]["held"]; ok {
+		t.Fatalf("upload payload = %#v, want no held key", payloads[2])
+	}
+}
+
 func TestSkippedUploadKeepsItsUpdates(t *testing.T) {
 	pool := testPool(t)
 	ctx := context.Background()
