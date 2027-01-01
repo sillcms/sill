@@ -61,12 +61,11 @@ import (
 func main() {
 	_ = godotenv.Load("../.env")
 	_ = godotenv.Load(".env")
-	var err error
-	var monitoring *logging.Monitor
-	shutdownLogs, monitoring, err = logging.Setup(logging.Config{})
+	shutdown, monitoring, err := logging.Setup(logging.Config{})
 	if err != nil {
 		fatal("logging setup", err)
 	}
+	shutdownLogs = shutdown
 	logTime := logFlushTime
 	defer func() { flushLogs(logTime) }()
 	cfg, err := loadStartupConfig()

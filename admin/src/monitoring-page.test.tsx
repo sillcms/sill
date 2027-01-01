@@ -328,6 +328,19 @@ test('the answer does not wait for the status, and a recovery meanwhile counts',
   }
 });
 
+test('a fresh refusal stays when a log was accepted just before it', async () => {
+  fakeApi(status(signal({ last_accepted_at: '2026-12-19T10:00:01.12305Z' }), signal()), { accepted: false, failure: 'key_refused' });
+  const page = await mount('administrator');
+  try {
+    await until(() => text().includes('Last accepted'), 'the rows');
+    await click(find('button', 'Send a test log'));
+    await until(() => text().includes('Not accepted'), 'the refreshed status');
+    expect(text()).toContain('The test log was not accepted.');
+  } finally {
+    await page.unmount();
+  }
+});
+
 test('the test button is only on a logs row that is on', async () => {
   fakeApi(status(signal({ on: false, host: '' }), signal({ host: 'metrics.example.com:4318' })));
   const page = await mount('administrator');

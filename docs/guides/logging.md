@@ -3,7 +3,8 @@
 The API writes structured logs to stdout. Every record carries `service` (from
 `OTEL_SERVICE_NAME`, default `go-cms`) and, when the binary has one, `version`.
 The standard `log` package writes through the same handler, so even third-party
-or leftover `log.Printf` output arrives as structured records.
+or leftover `log.Printf` output arrives as structured records. Those lines go to
+stdout only, never to the [OpenTelemetry export](#opentelemetry-export).
 
 ## Format
 
@@ -68,8 +69,8 @@ The database URL, deploy hook URLs and their signing secret, the bot signing key
 
 ## OpenTelemetry export
 
-Set `OTEL_EXPORTER_OTLP_ENDPOINT` and every record goes to stdout *and* to
-the OTLP/HTTP endpoint, batched, and the server's metrics go to the same
+Set `OTEL_EXPORTER_OTLP_ENDPOINT` and every record goes to stdout *and*, except
+for lines from the standard `log` package, to the OTLP/HTTP endpoint, batched, and the server's metrics go to the same
 endpoint. Use `OTEL_EXPORTER_OTLP_LOGS_ENDPOINT` or
 `OTEL_EXPORTER_OTLP_METRICS_ENDPOINT` to send only one signal or to split the
 two. The environment exporters read the standard `OTEL_EXPORTER_OTLP_*`
