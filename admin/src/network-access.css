@@ -189,6 +189,40 @@
   position: absolute;
 }
 
+.net-foot {
+  display: flex;
+  flex: 1;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-8) var(--sp-16);
+}
+
+.net-facts {
+  display: grid;
+  gap: var(--sp-8);
+  margin: 0;
+  font-size: var(--text-base);
+}
+
+.net-facts > div {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-4) var(--sp-16);
+}
+
+.net-facts dt {
+  flex: 0 0 120px;
+  color: var(--mut);
+}
+
+.net-facts dd {
+  flex: 1 1 200px;
+  min-width: 0;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
 @media (min-width: 640px) {
   .net-when {
     flex: 0 0 160px;

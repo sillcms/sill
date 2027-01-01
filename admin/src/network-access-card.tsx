@@ -1,41 +1,40 @@
 import { zodResolver } from '@hookform/resolvers/zod';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { ExternalLink } from 'lucide-react';
-import { type FormEvent, useEffect, useRef, useState } from 'react';
+import { type FormEvent, useRef, useState } from 'react';
 import { Controller, useForm } from 'react-hook-form';
 import { z } from 'zod';
 import { ApiError, errorText, whileOwnedBy } from './api';
 import { formatDateTime } from './format';
+import { Attempts, ModeBadge, Trial } from './network-access-parts';
 import {
-  ATTEMPTS_LIMIT,
-  attemptText,
+  CHANGED_ELSEWHERE,
   checkNetworkAddress,
+  followRule,
   confirmNetworkAccess,
   GUIDE_URL,
   isAddress,
   isRange,
   type NetworkAccess,
-  type NetworkAccessAttempt,
   type NetworkAccessCheck,
   type NetworkAccessInput,
   networkAccessKeys,
   type NetworkAccessNetwork,
-  networkAttemptsQuery,
   type NetworkMode,
   readNetworkAccess,
   refusalCode,
   saveNetworkAccess,
+  shownElsewhere,
   shownRange,
 } from './network-access';
-import { isNetworkRefusal } from './network-block';
-import { countdown, pageOwner } from './session-expiry';
+import { pageOwner } from './session-expiry';
 import { showToast } from './toast';
 import { Badge } from './ui/Badge';
 import { Button } from './ui/Button';
 import { RadioCard, RadioGroup } from './ui/Choice';
 import { Field, FormAlert, Input } from './ui/Field';
 import { Dialog } from './ui/Overlay';
-import { Card, LoadError } from './ui/Page';
+import { Card } from './ui/Page';
 import { Select } from './ui/Select';
 import './network-access.css';
 
@@ -45,11 +44,6 @@ const USES = [
 ];
 const isMode = (value: string): value is NetworkMode => value === 'off' || value === 'watch' || value === 'on';
 const asInput = ({ id, name, range, use }: NetworkAccessNetwork) => ({ id, name, range, use });
-
-// Errors the person already sees somewhere else: the closed proof dialog, the
-// page over the admin, or the sign-in dialog.
-const shownElsewhere = (error: unknown) =>
-  error instanceof ApiError && (error.proofCancelled || error.status === 401 || isNetworkRefusal(error.problem));
 
 // The rule would lock the person out, and where they are now is not known.
 class AddressUnread extends Error {}
@@ -69,12 +63,7 @@ export function NetworkAccessCard({ access }: { access: NetworkAccess }) {
     setChoice(undefined);
     now.current?.focus();
   };
-  const follow = async (saved: NetworkAccess) => {
-    // A read that began before the change would bring the old rule back.
-    await queryClient.cancelQueries({ queryKey: networkAccessKeys.rule() });
-    queryClient.setQueryData(networkAccessKeys.rule(), saved);
-    void queryClient.invalidateQueries({ queryKey: networkAccessKeys.attempts() });
-  };
+  const follow = (saved: NetworkAccess) => followRule(queryClient, saved);
   // The dialog about a lock-out offers to add the person's address, and the
   // refused one may be newer than the one on the page. Reading it is part of
   // the request, so the buttons wait for it too.
@@ -107,12 +96,17 @@ export function NetworkAccessCard({ access }: { access: NetworkAccess }) {
       setLockOut(true);
       return true;
     }
+    if (code === 'gateway_pass_missing') {
+      setAdding(undefined);
+      setProblem("The company gateway is on, and your request didn't come through it, so nothing was changed. Open the admin through the gateway, or turn the gateway off first.");
+      return true;
+    }
     const conflict = error instanceof ApiError && error.status === 409;
     if (conflict || code === 'proxy_not_trusted') {
       setAdding(undefined);
       setChoice(undefined);
       // The server got its rule from the settings meanwhile, and the card says so.
-      if (conflict && code !== 'network_access_configured') setProblem('Someone else changed this rule. This is the newest version; make your change again if it is still needed.');
+      if (conflict && code !== 'network_access_configured') setProblem(CHANGED_ELSEWHERE);
       void queryClient.invalidateQueries({ queryKey: networkAccessKeys.rule() });
       return true;
     }
@@ -171,7 +165,7 @@ export function NetworkAccessCard({ access }: { access: NetworkAccess }) {
     <Card
       title="Network access"
       description="Open the admin only from networks you trust, such as your company VPN. Your public site stays open to everyone."
-      actions={<ModeBadge access={access} />}
+      actions={<ModeBadge access={access} mode={access.mode} />}
       footer={!fixed && (
         <>
           <Button busy={busy} disabled={mode === access.mode} onClick={settle}>Discard</Button>
@@ -194,8 +188,8 @@ export function NetworkAccessCard({ access }: { access: NetworkAccess }) {
           </div>
         )}
         {proxy && <ProxyNotice proxy={proxy} />}
-        {access.applied && access.confirm_by && (
-          <Trial key={`trial ${access.version}`} confirmBy={access.confirm_by} busy={busy} onKeep={() => confirm.mutate(access.version)} onTurnOff={turnOff} />
+        {access.applied && access.mode === 'on' && access.confirm_by && (
+          <Trial key={`trial ${access.version}`} what="network access" confirmBy={access.confirm_by} busy={busy} onKeep={() => confirm.mutate(access.version)} onTurnOff={turnOff} />
         )}
         <div className="net-you">
           <span>You are at</span>
@@ -237,7 +231,7 @@ export function NetworkAccessCard({ access }: { access: NetworkAccess }) {
         )}
       </section>
       {access.networks.length > 0 && <CheckAddress key={`check ${access.version}`} networks={access.networks} />}
-      {access.applied && access.mode !== 'off' && <Attempts mode={access.mode} />}
+      {access.applied && access.mode !== 'off' && <Attempts mode={access.mode} reason="network" />}
       <p className="pg-note">
         Locked out? Set <code>ADMIN_NETWORK_ACCESS=off</code> on the server and restart Sill.{' '}
         <a href={GUIDE_URL} target="_blank" rel="noreferrer">Network access guide <ExternalLink size={13} aria-hidden /></a>
@@ -277,13 +271,6 @@ export function NetworkAccessCard({ access }: { access: NetworkAccess }) {
   );
 }
 
-function ModeBadge({ access }: { access: NetworkAccess }) {
-  if (!access.applied) return <Badge tone="warn">Off on the server</Badge>;
-  if (access.confirm_by) return <Badge tone="vio">On, not confirmed</Badge>;
-  if (access.mode === 'on') return <Badge tone="ok">On</Badge>;
-  return access.mode === 'watch' ? <Badge tone="vio">Watch only</Badge> : <Badge>Off</Badge>;
-}
-
 function ProxyNotice({ proxy }: { proxy: string }) {
   return (
     <div role="note" className="pg-alert net-proxy">
@@ -293,41 +280,6 @@ function ProxyNotice({ proxy }: { proxy: string }) {
         Add <code>{proxy}{proxy.includes(':') ? '/128' : '/32'}</code> to <code>TRUSTED_PROXIES</code> on the server and restart Sill. Then this page shows your real address.
       </p>
       <p><a href={`${GUIDE_URL}#check-that-sill-sees-peoples-own-addresses`} target="_blank" rel="noreferrer">How to set up the proxy <ExternalLink size={13} aria-hidden /></a></p>
-    </div>
-  );
-}
-
-const WAIT_MS = 10 * 60_000;
-
-// The server decides when the wait is over; this only shows it. A computer
-// clock that is behind would otherwise promise more than the 10 minutes.
-function Trial({ confirmBy, busy, onKeep, onTurnOff }: { confirmBy: string; busy: boolean; onKeep: () => void; onTurnOff: () => void }) {
-  const queryClient = useQueryClient();
-  const left = () => Math.min(WAIT_MS, Math.max(0, Date.parse(confirmBy) - Date.now()));
-  const [remaining, setRemaining] = useState(left);
-  useEffect(() => {
-    const id = window.setInterval(() => {
-      const next = Math.min(WAIT_MS, Math.max(0, Date.parse(confirmBy) - Date.now()));
-      setRemaining(next);
-      if (next > 0) return;
-      window.clearInterval(id);
-      void queryClient.invalidateQueries({ queryKey: networkAccessKeys.all });
-    }, 1000);
-    return () => window.clearInterval(id);
-  }, [confirmBy, queryClient]);
-  const minutes = Math.ceil(remaining / 60_000);
-  return (
-    <div className="net-notice net-trial">
-      <div>
-        <strong>It works for you. Keep it on?</strong>
-        <p aria-hidden>Without your answer, Sill goes back to the rule from before in <span className="net-time">{countdown(remaining)}</span>. This is in case you locked yourself out.</p>
-        {/* Changes once a minute, so a screen reader doesn't read out every second. */}
-        <p className="ui-sr" role="status">Keep network access on? Without your answer, Sill goes back to the rule from before in {minutes === 1 ? '1 minute' : `${minutes} minutes`}.</p>
-      </div>
-      <div className="pg-row">
-        <Button variant="primary" busy={busy} onClick={onKeep}>Keep it on</Button>
-        <Button busy={busy} onClick={onTurnOff}>Turn off</Button>
-      </div>
     </div>
   );
 }
@@ -455,55 +407,4 @@ function CheckAnswer({ address, answer, name }: { address: string; answer: Netwo
   if (answer.allowed_for_people) return <p className="pg-ok">{address} may open the admin. It belongs to {name}.</p>;
   if (answer.allowed_for_tokens) return <p className="net-notice">Only API tokens may connect from {address}, through {name}. People would be blocked.</p>;
   return <p className="pg-alert">{address} would be blocked. It is in none of the allowed networks.</p>;
-}
-
-const FIRST_ROWS = 10;
-
-// What happened to the requests of a row, when the list's title doesn't say it:
-// the rule can change between watching and blocking during a day.
-function outcome(mode: NetworkMode, { count, blocked_count }: NetworkAccessAttempt): string | undefined {
-  if (blocked_count > 0 && blocked_count < count) return `${blocked_count.toLocaleString('en-US')} blocked, ${(count - blocked_count).toLocaleString('en-US')} let in`;
-  if (mode === 'on' && blocked_count === 0) return 'Let in: it was watch only then';
-  return mode === 'watch' && blocked_count > 0 ? 'Blocked: the rule was on then' : undefined;
-}
-
-function Attempts({ mode }: { mode: NetworkMode }) {
-  // Not refreshed on a timer: a read of this list counts as activity, and the
-  // page would keep an unattended session signed in.
-  const { data, isPending, isFetching, isRefetchError, refetch } = useQuery(networkAttemptsQuery);
-  const [all, setAll] = useState(false);
-  const rows = all ? data : data?.slice(0, FIRST_ROWS);
-  return (
-    <section className="net-part" aria-labelledby="net-attempts">
-      <div className="net-head">
-        <h3 id="net-attempts">{mode === 'watch' ? 'Would have been blocked, last 7 days' : 'Blocked, last 7 days'}</h3>
-        {data && <Button busy={isFetching} onClick={() => void refetch()}>Refresh</Button>}
-      </div>
-      {isRefetchError && <p role="alert" className="pg-alert">Could not refresh the list. It may be out of date.</p>}
-      {isPending ? (
-        <span className="pg-skel" aria-hidden />
-      ) : !data || !rows ? (
-        <LoadError what="the list" onRetry={() => void refetch()} />
-      ) : data.length === 0 ? (
-        <p className="pg-note">Nobody so far. New attempts are counted once a minute.</p>
-      ) : (
-        <>
-          <ul className="net-list">
-            {rows.map((row) => (
-              <li key={`${row.address} ${row.kind} ${row.subject} ${row.day} ${row.reason}`}>
-                {row.kind !== 'other' && <span className="net-name net-range">{row.address}</span>}
-                <span className="net-what">
-                  {attemptText(row)}
-                  {outcome(mode, row) && <span className="pg-note">{outcome(mode, row)}</span>}
-                </span>
-                <span className="pg-note net-when">{formatDateTime(row.last_at)}</span>
-              </li>
-            ))}
-          </ul>
-          {!all && data.length > FIRST_ROWS && <div><Button size="sm" onClick={() => setAll(true)}>Show all {data.length}</Button></div>}
-          {all && data.length === ATTEMPTS_LIMIT && <p className="pg-note">The newest {ATTEMPTS_LIMIT} are shown.</p>}
-        </>
-      )}
-    </section>
-  );
 }
