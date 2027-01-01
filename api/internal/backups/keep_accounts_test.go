@@ -1170,3 +1170,24 @@ func TestRestoreKeepsAGitHubIdentityWithItsUsername(t *testing.T) {
 		t.Errorf("restored GitHub identity = subject %q, email %q, username %q; want the identity just before the restore", subject, email, username)
 	}
 }
+
+func TestRestoreKeepsTheNetworkAccessRule(t *testing.T) {
+	s, pool, _ := newTestStore(t)
+	db := site{t, pool}
+	admin := db.user("administrator")
+	db.exec(`INSERT INTO network_access (mode, networks) VALUES ('watch', '[{"id":"office","name":"Office","range":"192.0.2.0/24","use":"all"}]')`)
+	db.exec(`INSERT INTO network_access_attempts (address, kind, subject, day, count, blocked_count, last_at) VALUES ('198.51.100.7', 'admin', 'old', '2027-01-01', 1, 1, now())`)
+	backupID := backUp(t, s, pool)
+	db.exec(`UPDATE network_access SET mode = 'on', networks = '[{"id":"tokens","name":"Tokens","range":"2001:db8::/32","use":"tokens"}]'`)
+	db.exec(`DELETE FROM network_access_attempts`)
+	db.exec(`INSERT INTO network_access_attempts (address, kind, subject, day, count, blocked_count, last_at) VALUES ('198.51.100.8', 'token', 'new', '2027-01-02', 2, 2, now())`)
+	rule := func() []string {
+		t.Helper()
+		return db.texts(`SELECT mode || networks::text FROM network_access UNION ALL SELECT address || kind || subject || day || count FROM network_access_attempts`)
+	}
+	before := rule()
+	restoreAs(t, s, pool, admin, backupID)
+	if after := rule(); !slices.Equal(after, before) {
+		t.Errorf("network access after the restore = %v, want what was there just before it, %v", after, before)
+	}
+}

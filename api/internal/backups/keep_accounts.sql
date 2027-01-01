@@ -5,7 +5,9 @@
 -- mail that could not be delivered, the edited mail texts, the mails that came
 -- back with the marks on their addresses, which daily mails have gone out, who
 -- wants them, and the records of who did what: the audit log, the sign-ins with
--- their alerts and the view-as sessions.
+-- their alerts and the view-as sessions. The network access rule and the counts
+-- of the attempts it refused stay those of this server, so a restore cannot open
+-- the admin to another network or remove the evidence of one.
 -- The sill command writes past the fence. With the tables locked by now, a change
 -- it makes from here on waits and then goes into the restored tables.
 -- pg_temp.keep_accounts() puts the copies in the restored tables and compares
@@ -17,7 +19,7 @@ DECLARE
 BEGIN
 	FOREACH name IN ARRAY ARRAY['users', 'roles', 'user_totp', 'passkey_handles', 'passkey_credentials', 'user_identities',
 		'two_factor_policy', 'oidc_policy', 'password_policy', 'session_policy', 'webhook_endpoints', 'webhook_deliveries', 'email_settings', 'email_texts', 'sent_mails', 'mail_reports', 'marked_addresses', 'draft_digests', 'notification_preferences', 'site_settings',
-		'audit_log', 'login_history', 'sign_in_alerts', 'impersonations'] LOOP
+		'audit_log', 'login_history', 'sign_in_alerts', 'impersonations', 'network_access', 'network_access_attempts'] LOOP
 		EXECUTE format('CREATE TEMP TABLE %I ON COMMIT DROP AS SELECT * FROM %I', name || '_before', name);
 	END LOOP;
 END $$;
@@ -153,6 +155,8 @@ BEGIN
 			OR b.impersonator_id IS NOT NULL AND NOT EXISTS (SELECT FROM users u WHERE u.id = b.impersonator_id);
 	UPDATE pg_temp.login_history_before b SET user_id = NULL
 		WHERE b.user_id IS NOT NULL AND NOT EXISTS (SELECT FROM users u WHERE u.id = b.user_id);
+	UPDATE pg_temp.network_access_before b SET updated_by = NULL
+		WHERE b.updated_by IS NOT NULL AND NOT EXISTS (SELECT FROM users u WHERE u.id = b.updated_by);
 	-- The restore signs everyone out, which ends the open view-as sessions. The 30
 	-- minutes are auth.ImpersonationLimit.
 	UPDATE pg_temp.impersonations_before SET session_id = NULL;
@@ -161,7 +165,7 @@ BEGIN
 			end_cause = CASE WHEN started_at + interval '30 minutes' <= t.now THEN 'timeout' ELSE 'sign_out' END
 		FROM (SELECT clock_timestamp() AS now OFFSET 0) t WHERE ended_at IS NULL;
 	FOREACH name IN ARRAY ARRAY['two_factor_policy', 'oidc_policy', 'password_policy', 'session_policy', 'webhook_endpoints', 'webhook_deliveries', 'email_settings', 'email_texts', 'sent_mails', 'mail_reports', 'marked_addresses',
-		'audit_log', 'login_history', 'impersonations'] LOOP
+		'audit_log', 'login_history', 'impersonations', 'network_access', 'network_access_attempts'] LOOP
 		EXECUTE format('DELETE FROM %I', name);
 		EXECUTE format('INSERT INTO %I SELECT * FROM pg_temp.%I', name, name || '_before');
 	END LOOP;
