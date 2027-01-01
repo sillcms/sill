@@ -38,6 +38,7 @@ import (
 	"gocms/api/internal/metrics"
 	"gocms/api/internal/model"
 	"gocms/api/internal/netaccess"
+	"gocms/api/internal/netaccess/gateway"
 	"gocms/api/internal/netaccess/subjects"
 	"gocms/api/internal/notifications"
 	"gocms/api/internal/previews"
@@ -56,16 +57,18 @@ type Deps struct {
 	NetworkAccessCounter  *netaccess.Counter
 	NetworkAccessSubjects *subjects.Lookup
 	NetworkAccessOff      bool
-	Metrics               *metrics.Instruments
-	Pool                  *pgxpool.Pool
-	Store                 *content.Store
-	Comments              *comments.Store
-	Releases              *releases.Store
-	Redirects             *redirects.Store
-	Auth                  *auth.Store
-	Deploys               *deploy.Notifier
-	DeployHooks           *deploy.HookStore
-	SiteURL               string
+	// NetworkGateway checks signed Cloudflare Access or Google IAP passes.
+	NetworkGateway *gateway.Verifier
+	Metrics        *metrics.Instruments
+	Pool           *pgxpool.Pool
+	Store          *content.Store
+	Comments       *comments.Store
+	Releases       *releases.Store
+	Redirects      *redirects.Store
+	Auth           *auth.Store
+	Deploys        *deploy.Notifier
+	DeployHooks    *deploy.HookStore
+	SiteURL        string
 	// RenderOrigin is the renderer's internal address (RENDER_ORIGIN_URL),
 	// where the admin's section styles are read.
 	RenderOrigin string

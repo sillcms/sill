@@ -23,7 +23,7 @@ A network rule is an extra lock. Keep the settings above also when the admin is 
 | People work from anywhere, and there is no VPN | A public admin with two-step sign-in for everyone |
 | The company has a VPN with a fixed internet address | [Allow only that address](#allow-only-your-companys-addresses), in Sill or at the proxy |
 | The server and your people are in one private network | [No public address for the admin](#give-the-admin-no-public-address) |
-| The company uses a sign-in gateway | [Put the gateway in front](#put-a-company-gateway-in-front) |
+| The company uses a sign-in gateway | [Put the gateway in front](#put-a-company-gateway-in-front), then [require its pass](#require-your-companys-sign-in-gateway) |
 
 ## Know what has to stay open
 
@@ -119,7 +119,7 @@ networks:
     use: tokens
 ```
 
-The ranges are documentation examples; replace them with your own. `use: tokens` admits only requests with a bearer token, such as a build server. Without `use`, a network admits people and tokens. The server checks the file when it starts and refuses to start on an unknown key, a duplicate key, a wrong value or a range that overlaps `TRUSTED_PROXIES`. [Allowed networks in configuration](../reference/configuration.md#allowed-networks-in-configuration) has the exact format.
+The ranges are documentation examples; replace them with your own. `use: tokens` admits only requests with a bearer token, such as a build server. Without `use`, a network admits people and tokens. The server checks the file when it starts and refuses to start on an unknown key, a duplicate key, a wrong value or a range that overlaps `TRUSTED_PROXIES`. [Network access in configuration](../reference/configuration.md#network-access-in-configuration) has the exact format.
 
 For the Docker setup, put `network-access.yaml` beside `docker-compose.yml` and mount it read-only in the `api` service. A `compose.override.yaml` can do that:
 
@@ -189,7 +189,7 @@ terraform output -raw yaml > network-access.yaml
 
 `terraform output -raw json` is accepted too. How the output reaches the host depends on the host: write it in a deployment step, or read it there and set `ADMIN_NETWORK_ACCESS`.
 
-If a wrong file stops the server or locks everyone out, set `ADMIN_NETWORK_ACCESS=off` and restart the server (with Compose, use the recreate command above). If a Compose override holds the document in `ADMIN_NETWORK_ACCESS`, replace the whole entry there, its `|` included, with `ADMIN_NETWORK_ACCESS: "off"`: the override wins over `.env`. That value wins even when `ADMIN_NETWORK_ACCESS_FILE` is still set, so the broken file is not read; it also turns every network rule off while `off` is set. Correct or remove the configuration, remove `off`, and restart again.
+If a wrong file stops the server or locks everyone out, set `ADMIN_NETWORK_ACCESS=off` and restart the server (with Compose, use the recreate command above). If a Compose override holds the document in `ADMIN_NETWORK_ACCESS`, replace the whole entry there, its `|` included, with `ADMIN_NETWORK_ACCESS: "off"`: the override wins over `.env`. That value wins even when `ADMIN_NETWORK_ACCESS_FILE` is still set, so the broken file is not read; it also turns every network and gateway rule off while `off` is set. Correct or remove the configuration, remove `off`, and restart again.
 
 ## Give the admin no public address
 
@@ -212,9 +212,72 @@ With Cloudflare Access, do it in this order:
 1. Create the Access application for the admin's hostname, with a policy for the people who may enter. Cloudflare warns that a published application without one is open to anyone on the internet.
 2. Connect the server with [Cloudflare Tunnel](https://developers.cloudflare.com/cloudflare-one/networks/connectors/cloudflare-tunnel/). The tunnel connects outwards, so the server needs no open port for the admin.
 3. If a mail provider reports to Sill, add `/api/v1/admin/integrations/email/webhooks/*` under **Public path overrides** in the application.
-4. Close every other way to the admin. Sill doesn't check the gateway's pass, so someone who reaches the server directly goes around the gateway.
+4. Close every other way to the admin. Then [require the gateway's signed pass in Sill](#require-your-companys-sign-in-gateway), so a way you missed does not go around the gateway.
 
 The gateway also stops programs that send only a Sill API token, wherever they run. With Cloudflare Access, add a [policy with the action **Service Auth**](https://developers.cloudflare.com/cloudflare-one/access-controls/policies/common-policies/) for a [service token](https://developers.cloudflare.com/cloudflare-one/access-controls/service-credentials/service-tokens/). The program then sends the headers `CF-Access-Client-Id` and `CF-Access-Client-Secret` beside its Sill token.
+
+## Require your company's sign-in gateway
+
+A gateway protects the admin only while every request uses it. Somebody who finds the server's own address can often open the admin directly, whether the overlooked path is a public address or a private one the person can reach. Cloudflare Access and Google IAP put a signed pass on each request they let through. When Sill requires that pass, a direct request without it stops before Sill reads a password, API token, MCP request or OAuth credential.
+
+People still sign in to Sill. The pass only proves that the request came through the gateway; it does not name a Sill account or replace two-step sign-in. Sill reads only the signed pass header, never the providers' unsigned email headers.
+
+First put the gateway in front as described above. Then find the values Sill needs.
+
+### Cloudflare Access
+
+1. Copy the team host name, `<team>.cloudflareaccess.com`, and the Access application's 64-character Application Audience tag. Cloudflare's [JWT validation guide](https://developers.cloudflare.com/cloudflare-one/access-controls/applications/http-apps/authorization-cookie/validating-json/) describes both the pass and the tag.
+2. Add a `gateway` mapping to the network access document with mode `watch`:
+
+   ```yaml title="network-access.yaml"
+   version: 1
+   mode: off
+   networks: []
+   gateway:
+     mode: watch
+     provider: cloudflare_access
+     team_domain: team.cloudflareaccess.com
+     audience: 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+   ```
+
+   Replace the team host name and audience with your own. If you use allowed networks too, keep them in `networks` and set the rule's own `mode` as before.
+3. Restart Sill with `ADMIN_NETWORK_ACCESS_FILE` or `ADMIN_NETWORK_ACCESS`, as in [Keep the allowed networks in code](#keep-the-allowed-networks-in-code). In `watch` Sill lets requests through and counts a missing or bad pass with reason `gateway` in `GET /api/v1/admin/security/network-access/blocked`. Use the gateway for normal work and check that programs do the same.
+4. Change the gateway mode to `on` and restart again. A request through the gateway continues; a request that reaches Sill without its signed pass answers `403` with `gateway_required`. A rule from configuration has no ten-minute confirmation wait, so the `watch` step is the safeguard.
+
+### Google Identity-Aware Proxy
+
+1. Turn on IAP for the HTTPS resource that serves the admin and give the people who administer the site access in IAP. Google's [signed-headers guide](https://docs.cloud.google.com/iap/docs/signed-headers-howto) describes the pass and the audience to check.
+2. Copy the audience exactly. It begins `/projects/<number>/` and continues with `global/backendServices/<id>`, `apps/<id>`, or `locations/<region>/services/<name>`.
+3. Add it in `watch`, restart, and watch for requests without a pass as for Cloudflare Access:
+
+   ```yaml title="network-access.yaml"
+   version: 1
+   mode: off
+   networks: []
+   gateway:
+     mode: watch
+     provider: google_iap
+     audience: /projects/123456789012/global/backendServices/12345678901234567890
+   ```
+
+   Replace the audience with your own.
+4. Change the gateway mode to `on` and restart again. A configured rule takes effect at once.
+
+### Programs and connected apps
+
+Every program needs a pass as well as its Sill credential. In Cloudflare Access, use a service token as described above; Access then signs the request with the service token's common name. For Google IAP, use the provider's machine credential configured for the program so IAP adds its signed pass. The Sill API token, MCP client or OAuth token still decides what the program may do.
+
+A connected app that cannot send the gateway's pass stops working when gateway mode is `on`. This includes MCP clients and OAuth apps whose token exchange goes directly from their server to yours. Test each program in `watch` before turning the gateway on.
+
+### Move to another gateway or application
+
+A pass is valid for one application only, so a gateway that is `on` can't be changed straight to another one: Sill refuses the new application's pass, and the save refuses the old one's. Set the stored gateway to `watch` first, open the admin through the new gateway, and then save the new settings with mode `on`. In `watch` Sill lets requests without a pass through, so keep the allowed networks on or the server's own address closed until the new gateway is `on`.
+
+### The way back in
+
+If the gateway settings are wrong and nobody can get in, set `ADMIN_NETWORK_ACCESS=off` on every server of the site and restart Sill. When the rule itself is in `ADMIN_NETWORK_ACCESS`, replace the whole document with `off`. The stored or configured rule is not applied while `off` is set. Turn the stored gateway off or correct the document, remove `off`, and restart again. Saving a gateway that is `on` still needs a request through it.
+
+This check was built and tested with locally signed passes that follow the providers' published formats. It was not yet tried with a real Cloudflare Access or Google IAP account.
 
 ## Check that Sill sees people's own addresses
 

@@ -3,6 +3,7 @@ package netaccess
 import (
 	"fmt"
 	"net/netip"
+	"strings"
 	"unicode"
 	"unicode/utf8"
 )
@@ -76,4 +77,136 @@ func Validate(mode string, inputs []NetworkInput, trusted []netip.Prefix) (Rule,
 		rule.Networks = append(rule.Networks, Network{ID: in.ID, Name: in.Name, Range: prefix, Use: in.Use})
 	}
 	return rule, nil
+}
+
+// ValidateGateway checks one sign-in gateway's settings and normalizes the
+// pasted team domain to its bare host name. An empty mode is the absent
+// gateway's mode: off.
+func ValidateGateway(in Gateway) (Gateway, error) {
+	if in.Mode == "" {
+		in.Mode = "off"
+	}
+	if in.Mode != "off" && in.Mode != "watch" && in.Mode != "on" {
+		return Gateway{}, ValidationError{"gateway mode must be off, watch or on", "gateway.mode"}
+	}
+	if in.Provider == "" {
+		if in.Mode != "off" {
+			return Gateway{}, ValidationError{"gateway provider is required", "gateway.provider"}
+		}
+		if in.TeamDomain != "" || in.Audience != "" {
+			return Gateway{}, ValidationError{"gateway provider is required", "gateway.provider"}
+		}
+		return Gateway{Mode: "off"}, nil
+	}
+	if in.Provider != "cloudflare_access" && in.Provider != "google_iap" {
+		return Gateway{}, ValidationError{"gateway provider must be cloudflare_access or google_iap", "gateway.provider"}
+	}
+	if in.Provider == "cloudflare_access" {
+		domain, ok := cloudflareTeamDomain(in.TeamDomain)
+		if !ok {
+			return Gateway{}, ValidationError{"team domain must be one lower-case label before .cloudflareaccess.com", "gateway.team_domain"}
+		}
+		in.TeamDomain = domain
+		if !validCloudflareAudience(in.Audience) {
+			return Gateway{}, ValidationError{"audience must be exactly 64 lower-case hexadecimal characters", "gateway.audience"}
+		}
+		return in, nil
+	}
+	if in.TeamDomain != "" {
+		return Gateway{}, ValidationError{"team domain is only for Cloudflare Access", "gateway.team_domain"}
+	}
+	if !validIAPAudience(in.Audience) {
+		return Gateway{}, ValidationError{"audience must be a Google IAP audience", "gateway.audience"}
+	}
+	return in, nil
+}
+
+func cloudflareTeamDomain(in string) (string, bool) {
+	host := strings.TrimPrefix(in, "https://")
+	host = strings.TrimSuffix(host, "/")
+	if strings.ContainsAny(host, "/:@") || !strings.HasSuffix(host, ".cloudflareaccess.com") {
+		return "", false
+	}
+	label := strings.TrimSuffix(host, ".cloudflareaccess.com")
+	if len(label) < 1 || len(label) > 63 || label[0] == '-' || label[len(label)-1] == '-' {
+		return "", false
+	}
+	for _, r := range label {
+		if r >= 'a' && r <= 'z' || r >= '0' && r <= '9' || r == '-' {
+			continue
+		}
+		return "", false
+	}
+	return host, true
+}
+
+func validCloudflareAudience(audience string) bool {
+	if len(audience) != 64 {
+		return false
+	}
+	for _, r := range audience {
+		if r >= '0' && r <= '9' || r >= 'a' && r <= 'f' {
+			continue
+		}
+		return false
+	}
+	return true
+}
+
+func validIAPAudience(audience string) bool {
+	if len(audience) > 512 {
+		return false
+	}
+	rest, ok := strings.CutPrefix(audience, "/projects/")
+	if !ok {
+		return false
+	}
+	number, rest, ok := strings.Cut(rest, "/")
+	if !ok || number == "" {
+		return false
+	}
+	for _, r := range number {
+		if r < '0' || r > '9' {
+			return false
+		}
+	}
+	for _, prefix := range []string{"global/backendServices/", "apps/"} {
+		if id, ok := strings.CutPrefix(rest, prefix); ok {
+			return validIAPAudiencePart(id)
+		}
+	}
+	if location, ok := strings.CutPrefix(rest, "locations/"); ok {
+		region, service, ok := strings.Cut(location, "/services/")
+		if !ok || !validIAPRegion(region) {
+			return false
+		}
+		return validIAPAudiencePart(service)
+	}
+	return false
+}
+
+func validIAPRegion(region string) bool {
+	if region == "" {
+		return false
+	}
+	for _, r := range region {
+		if r >= 'a' && r <= 'z' || r >= '0' && r <= '9' || r == '-' {
+			continue
+		}
+		return false
+	}
+	return true
+}
+
+func validIAPAudiencePart(part string) bool {
+	if part == "" {
+		return false
+	}
+	for _, r := range part {
+		if r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || strings.ContainsRune("._~-", r) {
+			continue
+		}
+		return false
+	}
+	return true
 }

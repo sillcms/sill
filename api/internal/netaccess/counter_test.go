@@ -133,6 +133,36 @@ func TestCounterCapsTheStoredRows(t *testing.T) {
 	}
 }
 
+func TestCounterOverflowRowsKeepTheirReason(t *testing.T) {
+	pool := testdb.Open(t)
+	s := netaccess.NewStore(pool, nil)
+	if _, err := s.Save(t.Context(), "watch", nil, uuid.Nil, uuid.Nil, "192.0.2.1", nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(t.Context(), `INSERT INTO network_access_attempts (address, kind, subject, day, count, blocked_count, last_at)
+		SELECT '192.' || i / 256 || '.' || i % 256 || '.1', 'admin', '', current_date, 1, 1, now()
+		FROM generate_series(1, 9999) i`); err != nil {
+		t.Fatal(err)
+	}
+	c := netaccess.NewCounter(pool)
+	at := time.Now().UTC()
+	c.Record(netaccess.Attempt{Address: "203.0.113.7", Kind: "admin", At: at, Blocked: true})
+	c.Record(netaccess.Attempt{Address: "203.0.113.8", Kind: "admin", At: at, Blocked: true, Reason: "gateway"})
+	if err := c.Flush(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	var rows, networkOther, gatewayOther int
+	if err := pool.QueryRow(t.Context(), `SELECT count(*),
+		coalesce((SELECT sum(count) FROM network_access_attempts WHERE address = 'other' AND reason = 'network'), 0),
+		coalesce((SELECT sum(count) FROM network_access_attempts WHERE address = 'other' AND reason = 'gateway'), 0)
+		FROM network_access_attempts`).Scan(&rows, &networkOther, &gatewayOther); err != nil {
+		t.Fatal(err)
+	}
+	if rows != 10001 || networkOther != 1 || gatewayOther != 1 {
+		t.Fatalf("rows %d network other %d gateway other %d, want 10,001 rows and one overflow attempt for each reason", rows, networkOther, gatewayOther)
+	}
+}
+
 func TestCounterRunFlushesAtShutdown(t *testing.T) {
 	pool := testdb.Open(t)
 	s := netaccess.NewStore(pool, nil)
@@ -194,5 +224,33 @@ func TestCounterGroupsIPv6ByNetwork(t *testing.T) {
 	want := map[string]int64{"2001:db8::/64": 2, "2001:db8:0:1::/64": 1, "192.0.2.7": 2}
 	if !maps.Equal(got, want) {
 		t.Fatalf("counts = %v, want %v", got, want)
+	}
+}
+
+func TestCounterKeepsNetworkAndGatewayAttemptsApart(t *testing.T) {
+	pool := testdb.Open(t)
+	if _, err := netaccess.NewStore(pool, nil).Save(t.Context(), "watch", nil, uuid.Nil, uuid.Nil, "192.0.2.1", nil); err != nil {
+		t.Fatal(err)
+	}
+	c := netaccess.NewCounter(pool)
+	at := time.Now().UTC()
+	c.Record(netaccess.Attempt{Address: "198.51.100.9", Kind: "admin", At: at, Blocked: true, Reason: "network"})
+	c.Record(netaccess.Attempt{Address: "198.51.100.9", Kind: "admin", At: at, Blocked: true, Reason: "gateway"})
+	if err := c.Flush(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	rows, err := netaccess.NewStore(pool, nil).ListAttempts(t.Context(), 50, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rows) != 2 {
+		t.Fatalf("rows = %+v, want network and gateway rows", rows)
+	}
+	got := map[string]int64{}
+	for _, row := range rows {
+		got[row.Reason] = row.Count
+	}
+	if got["network"] != 1 || got["gateway"] != 1 {
+		t.Fatalf("counts by reason = %v, want one each", got)
 	}
 }

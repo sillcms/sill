@@ -13,6 +13,7 @@ import (
 	"github.com/google/uuid"
 	"gocms/api/internal/auth"
 	"gocms/api/internal/netaccess"
+	"gocms/api/internal/netaccess/gateway"
 	"gocms/api/internal/sitecache"
 )
 
@@ -25,6 +26,31 @@ func networkPath(raw string) string {
 }
 
 var errNetworkAccessConfigured = errors.New("network access is set in the server's configuration")
+
+var (
+	errGatewayRequired    = errors.New("a sign-in gateway pass is required")
+	errGatewayUnavailable = errors.New("sign-in gateway keys are unavailable")
+)
+
+type gatewayPassMissing struct{ reason string }
+
+func (e gatewayPassMissing) Error() string {
+	return "a valid pass for the new sign-in gateway settings is required"
+}
+
+func requireGatewayPass(c fiber.Ctx, d Deps, settings netaccess.Gateway) error {
+	if settings.Mode != "on" {
+		return nil
+	}
+	result := gateway.Result{Reason: "keys_unavailable"}
+	if d.NetworkGateway != nil {
+		result = d.NetworkGateway.Check(c.Context(), gateway.Settings{Provider: settings.Provider, TeamDomain: settings.TeamDomain, Audience: settings.Audience}, sitecache.GatewayPassValues(c, settings.Provider))
+	}
+	if !result.Passed {
+		return gatewayPassMissing{reason: result.Reason}
+	}
+	return nil
+}
 
 func configuredNetworkAccess(d Deps) (netaccess.Rule, bool) {
 	if d.NetworkAccess == nil || !d.NetworkAccess.Configured() {
@@ -98,6 +124,7 @@ func registerNetworkAccessRoutes(adm fiber.Router, d Deps) {
 		type input struct {
 			Mode     string                   `json:"mode"`
 			Networks []netaccess.NetworkInput `json:"networks"`
+			Gateway  *netaccess.Gateway       `json:"gateway"`
 			Version  uuid.UUID                `json:"version"`
 		}
 		in, err := bindBody[input](c)
@@ -113,11 +140,26 @@ func registerNetworkAccessRoutes(adm fiber.Router, d Deps) {
 		if err != nil {
 			return err
 		}
-		save := d.NetworkAccessStore.Save
-		if d.NetworkAccessOff {
-			save = d.NetworkAccessStore.SaveUnapplied
+		current, err := d.NetworkAccessStore.ReadSettled(c.Context())
+		if err != nil {
+			return err
 		}
-		state, err := save(c.Context(), in.Mode, in.Networks, in.Version, u.ID, sitecache.ClientIP(c, d.TrustedProxies), trusted)
+		gatewaySettings := current.Gateway
+		if in.Gateway != nil {
+			valid, err := netaccess.ValidateGateway(*in.Gateway)
+			if err != nil {
+				return err
+			}
+			gatewaySettings = valid
+		}
+		if err := requireGatewayPass(c, d, gatewaySettings); err != nil {
+			return err
+		}
+		save := d.NetworkAccessStore.SaveWithGateway
+		if d.NetworkAccessOff {
+			save = d.NetworkAccessStore.SaveUnappliedWithGateway
+		}
+		state, err := save(c.Context(), in.Mode, in.Networks, in.Gateway, in.Version, u.ID, sitecache.ClientIP(c, d.TrustedProxies), trusted)
 		if err != nil {
 			return err
 		}
@@ -144,6 +186,15 @@ func registerNetworkAccessRoutes(adm fiber.Router, d Deps) {
 		if err != nil {
 			return err
 		}
+		current, err := d.NetworkAccessStore.Read(c.Context())
+		if err != nil {
+			return err
+		}
+		if current.Version == in.Version {
+			if err := requireGatewayPass(c, d, current.Gateway); err != nil {
+				return err
+			}
+		}
 		state, err := d.NetworkAccessStore.Confirm(c.Context(), in.Version, sitecache.ClientIP(c, d.TrustedProxies), u.ID, trusted)
 		if err != nil {
 			return err
@@ -162,6 +213,37 @@ func registerNetworkAccessRoutes(adm fiber.Router, d Deps) {
 			return err
 		}
 		return sendData(c, fiber.StatusOK, rows)
+	})
+	gatewayChecks := auth.NewRateLimiter(10, 10*time.Minute)
+	adm.Post(base+"/gateway/check", manage, refuseScopedToken, available, func(c fiber.Ctx) error {
+		type input struct {
+			Provider   string `json:"provider"`
+			TeamDomain string `json:"team_domain"`
+			Audience   string `json:"audience"`
+		}
+		in, err := bindBody[input](c)
+		if err != nil {
+			return err
+		}
+		settings, err := netaccess.ValidateGateway(netaccess.Gateway{Mode: "on", Provider: in.Provider, TeamDomain: in.TeamDomain, Audience: in.Audience})
+		if err != nil {
+			return err
+		}
+		decision := gatewayChecks.Decide(byUser(c))
+		setRateLimitHeaders(c, gatewayChecks.Max, decision)
+		if !decision.Allowed {
+			return refuseRateLimited(c, decision.RetryAfter, "too many sign-in gateway checks")
+		}
+		result := gateway.Result{Reason: "keys_unavailable"}
+		if d.NetworkGateway != nil {
+			result = d.NetworkGateway.Check(c.Context(), gateway.Settings{Provider: settings.Provider, TeamDomain: settings.TeamDomain, Audience: settings.Audience}, sitecache.GatewayPassValues(c, settings.Provider))
+		}
+		subject := ""
+		if result.Passed {
+			subject = result.Subject
+		}
+		c.Set(fiber.HeaderCacheControl, "no-store")
+		return sendData(c, fiber.StatusOK, fiber.Map{"passed": result.Passed, "reason": result.Reason, "subject": subject})
 	})
 	adm.Post(base+"/check", manage, refuseScopedToken, available, func(c fiber.Ctx) error {
 		type input struct {
@@ -292,23 +374,29 @@ func networkAccess(d Deps) fiber.Handler {
 			return fiber.NewError(fiber.StatusServiceUnavailable, "network access is not ready")
 		}
 		address := sitecache.ClientIP(c, d.TrustedProxies)
-		decision := sitecache.CheckNetwork(address, d.TrustedProxies, networkBearerEligible(c), rule)
-		if d.NetworkAccessCounter != nil && (rule.Mode == "watch" || rule.Mode == "on") {
-			now := time.Now().UTC()
-			if decision.Allowed {
-				if !d.NetworkAccess.Configured() {
-					d.NetworkAccessCounter.Used(decision.NetworkID, now)
-				}
-			} else {
-				d.NetworkAccessCounter.Record(netaccess.Attempt{
-					Address: address, Kind: networkAttemptKind(c), Subject: d.NetworkAccessSubjects.Name(c.Context(), address, c.Get(fiber.HeaderAuthorization), c.Cookies(auth.SessionCookieName)), At: now, Blocked: rule.Mode == "on",
-				})
-			}
+		decision := sitecache.CheckNetworkAndGateway(c.Context(), address, d.TrustedProxies, networkBearerEligible(c), rule, d.NetworkGateway, sitecache.GatewayPassValues(c, rule.Gateway.Provider))
+		now := time.Now().UTC()
+		subject := ""
+		if decision.NetworkDenied || decision.GatewayDenied {
+			subject = d.NetworkAccessSubjects.Name(c.Context(), address, c.Get(fiber.HeaderAuthorization), c.Cookies(auth.SessionCookieName))
 		}
-		if rule.Mode != "on" || decision.Allowed {
+		sitecache.RecordAccessAttempt(d.NetworkAccessCounter, d.NetworkAccess.Configured(), rule, decision, address, networkAttemptKind(c), subject, now)
+		if decision.Allowed() {
 			return c.Next()
 		}
 		c.Set(fiber.HeaderCacheControl, "no-store")
+		if decision.Refusal == "gateway" {
+			slog.DebugContext(c.Context(), "sign-in gateway pass refused", "event", "netaccess.gateway_pass_refused", "reason", decision.Gateway.Reason)
+			if networkPath(c.Path()) == "/oauth/authorize" {
+				status, page := sitecache.GatewayRefusalPage(decision.GatewayUnavailable())
+				c.Set(fiber.HeaderContentType, "text/html; charset=utf-8")
+				return c.Status(status).SendString(page)
+			}
+			if decision.GatewayUnavailable() {
+				return errGatewayUnavailable
+			}
+			return errGatewayRequired
+		}
 		if networkPath(c.Path()) == "/oauth/authorize" {
 			c.Set(fiber.HeaderContentType, "text/html; charset=utf-8")
 			return c.Status(fiber.StatusForbidden).SendString("<!doctype html><html lang=\"en\"><title>Network not allowed</title><h1>Network not allowed</h1><p>Connect to an allowed network to continue.</p></html>")

@@ -186,3 +186,51 @@ func TestParseRuleRefusals(t *testing.T) {
 		})
 	}
 }
+
+func TestParseRuleReadsGateway(t *testing.T) {
+	audience := "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+	for _, tt := range []struct {
+		name, document string
+		want           netaccess.Gateway
+	}{
+		{"YAML", "version: 1\nmode: on\ngateway:\n  mode: watch\n  provider: cloudflare_access\n  team_domain: https://team.cloudflareaccess.com/\n  audience: " + audience + "\nnetworks:\n  - name: Office\n    range: 203.0.113.0/28\n", netaccess.Gateway{Mode: "watch", Provider: "cloudflare_access", TeamDomain: "team.cloudflareaccess.com", Audience: audience}},
+		{"JSON", `{"version":1,"mode":"off","gateway":{"mode":"on","provider":"google_iap","audience":"/projects/123/apps/456"}}`, netaccess.Gateway{Mode: "on", Provider: "google_iap", Audience: "/projects/123/apps/456"}},
+		{"absent", "version: 1\nmode: off\n", netaccess.Gateway{Mode: "off"}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			rule, err := netaccess.ParseRule([]byte(tt.document), nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if rule.Gateway != tt.want {
+				t.Fatalf("gateway = %+v, want %+v", rule.Gateway, tt.want)
+			}
+		})
+	}
+}
+
+func TestParseRuleRefusesBadGatewayDocuments(t *testing.T) {
+	audience := "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+	base := "version: 1\nmode: on\ngateway:\n  mode: on\n  provider: cloudflare_access\n  team_domain: team.cloudflareaccess.com\n  audience: " + audience + "\n"
+	for _, tt := range []struct {
+		name, document, want string
+	}{
+		{"unknown key", base[:len(base)-1] + "\n  keys_url: https://example.test\n", `line 8: unknown key "keys_url"`},
+		{"not a mapping", "version: 1\nmode: on\ngateway: cloudflare\n", "line 3: gateway must be a mapping"},
+		{"missing mode", "version: 1\nmode: on\ngateway:\n  provider: cloudflare_access\n  team_domain: team.cloudflareaccess.com\n  audience: " + audience + "\n", "line 3: gateway mode is required"},
+		{"wrong mode type", "version: 1\nmode: on\ngateway:\n  mode: [on]\n", "line 4: gateway mode must be text"},
+		{"missing provider", "version: 1\nmode: on\ngateway:\n  mode: on\n  team_domain: team.cloudflareaccess.com\n  audience: " + audience + "\n", "line 3: gateway provider is required"},
+		{"bad team domain", "version: 1\nmode: on\ngateway:\n  mode: on\n  provider: cloudflare_access\n  team_domain: one.two.cloudflareaccess.com\n  audience: " + audience + "\n", "line 6: team domain must be one lower-case label before .cloudflareaccess.com"},
+		{"bad audience", "version: 1\nmode: on\ngateway:\n  mode: on\n  provider: cloudflare_access\n  team_domain: team.cloudflareaccess.com\n  audience: abc\n", "line 7: audience must be exactly 64 lower-case hexadecimal characters"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			_, err := netaccess.ParseRule([]byte(tt.document), nil)
+			if err == nil {
+				t.Fatal("ParseRule accepted the document")
+			}
+			if err.Error() != tt.want {
+				t.Fatalf("error = %q, want %q", err, tt.want)
+			}
+		})
+	}
+}

@@ -46,6 +46,9 @@ func NewConfiguredFollower(store *Store, now func() time.Time, rule Rule) *Follo
 func copyRule(rule Rule) Rule {
 	// Never nil: the API answers the networks as a list.
 	rule.Networks = append([]Network{}, rule.Networks...)
+	if rule.Gateway.Mode == "" {
+		rule.Gateway.Mode = "off"
+	}
 	return rule
 }
 

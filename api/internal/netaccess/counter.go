@@ -16,14 +16,16 @@ type Attempt struct {
 	Subject string
 	At      time.Time
 	Blocked bool
+	Reason  string
 }
 
-type attemptKey struct{ Address, Kind, Subject, Day string }
+type attemptKey struct{ Address, Kind, Subject, Day, Reason string }
 type attemptCount struct {
 	Address string    `json:"address"`
 	Kind    string    `json:"kind"`
 	Subject string    `json:"subject"`
 	Day     string    `json:"day"`
+	Reason  string    `json:"reason"`
 	Count   int64     `json:"count"`
 	Blocked int64     `json:"blocked_count"`
 	LastAt  time.Time `json:"last_at"`
@@ -60,10 +62,13 @@ func AttemptAddress(address string) string {
 func (c *Counter) Record(a Attempt) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	key := attemptKey{AttemptAddress(a.Address), a.Kind, a.Subject, a.At.UTC().Format("2006-01-02")}
+	key := attemptKey{AttemptAddress(a.Address), a.Kind, a.Subject, a.At.UTC().Format("2006-01-02"), a.Reason}
+	if key.Reason == "" {
+		key.Reason = "network"
+	}
 	key = c.place(key)
 	n := c.attempts[key]
-	n.Address, n.Kind, n.Subject, n.Day = key.Address, key.Kind, key.Subject, key.Day
+	n.Address, n.Kind, n.Subject, n.Day, n.Reason = key.Address, key.Kind, key.Subject, key.Day, key.Reason
 	n.Count++
 	if a.Blocked {
 		n.Blocked++
@@ -83,7 +88,7 @@ func (c *Counter) place(key attemptKey) attemptKey {
 		count, limit = &c.named, 100
 	}
 	if *count >= limit {
-		return attemptKey{"other", "other", "", "1970-01-01"}
+		return attemptKey{"other", "other", "", "1970-01-01", key.Reason}
 	}
 	*count++
 	return key
@@ -120,11 +125,11 @@ func (c *Counter) Flush(ctx context.Context) error {
 				return err
 			}
 			_, err := tx.Exec(ctx, `WITH incoming AS (
-				SELECT * FROM jsonb_to_recordset($1::jsonb) AS x(address text, kind text, subject text, day date, count bigint, blocked_count bigint, last_at timestamptz)
+				SELECT * FROM jsonb_to_recordset($1::jsonb) AS x(address text, kind text, subject text, day date, reason text, count bigint, blocked_count bigint, last_at timestamptz)
 			), marked AS (
-				SELECT i.*, EXISTS(SELECT 1 FROM network_access_attempts a WHERE (a.address,a.kind,a.subject,a.day)=(i.address,i.kind,i.subject,i.day)) AS present FROM incoming i
+				SELECT i.*, EXISTS(SELECT 1 FROM network_access_attempts a WHERE (a.address,a.kind,a.subject,a.day,a.reason)=(i.address,i.kind,i.subject,i.day,i.reason)) AS present FROM incoming i
 			), ranked AS (
-				SELECT *, sum(CASE WHEN present OR address = 'other' THEN 0 ELSE 1 END) OVER (PARTITION BY (subject <> '') ORDER BY address,kind,subject,day) AS new_number FROM marked
+				SELECT *, sum(CASE WHEN present OR address = 'other' THEN 0 ELSE 1 END) OVER (PARTITION BY (subject <> '') ORDER BY address,kind,subject,day,reason) AS new_number FROM marked
 			), placed AS (
 				SELECT *, present OR address = 'other' OR new_number <= least(
 					CASE WHEN subject = ''
@@ -136,10 +141,11 @@ func (c *Counter) Flush(ctx context.Context) error {
 				CASE WHEN fits THEN kind ELSE 'other' END AS kind,
 				CASE WHEN fits THEN subject ELSE '' END AS subject,
 				CASE WHEN fits THEN day ELSE DATE '1970-01-01' END AS day,
-				sum(count) AS count, sum(blocked_count) AS blocked_count, max(last_at) AS last_at FROM placed GROUP BY 1,2,3,4
-			) INSERT INTO network_access_attempts(address,kind,subject,day,count,blocked_count,last_at)
-			SELECT address,kind,subject,day,count,blocked_count,last_at FROM grouped
-			ON CONFLICT(address,kind,subject,day) DO UPDATE SET count=network_access_attempts.count+EXCLUDED.count,
+				reason,
+				sum(count) AS count, sum(blocked_count) AS blocked_count, max(last_at) AS last_at FROM placed GROUP BY 1,2,3,4,5
+			) INSERT INTO network_access_attempts(address,kind,subject,day,reason,count,blocked_count,last_at)
+			SELECT address,kind,subject,day,reason,count,blocked_count,last_at FROM grouped
+			ON CONFLICT(address,kind,subject,day,reason) DO UPDATE SET count=network_access_attempts.count+EXCLUDED.count,
 			blocked_count=network_access_attempts.blocked_count+EXCLUDED.blocked_count,last_at=greatest(network_access_attempts.last_at,EXCLUDED.last_at)`, rows)
 			if err != nil {
 				return err
@@ -160,7 +166,7 @@ func (c *Counter) Flush(ctx context.Context) error {
 		for key, n := range attempts {
 			key = c.place(key)
 			current := c.attempts[key]
-			current.Address, current.Kind, current.Subject, current.Day = key.Address, key.Kind, key.Subject, key.Day
+			current.Address, current.Kind, current.Subject, current.Day, current.Reason = key.Address, key.Kind, key.Subject, key.Day, key.Reason
 			current.Count += n.Count
 			current.Blocked += n.Blocked
 			if n.LastAt.After(current.LastAt) {

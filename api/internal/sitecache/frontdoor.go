@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"math"
 	"mime"
 	"net"
@@ -108,13 +109,15 @@ type Config struct {
 	NetworkAccessCounter  *netaccess.Counter
 	NetworkAccessSubjects *subjects.Lookup
 	NetworkAccessOff      bool
-	Origin                string
-	APIOrigin             string
-	SiteURL               string
-	MCPPublicURL          string
-	Cache                 Store
-	Redirects             RedirectLookup
-	RedirectHits          RedirectHitRecorder
+	// NetworkGateway checks signed Cloudflare Access or Google IAP passes.
+	NetworkGateway GatewayVerifier
+	Origin         string
+	APIOrigin      string
+	SiteURL        string
+	MCPPublicURL   string
+	Cache          Store
+	Redirects      RedirectLookup
+	RedirectHits   RedirectHitRecorder
 
 	PublicInteractiveOrigin string
 	// BotSeen, when set, is told about each request whose Web Bot Auth
@@ -199,6 +202,7 @@ type frontDoor struct {
 	networkAccessCounter  *netaccess.Counter
 	networkAccessSubjects *subjects.Lookup
 	networkAccessOff      bool
+	networkGateway        GatewayVerifier
 	origin                *url.URL
 	apiOrigin             *url.URL
 	cache                 Store
@@ -336,7 +340,7 @@ func NewApp(cfg Config) (*fiber.App, error) {
 	door := &frontDoor{
 		origin: origin, apiOrigin: apiOrigin, cache: cache, redirects: cfg.Redirects, redirectHits: cfg.RedirectHits, notFound: notFound,
 		client: client, oauthClient: oauthClient, oauthInProcess: cfg.OAuthAPITransport != nil, siteKey: cfg.SiteKey, networkKey: cfg.NetworkKey,
-		networkAccess: cfg.NetworkAccess, networkAccessCounter: cfg.NetworkAccessCounter, networkAccessSubjects: networkAccessSubjects, networkAccessOff: cfg.NetworkAccessOff,
+		networkAccess: cfg.NetworkAccess, networkAccessCounter: cfg.NetworkAccessCounter, networkAccessSubjects: networkAccessSubjects, networkAccessOff: cfg.NetworkAccessOff, networkGateway: cfg.NetworkGateway,
 		timeout: timeout, pageTTL: cfg.PageTTL,
 		cdnTagHeader: cfg.CDNTagHeader, cdnTagSep: cdnTagSeparator(cfg.CDNTagHeader), cdnPurgesByURL: cfg.CDNPurgesByURL,
 		now: now, media: cfg.Media, imagePublicBase: publicMediaBase(cfg.Media),
@@ -1572,20 +1576,27 @@ func (d *frontDoor) handleOAuthAPI(c fiber.Ctx) error {
 		address := ClientIP(c, d.trustedProxies)
 		// The token exchange is a program's request with or without a bearer
 		// header; the consent page is always a person's.
-		decision := CheckNetwork(address, d.trustedProxies, networkPath == "/oauth/token", rule)
-		if d.networkAccessCounter != nil && (rule.Mode == "watch" || rule.Mode == "on") {
-			if decision.Allowed {
-				if !d.networkAccess.Configured() {
-					d.networkAccessCounter.Used(decision.NetworkID, d.now().UTC())
-				}
-			} else {
-				d.networkAccessCounter.Record(netaccess.Attempt{
-					Address: address, Kind: "oauth", Subject: d.networkAccessSubjects.Name(c.Context(), address, c.Get(fiber.HeaderAuthorization), c.Cookies(auth.SessionCookieName)), At: d.now().UTC(), Blocked: rule.Mode == "on",
-				})
-			}
+		decision := CheckNetworkAndGateway(c.Context(), address, d.trustedProxies, networkPath == "/oauth/token", rule, d.networkGateway, GatewayPassValues(c, rule.Gateway.Provider))
+		now := d.now().UTC()
+		subject := ""
+		if decision.NetworkDenied || decision.GatewayDenied {
+			subject = d.networkAccessSubjects.Name(c.Context(), address, c.Get(fiber.HeaderAuthorization), c.Cookies(auth.SessionCookieName))
 		}
-		if rule.Mode == "on" && !decision.Allowed {
+		RecordAccessAttempt(d.networkAccessCounter, d.networkAccess.Configured(), rule, decision, address, "oauth", subject, now)
+		if !decision.Allowed() {
 			c.Set(fiber.HeaderCacheControl, "no-store")
+			if decision.Refusal == "gateway" {
+				slog.DebugContext(c.Context(), "sign-in gateway pass refused", "event", "netaccess.gateway_pass_refused", "reason", decision.Gateway.Reason)
+				if networkPath == "/oauth/authorize" {
+					status, page := GatewayRefusalPage(decision.GatewayUnavailable())
+					c.Set(fiber.HeaderContentType, "text/html; charset=utf-8")
+					return c.Status(status).SendString(page)
+				}
+				if decision.GatewayUnavailable() {
+					return c.Status(fiber.StatusServiceUnavailable).JSON(fiber.Map{"type": "about:blank", "status": 503, "title": "Service Unavailable", "code": "gateway_unavailable"}, "application/problem+json")
+				}
+				return c.Status(fiber.StatusForbidden).JSON(fiber.Map{"type": "about:blank", "status": 403, "title": "Forbidden", "code": "gateway_required"}, "application/problem+json")
+			}
 			if networkPath == "/oauth/authorize" {
 				c.Set(fiber.HeaderContentType, "text/html; charset=utf-8")
 				return c.Status(fiber.StatusForbidden).SendString("<!doctype html><html lang=\"en\"><title>Network not allowed</title><h1>Network not allowed</h1><p>Connect to an allowed network to continue.</p></html>")
