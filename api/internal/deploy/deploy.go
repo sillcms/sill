@@ -1301,7 +1301,9 @@ func (w *Worker) finishRun(ctx context.Context, r startedRun, publishErr error, 
 		if err != nil {
 			return fmt.Errorf("record deploy %d: %w", r.id, err)
 		}
-		if _, err := tx.Exec(ctx, `UPDATE deploys SET payload = payload - 'held' WHERE id < $1 AND payload ? 'held'`, r.id); err != nil {
+		if _, err := tx.Exec(ctx, `UPDATE deploys AS older SET payload = older.payload - 'held'
+			WHERE older.id < $1 AND older.payload ? 'held'
+			AND EXISTS (SELECT 1 FROM deploys finished WHERE finished.id = $1 AND finished.status = 'succeeded')`, r.id); err != nil {
 			return fmt.Errorf("clear held deploy changes before %d: %w", r.id, err)
 		}
 		return nil

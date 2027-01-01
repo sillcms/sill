@@ -806,62 +806,77 @@ func TestEntryIDSurvivesAFailedRun(t *testing.T) {
 	}
 }
 
+func finishChangeRun(t *testing.T, pool *pgxpool.Pool, worker *Worker, tag string, change Change, publishErr error, report *runReport) int64 {
+	t.Helper()
+	ctx := context.Background()
+	recordPublicChange(t, pool, tag, change)
+	run, err := worker.startRun(ctx, staticJob(time.Now().UnixNano(), "content_changed"), false)
+	if err != nil {
+		t.Fatalf("start run: %v", err)
+	}
+	if err := worker.finishRun(ctx, run, publishErr, report); err != nil {
+		t.Fatalf("finish run: %v", err)
+	}
+	return run.id
+}
+
+func finishedPayload(t *testing.T, pool *pgxpool.Pool, id int64) map[string]any {
+	t.Helper()
+	var raw []byte
+	if err := pool.QueryRow(context.Background(), `SELECT payload FROM deploys WHERE id = $1`, id).Scan(&raw); err != nil {
+		t.Fatalf("read finished payload: %v", err)
+	}
+	var payload map[string]any
+	if err := json.Unmarshal(raw, &payload); err != nil {
+		t.Fatalf("decode finished payload: %v", err)
+	}
+	return payload
+}
+
 func TestSuccessfulUploadClearsHeldChangesOfEarlierRuns(t *testing.T) {
 	pool := testPool(t)
-	ctx := context.Background()
 	clearPendingWork(t, pool)
 	entry := uuid.New()
 	actor := createEditor(t, pool, "Holder")
 	worker := NewWorker(pool, Settings{Debounce: time.Millisecond})
 	finish := func(summary string, uploadSkipped bool) int64 {
 		t.Helper()
-		recordPublicChange(t, pool, "entry:"+entry.String(), Change{Kind: KindPublish, ActorID: &actor.ID, Summary: summary, EntryID: &entry})
-		run, err := worker.startRun(ctx, staticJob(time.Now().UnixNano(), "content_changed"), false)
-		if err != nil {
-			t.Fatalf("start run: %v", err)
-		}
-		if err := worker.finishRun(ctx, run, nil, &runReport{uploadSkipped: uploadSkipped}); err != nil {
-			t.Fatalf("finish run: %v", err)
-		}
-		return run.id
+		return finishChangeRun(t, pool, worker, "entry:"+entry.String(), Change{Kind: KindPublish, ActorID: &actor.ID, Summary: summary, EntryID: &entry}, nil, &runReport{uploadSkipped: uploadSkipped})
 	}
 	first := finish("Published 'First held'", true)
 	second := finish("Published 'Second held'", true)
 	upload := finish("Published 'Uploaded'", false)
 
-	rows, err := pool.Query(ctx, `SELECT payload FROM deploys WHERE id = ANY($1) ORDER BY id`, []int64{first, second, upload})
-	if err != nil {
-		t.Fatalf("read finished payloads: %v", err)
-	}
-	defer rows.Close()
-	payloads := []map[string]any{}
-	for rows.Next() {
-		var raw []byte
-		if err := rows.Scan(&raw); err != nil {
-			t.Fatalf("scan finished payload: %v", err)
-		}
-		var payload map[string]any
-		if err := json.Unmarshal(raw, &payload); err != nil {
-			t.Fatalf("decode finished payload: %v", err)
-		}
-		payloads = append(payloads, payload)
-	}
-	if err := rows.Err(); err != nil {
-		t.Fatalf("read finished payloads: %v", err)
-	}
-	if len(payloads) != 3 {
-		t.Fatalf("read %d finished payloads, want 3", len(payloads))
-	}
-	for i, payload := range payloads[:2] {
+	for _, id := range []int64{first, second} {
+		payload := finishedPayload(t, pool, id)
 		if _, ok := payload["held"]; ok {
-			t.Fatalf("cleared payload %d = %#v, want no held key", i+1, payload)
+			t.Fatalf("cleared payload = %#v, want no held key", payload)
 		}
 		if payload["changes_count"] != float64(1) || payload["upload_skipped"] != true {
-			t.Fatalf("cleared payload %d = %#v, want its count and upload_skipped", i+1, payload)
+			t.Fatalf("cleared payload = %#v, want its count and upload_skipped", payload)
 		}
 	}
-	if _, ok := payloads[2]["held"]; ok {
-		t.Fatalf("upload payload = %#v, want no held key", payloads[2])
+	if payload := finishedPayload(t, pool, upload); payload["held"] != nil {
+		t.Fatalf("upload payload = %#v, want no held key", payload)
+	}
+}
+
+func TestFailedUploadClearsNoHeldChanges(t *testing.T) {
+	pool := testPool(t)
+	clearPendingWork(t, pool)
+	entry := uuid.New()
+	actor := createEditor(t, pool, "Holder")
+	worker := NewWorker(pool, Settings{Debounce: time.Millisecond})
+	change := func(summary string) Change {
+		return Change{Kind: KindPublish, ActorID: &actor.ID, Summary: summary, EntryID: &entry}
+	}
+	skipped := finishChangeRun(t, pool, worker, "entry:"+entry.String(), change("Published 'Still held'"), nil, &runReport{uploadSkipped: true})
+	finishChangeRun(t, pool, worker, "entry:"+entry.String(), change("Published 'Failed upload'"), errors.New("upload failed"), &runReport{})
+
+	payload := finishedPayload(t, pool, skipped)
+	held, _ := payload["held"].([]any)
+	if len(held) != 1 || payload["changes_count"] != float64(1) {
+		t.Fatalf("payload after failed upload = %#v, want its held change and count", payload)
 	}
 }
 
