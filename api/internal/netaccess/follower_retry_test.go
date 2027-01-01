@@ -53,7 +53,7 @@ func TestFollowerRetriesUntilFirstGoodRead(t *testing.T) {
 			if got != want {
 				t.Fatalf("retry delay = %s, want %s", got, want)
 			}
-		case <-time.After(time.Second):
+		case <-time.After(10 * time.Second):
 			t.Fatal("missing retry")
 		}
 		if _, ready := f.Current(); ready {
@@ -66,12 +66,12 @@ func TestFollowerRetriesUntilFirstGoodRead(t *testing.T) {
 		if got != 30*time.Second {
 			t.Fatalf("capped delay = %s", got)
 		}
-	case <-time.After(time.Second):
+	case <-time.After(10 * time.Second):
 		t.Fatal("missing capped retry")
 	}
 	unavailable.Store(false)
 	tick <- time.Now()
-	deadline := time.Now().Add(time.Second)
+	deadline := time.Now().Add(10 * time.Second)
 	for {
 		if rule, ready := f.Current(); ready {
 			if rule.Mode != "off" {

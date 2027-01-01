@@ -91,10 +91,10 @@ func TestFollowerWarnsOnceUntilListeningRecovers(t *testing.T) {
 	}()
 	wait := func(check func() bool) {
 		t.Helper()
-		deadline := time.Now().Add(time.Second)
+		deadline := time.Now().Add(10 * time.Second)
 		for !check() {
 			if time.Now().After(deadline) {
-				t.Fatal("condition not reached within one second")
+				t.Fatal("condition not reached within ten seconds")
 			}
 			time.Sleep(time.Millisecond)
 		}

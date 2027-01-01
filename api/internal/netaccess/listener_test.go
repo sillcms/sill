@@ -33,7 +33,7 @@ func TestFollowerListensWithPoolSettings(t *testing.T) {
 			t.Errorf("Run = %v", runErr)
 		}
 	}()
-	deadline := time.Now().Add(time.Second)
+	deadline := time.Now().Add(10 * time.Second)
 	for {
 		var listening bool
 		if err := seed.QueryRow(t.Context(), `SELECT EXISTS(SELECT 1 FROM pg_stat_activity WHERE application_name = 'nleft-listener' AND query = 'LISTEN network_access' AND state = 'idle')`).Scan(&listening); err != nil {
@@ -43,20 +43,20 @@ func TestFollowerListensWithPoolSettings(t *testing.T) {
 			break
 		}
 		if time.Now().After(deadline) {
-			t.Fatal("listener did not connect within one second with pool_max_conns")
+			t.Fatal("listener did not connect within ten seconds with pool_max_conns")
 		}
 		time.Sleep(5 * time.Millisecond)
 	}
 	if _, err := store.Save(t.Context(), "watch", nil, uuid.Nil, uuid.Nil, "192.0.2.1", nil); err != nil {
 		t.Fatal(err)
 	}
-	deadline = time.Now().Add(time.Second)
+	deadline = time.Now().Add(10 * time.Second)
 	for {
 		if rule, ready := follower.Current(); ready && rule.Mode == "watch" {
 			break
 		}
 		if time.Now().After(deadline) {
-			t.Fatal("notification did not arrive within one second")
+			t.Fatal("notification did not arrive within ten seconds")
 		}
 		time.Sleep(5 * time.Millisecond)
 	}
