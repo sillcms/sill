@@ -141,6 +141,7 @@ test('leaving the network while working keeps the unsaved text, and raises no me
   const field = note();
   if (!field) throw new Error('no note');
   field.value = 'typed, not saved';
+  field.focus();
 
   server.outside = true;
   await act(async () => {
@@ -153,6 +154,7 @@ test('leaving the network while working keeps the unsaved text, and raises no me
   });
   toastManager.add = add;
   await until(() => blockedPage() !== null, 'the page');
+  await until(() => document.activeElement?.textContent === 'Try again', 'the focus on the page');
   expect(note()).toBe(field);
   expect(added).toEqual([]);
 
@@ -161,6 +163,7 @@ test('leaving the network while working keeps the unsaved text, and raises no me
   await until(() => blockedPage() === null, 'the admin');
   expect(note()).toBe(field);
   expect(field.value).toBe('typed, not saved');
+  await until(() => document.activeElement === field, 'the focus where it was');
 });
 
 test('trying again from outside says so and shows the new address', async () => {

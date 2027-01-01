@@ -6,7 +6,7 @@ import { Controller, useForm } from 'react-hook-form';
 import { z } from 'zod';
 import { ApiError, errorText, whileOwnedBy } from './api';
 import { formatDateTime } from './format';
-import { Attempts, ModeBadge, Trial, waitOf } from './network-access-parts';
+import { Attempts, ModeBadge, OffOnServer, Trial, waitOf } from './network-access-parts';
 import {
   CHANGED_ELSEWHERE,
   checkNetworkAddress,
@@ -176,15 +176,11 @@ export function NetworkAccessCard({ access }: { access: NetworkAccess }) {
     >
       <div ref={now} role="group" aria-label="Network access now" tabIndex={-1} className="net-part">
         {problem && <p role="alert" className="pg-alert">{problem}</p>}
-        {access.source === 'environment' && (
-          <p role="note" className="net-notice">
-            Turned off on the server with <code>ADMIN_NETWORK_ACCESS=off</code>. The rule below is not applied. To use it again, remove that setting and restart Sill.
-          </p>
-        )}
+        {access.source === 'environment' && <OffOnServer />}
         {fixed && (
           <div role="note" className="net-notice net-fixed">
             <strong>Set in the server configuration</strong>
-            <p>This rule comes from <code>ADMIN_NETWORK_ACCESS</code> or <code>ADMIN_NETWORK_ACCESS_FILE</code>. Change it there, then restart Sill. Here you can read it and check an address.</p>
+            <p>This rule comes from <code>ADMIN_NETWORK_ACCESS</code> or <code>ADMIN_NETWORK_ACCESS_FILE</code>. Change it there, then restart Sill.{access.networks.length > 0 && ' Here you can read it and check an address.'}</p>
             <p><a href={`${GUIDE_URL}#keep-the-allowed-networks-in-code`} target="_blank" rel="noreferrer">Rules in JSON, YAML or Terraform <ExternalLink size={13} aria-hidden /></a></p>
           </div>
         )}

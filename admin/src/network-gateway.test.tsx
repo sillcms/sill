@@ -231,6 +231,22 @@ test('a gateway from the server configuration can be read, not changed', async (
   expect(buttons()).toEqual(['Refresh']);
 });
 
+test('a rule turned off on the server is explained on both cards', async () => {
+  fakeApi(access({ mode: 'on', networks: [office], gateway: { mode: 'watch', ...cloudflare }, source: 'environment', applied: false }));
+  await mount();
+  for (const title of ['Network access', 'Company gateway']) {
+    expect(card(title).textContent).toContain('Turned off on the server with ADMIN_NETWORK_ACCESS=off.');
+  }
+  expect(card().textContent).not.toContain('Sill counts the requests');
+});
+
+test('a configuration without networks offers no address check', async () => {
+  fakeApi(access({ source: 'configuration', gateway: { mode: 'watch', ...cloudflare } }));
+  await mount();
+  expect(card('Network access').textContent).toContain('Change it there, then restart Sill.');
+  expect(card('Network access').textContent).not.toContain('check an address');
+});
+
 test('a network change refused for the gateway says so', async () => {
   const { state } = fakeApi(access({ networks: [{ id: 'o', name: 'Office', range: '203.0.113.0/28', use: 'all', last_used_at: null }], applied: false, source: 'environment', gateway: { mode: 'on', ...cloudflare } }));
   await mount();

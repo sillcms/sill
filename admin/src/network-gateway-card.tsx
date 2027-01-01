@@ -21,7 +21,7 @@ import {
   saveNetworkAccess,
   shownElsewhere,
 } from './network-access';
-import { Attempts, ModeBadge, Trial, waitOf } from './network-access-parts';
+import { Attempts, ModeBadge, OffOnServer, Trial, waitOf } from './network-access-parts';
 import { showToast } from './toast';
 import { Badge } from './ui/Badge';
 import { Button } from './ui/Button';
@@ -129,6 +129,7 @@ export function CompanyGatewayCard({ access }: { access: NetworkAccess }) {
     >
       <div ref={now} role="group" aria-label="Company gateway now" tabIndex={-1} className="net-part">
         {problem && <p role="alert" className="pg-alert">{problem}</p>}
+        {access.source === 'environment' && <OffOnServer />}
         {fixed && (
           <div role="note" className="net-notice net-fixed">
             <strong>Set in the server configuration</strong>
@@ -138,7 +139,7 @@ export function CompanyGatewayCard({ access }: { access: NetworkAccess }) {
         {confirmBy && (
           <Trial key={`trial ${access.version}`} access={access} part="gateway" confirmBy={confirmBy} busy={busy} onKeep={() => confirm.mutate()} onTurnOff={() => setMode('off')} />
         )}
-        {gateway.mode === 'watch' && <p className="pg-note">Nobody is refused. Sill counts the requests that come without a pass, so you can see what would stop working.</p>}
+        {access.applied && gateway.mode === 'watch' && <p className="pg-note">Nobody is refused. Sill counts the requests that come without a pass, so you can see what would stop working.</p>}
         {(fixed || gateway.mode === 'on') && <GatewayFacts gateway={gateway} />}
       </div>
       {!fixed && gateway.mode === 'on' && (

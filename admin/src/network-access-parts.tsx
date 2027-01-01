@@ -36,6 +36,14 @@ export function ModeBadge({ access, part }: { access: NetworkAccess; part: Part 
   return mode === 'watch' ? <Badge tone="vio">{name}</Badge> : <Badge>{name}</Badge>;
 }
 
+export function OffOnServer() {
+  return (
+    <p role="note" className="net-notice">
+      Turned off on the server with <code>ADMIN_NETWORK_ACCESS=off</code>. The rule below is not applied. To use it again, remove that setting and restart Sill.
+    </p>
+  );
+}
+
 const WAIT_MS = 10 * 60_000;
 
 // The server decides when the wait is over; this only shows it. A computer
