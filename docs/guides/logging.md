@@ -184,29 +184,11 @@ A query with a high mean is slow by itself; one with many calls and a low mean i
 
 ## Recipes
 
-### Groundcover
+### Monitoring services
 
-Groundcover's sensor collects container stdout and parses JSON, so JSON logging
-needs no change. Alternatively point `OTEL_EXPORTER_OTLP_ENDPOINT` at the
-Groundcover OTLP ingestion endpoint.
+[Send logs and metrics to a monitoring service](monitoring-services.md) has the steps for Grafana Cloud, groundcover, Datadog, Splunk and an OpenTelemetry Collector.
 
-### Splunk
-
-Three options:
-
-1. Run an OpenTelemetry Collector with the `splunk_hec` exporter and set
-   `OTEL_EXPORTER_OTLP_ENDPOINT` to the collector.
-2. Use Docker's `splunk` logging driver, which ships container stdout straight
-   to Splunk HEC.
-3. For Splunk Observability Cloud, set `OTEL_EXPORTER_OTLP_ENDPOINT` to its
-   OTLP endpoint and the access token in `OTEL_EXPORTER_OTLP_HEADERS`.
-
-### Datadog, Grafana Loki, Honeycomb
-
-All three accept OTLP: set `OTEL_EXPORTER_OTLP_ENDPOINT` to the vendor or
-collector endpoint and put the API key in `OTEL_EXPORTER_OTLP_HEADERS`. Datadog
-and Loki can equally well scrape stdout with their agents (the Datadog agent
-and Promtail both parse JSON container logs).
+An agent that reads container output, such as groundcover's sensor, the Datadog agent or Docker's `splunk` logging driver, needs no change in Sill: the logs are JSON on stdout. It gets no metrics that way.
 
 ### docker compose
 
