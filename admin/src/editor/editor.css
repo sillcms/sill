@@ -10,7 +10,7 @@
   display: flex;
   flex-wrap: wrap;
   align-items: stretch;
-  min-height: calc(100dvh - 57px);
+  min-height: calc(100dvh - var(--shell-top-h, 56px) - 1px);
 }
 
 .ed-main {
@@ -28,6 +28,9 @@
 }
 
 .ed[data-focus] {
+  /* It covers the bar. */
+  --shell-top-h: 56px;
+
   position: fixed;
   inset: 0;
   z-index: 100;
@@ -493,7 +496,7 @@
 .ed .toolbar {
   position: sticky;
   z-index: 20;
-  top: 68px;
+  top: calc(var(--shell-top-h, 56px) + 12px);
   width: fit-content;
   max-width: 100%;
   margin-bottom: 20px;
@@ -2204,8 +2207,8 @@ button.ed-seo-check:focus-visible {
   display: flex;
   flex-direction: column;
   position: sticky;
-  top: 57px;
-  block-size: calc(100dvh - 57px);
+  top: calc(var(--shell-top-h, 56px) + 1px);
+  block-size: calc(100dvh - var(--shell-top-h, 56px) - 1px);
   border-left: 1px solid var(--line);
   background: var(--bg);
 }
@@ -2344,7 +2347,7 @@ button.ed-seo-check:focus-visible {
 @media (width < 1100px) {
   .ed-live {
     position: fixed;
-    inset: 57px 0 0;
+    inset: calc(var(--shell-top-h, 56px) + 1px) 0 0;
     z-index: 40;
     block-size: auto;
     border-left: 0;
@@ -2365,7 +2368,7 @@ button.ed-seo-check:focus-visible {
 
 /* Room for the top bar and the sticky toolbar when a view switch scrolls to it. */
 .ed .sec-host[data-selected] {
-  scroll-margin-block-start: 128px;
+  scroll-margin-block-start: calc(var(--shell-top-h, 56px) + 72px);
 }
 
 .ed[data-view='visual'] {
@@ -2375,9 +2378,9 @@ button.ed-seo-check:focus-visible {
 .ed[data-view='visual'] .ed-live {
   order: 1;
   position: sticky;
-  inset: 57px auto auto;
+  inset: calc(var(--shell-top-h, 56px) + 1px) auto auto;
   z-index: auto;
-  block-size: calc(100dvh - 57px);
+  block-size: calc(100dvh - var(--shell-top-h, 56px) - 1px);
   border-left: 0;
 }
 
@@ -2391,8 +2394,8 @@ button.ed-seo-check:focus-visible {
   flex: 0 0 380px;
   box-sizing: border-box;
   position: sticky;
-  top: 57px;
-  max-block-size: calc(100dvh - 57px);
+  top: calc(var(--shell-top-h, 56px) + 1px);
+  max-block-size: calc(100dvh - var(--shell-top-h, 56px) - 1px);
   overflow-y: auto;
   overscroll-behavior: contain;
   padding: 16px;
@@ -2481,8 +2484,8 @@ button.ed-seo-check:focus-visible {
   margin-inline: -4px;
   z-index: 2;
   position: sticky;
-  top: 57px;
-  block-size: calc(100dvh - 57px);
+  top: calc(var(--shell-top-h, 56px) + 1px);
+  block-size: calc(100dvh - var(--shell-top-h, 56px) - 1px);
   cursor: col-resize;
   touch-action: none;
   background: transparent;

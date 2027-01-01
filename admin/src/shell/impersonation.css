@@ -31,7 +31,7 @@
 }
 
 html:has(.shell-viewas) {
-  scroll-padding-top: calc(44px + 56px);
+  scroll-padding-top: calc(44px + var(--shell-top-h, 56px));
 }
 
 @media (max-width: 767px) {
