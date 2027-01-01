@@ -1,6 +1,7 @@
 package netaccess_test
 
 import (
+	"net/netip"
 	"testing"
 	"time"
 
@@ -102,3 +103,17 @@ func TestStoreGatewayChangeWhileOnWaits(t *testing.T) {
 }
 
 func ptr[T any](v T) *T { return &v }
+
+func TestConfirmAGatewayOnlyRuleFromAProxyAddress(t *testing.T) {
+	pool := testdb.Open(t)
+	store := netaccess.NewStore(pool, nil)
+	settings := netaccess.Gateway{Mode: "on", Provider: "cloudflare_access", TeamDomain: "team.cloudflareaccess.com", Audience: "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"}
+	state, err := store.SaveWithGateway(t.Context(), "off", nil, &settings, uuid.Nil, uuid.Nil, "192.0.2.2", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	confirmed, err := store.Confirm(t.Context(), state.Version, "192.0.2.2", uuid.Nil, []netip.Prefix{netip.MustParsePrefix("192.0.2.2/32")})
+	if err != nil || confirmed.ConfirmBy != nil || confirmed.Gateway != settings {
+		t.Fatalf("Confirm = %+v, %v; the networks are off, so the address plays no part", confirmed, err)
+	}
+}

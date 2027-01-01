@@ -209,16 +209,15 @@ func (s *Store) Confirm(ctx context.Context, version uuid.UUID, address string, 
 		if current.ConfirmBy == nil || !s.now().Before(*current.ConfirmBy) {
 			return State{}, ErrChanged
 		}
-		if current.Mode == "on" && !Check(address, false, current.Rule).Allowed {
-			return State{}, ErrWouldLockOut
-		}
-		addr, err := netip.ParseAddr(address)
-		if err != nil {
-			return State{}, ErrWouldLockOut
-		}
-		for _, proxy := range trusted {
-			if proxy.Contains(addr.Unmap()) {
+		if current.Mode == "on" {
+			addr, err := netip.ParseAddr(address)
+			if err != nil || !Check(address, false, current.Rule).Allowed {
 				return State{}, ErrWouldLockOut
+			}
+			for _, proxy := range trusted {
+				if proxy.Contains(addr.Unmap()) {
+					return State{}, ErrWouldLockOut
+				}
 			}
 		}
 		current.ConfirmBy, current.Former = nil, nil
