@@ -109,13 +109,9 @@ func registerNetworkAccessRoutes(adm fiber.Router, d Deps) {
 				return networkProxyRefusal{proxy}
 			}
 		}
-		trusted := make([]netip.Prefix, 0, len(d.TrustedProxies))
-		for _, proxy := range d.TrustedProxies {
-			prefix, err := netip.ParsePrefix(proxy.String())
-			if err != nil {
-				return err
-			}
-			trusted = append(trusted, prefix)
+		trusted, err := networkProxyPrefixes(d.TrustedProxies)
+		if err != nil {
+			return err
 		}
 		save := d.NetworkAccessStore.Save
 		if d.NetworkAccessOff {
@@ -144,7 +140,11 @@ func registerNetworkAccessRoutes(adm fiber.Router, d Deps) {
 		if err != nil {
 			return err
 		}
-		state, err := d.NetworkAccessStore.Confirm(c.Context(), in.Version, sitecache.ClientIP(c, d.TrustedProxies), u.ID)
+		trusted, err := networkProxyPrefixes(d.TrustedProxies)
+		if err != nil {
+			return err
+		}
+		state, err := d.NetworkAccessStore.Confirm(c.Context(), in.Version, sitecache.ClientIP(c, d.TrustedProxies), u.ID, trusted)
 		if err != nil {
 			return err
 		}
@@ -337,4 +337,16 @@ func networkAttemptKind(c fiber.Ctx) string {
 		return "token"
 	}
 	return "admin"
+}
+
+func networkProxyPrefixes(proxies []*net.IPNet) ([]netip.Prefix, error) {
+	trusted := make([]netip.Prefix, 0, len(proxies))
+	for _, proxy := range proxies {
+		prefix, err := netip.ParsePrefix(proxy.String())
+		if err != nil {
+			return nil, err
+		}
+		trusted = append(trusted, prefix)
+	}
+	return trusted, nil
 }
