@@ -47,6 +47,7 @@ import (
 	"gocms/api/internal/model"
 	"gocms/api/internal/model/types"
 	monitoringconn "gocms/api/internal/monitoring"
+	"gocms/api/internal/netaccess"
 	"gocms/api/internal/notifications"
 	"gocms/api/internal/previews"
 	"gocms/api/internal/redirects"
@@ -371,6 +372,19 @@ func main() {
 		slog.Warn("redirect hit flush", "event", "redirects.hit_flush_failed", "err", err)
 	})
 
+	networkAccessStore := netaccess.NewStore(pool, nil)
+	networkAccess := netaccess.NewFollower(networkAccessStore, nil)
+	go func() {
+		if err := networkAccess.Run(ctx); err != nil && ctx.Err() == nil {
+			slog.Error("network access follower stopped", "event", "netaccess.follower_stopped", "err", err)
+		}
+	}()
+	networkAccessCounter := netaccess.NewCounter(pool)
+	go networkAccessCounter.Run(ctx, time.Minute, func(err error) {
+		slog.Warn("network access count flush", "event", "netaccess.count_flush_failed", "err", err)
+	})
+	stopNetworkAccessCounts := func(ctx context.Context) error { return networkAccessCounter.Flush(ctx) }
+
 	signedBots := botauth.NewSeenStore(pool)
 	stopSignedBots := signedBots.Start(15*time.Second, func(err error) {
 		slog.Warn("signed bot flush", "event", "botauth.seen_flush_failed", "err", err)
@@ -450,6 +464,8 @@ func main() {
 	// the door's own requests from direct callers.
 	siteKey := sitecache.NewSiteKey()
 	siteConfig := sitecache.Config{
+		NetworkAccess:       networkAccess,
+		NetworkAccessOff:    cfg.AdminNetworkAccessOff,
 		SiteKey:             siteKey,
 		Origin:              cfg.RenderOriginURL,
 		APIOrigin:           cfg.CMSAPIURL,
@@ -582,6 +598,10 @@ func main() {
 		fatal("comment form key", err)
 	}
 	apiDeps := httpapi.Deps{
+		NetworkAccess:               networkAccess,
+		NetworkAccessStore:          networkAccessStore,
+		NetworkAccessCounter:        networkAccessCounter,
+		NetworkAccessOff:            cfg.AdminNetworkAccessOff,
 		Metrics:                     instruments,
 		Pool:                        pool,
 		Store:                       contentStore,
@@ -676,7 +696,7 @@ func main() {
 			adminEvents: adminEventsHub.Close,
 			api:         app.ShutdownWithContext,
 			site:        siteApp.ShutdownWithContext,
-			counts:      []stopFunc{stopSignedBots, stopCacheHits},
+			counts:      []stopFunc{stopSignedBots, stopCacheHits, stopNetworkAccessCounts},
 			jobs:        jobs.Stop,
 			heartbeat:   stopHeartbeat,
 			storage: func() {
