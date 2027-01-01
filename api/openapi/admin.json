@@ -10876,9 +10876,20 @@
       "post": {
         "operationId": "sendMonitoringTestLog",
         "summary": "Send a monitoring test log",
-        "description": "Sends one log record with message \"Test log from Sill\" and event monitoring.test through this server's OTLP logs configuration, without retrying and waiting at most ten seconds. The answer is accepted true, or accepted false with the fixed failure code. It also updates this server's logs status. 409 when logs are not being sent or another test is already running on this server. Ten tests per user in ten minutes. Needs integrations:manage.",
+        "description": "Sends one log record with message \"Test log from Sill\" and event monitoring.test through this server's OTLP logs configuration, without retrying and waiting at most ten seconds. The answer is accepted true, or accepted false with the fixed failure code. It also updates this server's logs status. With If-Match naming the version of the stored connection, only a server that runs that version sends the test. 409 when logs are not being sent, another test is already running on this server, or this server doesn't run the named version; when it switched during the test, the record may have been sent. Ten tests per user in ten minutes. Needs integrations:manage.",
         "tags": [
           "integrations"
+        ],
+        "parameters": [
+          {
+            "name": "If-Match",
+            "in": "header",
+            "required": false,
+            "description": "The version of the stored connection to test, in quotes",
+            "schema": {
+              "type": "string"
+            }
+          }
         ],
         "responses": {
           "200": {
@@ -10898,6 +10909,9 @@
                 }
               }
             }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
           },
           "401": {
             "$ref": "#/components/responses/Unauthorized"

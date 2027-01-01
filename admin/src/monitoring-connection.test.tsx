@@ -47,6 +47,8 @@ function fakeApi(start: MonitoringOverview) {
   let current = start;
   let refusal: Refusal | undefined;
   let held: Promise<void> | undefined;
+  const tests: (string | null)[] = [];
+  let testRefused = false;
   const writes: Write[] = [];
   const fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = new URL(String(input), 'http://localhost');
@@ -68,6 +70,10 @@ function fakeApi(start: MonitoringOverview) {
       current = overview({ source: 'admin', connection: stored, logs: on(stored.logs), metrics: on(stored.metrics) });
       return Response.json({ data: stored });
     }
+    if (url.pathname === '/api/v1/admin/monitoring/test') {
+      tests.push(new Headers(init?.headers).get('If-Match'));
+      if (testRefused) return Response.json({ detail: 'this server runs another version of the connection', code: 'conflict' }, { status: 409 });
+    }
     if (url.pathname === '/api/v1/admin/monitoring/test') return Response.json({ data: { accepted: true, answered_at: '2026-12-31T10:00:00Z' } });
     return Response.json({ detail: 'not found' }, { status: 404 });
   };
@@ -75,6 +81,8 @@ function fakeApi(start: MonitoringOverview) {
   return {
     writes,
     refuse: (status: number, body: Record<string, unknown>) => { refusal = { status, body }; },
+    tests,
+    refuseTest: () => { testRefused = true; },
     accept: () => { refusal = undefined; },
     hold: () => {
       const { promise, resolve } = Promise.withResolvers<void>();
@@ -376,6 +384,20 @@ test('right after a change the page says this server may still use the earlier s
   await page.refresh();
   await until(() => buttons().includes('Send a test log'), 'the test button');
   expect(text()).not.toContain(CHANGING);
+});
+
+test('a test log names the shown connection and a server that runs another one says so', async () => {
+  const api = fakeApi(connected());
+  await using _page = await mount();
+  await shows('KeySaved and hidden');
+  await press('Send a test log');
+  await shows('The service accepted the test log.');
+  expect(api.tests).toEqual([`"${VERSION}"`]);
+  api.refuseTest();
+  api.become({ ...connected(), up_to_date: false });
+  await press('Send a test log');
+  await shows(CHANGING);
+  expect(text()).not.toContain('The service accepted the test log.');
 });
 
 test('sending is only said to have stopped once this server stopped', async () => {

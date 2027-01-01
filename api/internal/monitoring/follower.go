@@ -28,7 +28,7 @@ type Follower struct {
 	CheckInterval time.Duration
 
 	// applied is the version this server runs, uuid.Nil for no connection, and nil
-	// before the first read.
+	// before the first read and during a switch.
 	applied   atomic.Pointer[uuid.UUID]
 	nextCheck time.Time
 }
@@ -156,11 +156,7 @@ func (f *Follower) sync(ctx context.Context) error {
 		if f.Follows(uuid.Nil) {
 			return nil
 		}
-		if err := f.Monitor.Swap(ctx, nil); err != nil {
-			return err
-		}
-		f.applied.Store(&uuid.UUID{})
-		return nil
+		return f.switchTo(ctx, uuid.Nil, nil)
 	}
 	// An unreadable key belongs to a row this server hasn't applied, so what runs
 	// now may go to a service that was replaced or switched off.
@@ -195,6 +191,11 @@ func (f *Follower) sync(ctx context.Context) error {
 			Transport:  f.Transport,
 		}
 	}
+	return f.switchTo(ctx, version, config)
+}
+
+func (f *Follower) switchTo(ctx context.Context, version uuid.UUID, config *logging.ExporterConfig) error {
+	f.applied.Store(nil)
 	if err := f.Monitor.Swap(ctx, config); err != nil {
 		return err
 	}

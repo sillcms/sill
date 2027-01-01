@@ -23,12 +23,22 @@ type fakeMonitoring struct {
 	calls   atomic.Int32
 	entered chan struct{}
 	unblock chan struct{}
+	// during runs while the status is read or the test log is sent.
+	during func()
 }
 
-func (f *fakeMonitoring) Status() logging.MonitoringStatus { return f.status }
+func (f *fakeMonitoring) Status() logging.MonitoringStatus {
+	if f.during != nil {
+		f.during()
+	}
+	return f.status
+}
 
 func (f *fakeMonitoring) TestLog(ctx context.Context) (logging.MonitoringTestResult, error) {
 	call := f.calls.Add(1)
+	if f.during != nil {
+		f.during()
+	}
 	if f.entered != nil {
 		if call > 1 {
 			return logging.MonitoringTestResult{}, logging.ErrMonitoringTestRunning

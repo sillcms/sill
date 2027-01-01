@@ -27,8 +27,8 @@ function MonitoringPage() {
   const allowed = can(profile, 'integrations:manage');
   const status = useQuery({ ...monitoringQuery, enabled: allowed });
   const testLog = useMutation({
-    mutationFn: async (_connection: string | undefined) => (await sendMonitoringTestLog()).data,
-    onSuccess: () => void queryClient.invalidateQueries({ queryKey: monitoringKeys.status() }),
+    mutationFn: async (version: string | undefined) => (await sendMonitoringTestLog(status.data?.source === 'admin' ? version : undefined)).data,
+    onSettled: () => void queryClient.invalidateQueries({ queryKey: monitoringKeys.status() }),
   });
   const connectionVersion = status.data?.connection?.version;
   // A test is old news once the connection changed, and a refused one once the service has accepted logs after it.

@@ -2983,7 +2983,7 @@ export interface paths {
         put?: never;
         /**
          * Send a monitoring test log
-         * @description Sends one log record with message "Test log from Sill" and event monitoring.test through this server's OTLP logs configuration, without retrying and waiting at most ten seconds. The answer is accepted true, or accepted false with the fixed failure code. It also updates this server's logs status. 409 when logs are not being sent or another test is already running on this server. Ten tests per user in ten minutes. Needs integrations:manage.
+         * @description Sends one log record with message "Test log from Sill" and event monitoring.test through this server's OTLP logs configuration, without retrying and waiting at most ten seconds. The answer is accepted true, or accepted false with the fixed failure code. It also updates this server's logs status. With If-Match naming the version of the stored connection, only a server that runs that version sends the test. 409 when logs are not being sent, another test is already running on this server, or this server doesn't run the named version; when it switched during the test, the record may have been sent. Ten tests per user in ten minutes. Needs integrations:manage.
          */
         post: operations["sendMonitoringTestLog"];
         delete?: never;
@@ -15666,7 +15666,10 @@ export interface operations {
     sendMonitoringTestLog: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description The version of the stored connection to test, in quotes */
+                "If-Match"?: string;
+            };
             path?: never;
             cookie?: never;
         };
@@ -15683,6 +15686,7 @@ export interface operations {
                     };
                 };
             };
+            400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             409: components["responses"]["Conflict"];

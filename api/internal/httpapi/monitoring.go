@@ -132,7 +132,7 @@ type monitoringStatusAnswer struct {
 
 func registerMonitoringRoutes(adm fiber.Router, d Deps) {
 	adm.Get("/monitoring", auth.Require(auth.CapIntegrationsManage), func(c fiber.Ctx) error {
-		answer := monitoringStatusAnswer{UpToDate: true}
+		var answer monitoringStatusAnswer
 		version := uuid.Nil
 		if d.MonitoringConnections != nil {
 			connection, err := d.MonitoringConnections.Connection(c.Context())
@@ -144,14 +144,15 @@ func registerMonitoringRoutes(adm fiber.Router, d Deps) {
 				version = connection.Version
 			}
 		}
-		if d.MonitoringFollows != nil {
-			answer.UpToDate = d.MonitoringFollows(version)
-		}
-		// Read last: once the version is followed, the status is that version's.
+		// Asked on both sides of the read: a switch in between would pair this
+		// version with another one's status.
+		follows := func() bool { return d.MonitoringFollows == nil || d.MonitoringFollows(version) }
+		before := follows()
 		if d.Monitoring != nil {
 			runtime := d.Monitoring.Status()
 			answer.Logs, answer.Metrics = runtime.Logs, runtime.Metrics
 		}
+		answer.UpToDate = before && follows()
 		switch {
 		case d.MonitoringEnvironment:
 			answer.Source = "environment"
@@ -313,6 +314,18 @@ func registerMonitoringRoutes(adm fiber.Router, d Deps) {
 		if d.Monitoring == nil {
 			return fiber.NewError(fiber.StatusConflict, "logs are not being sent")
 		}
+		runsShown := func() bool { return true }
+		if c.Get(fiber.HeaderIfMatch) != "" {
+			shown, err := ifMatchMonitoringVersion(c)
+			if err != nil {
+				return err
+			}
+			runsShown = func() bool { return d.MonitoringFollows != nil && d.MonitoringFollows(shown) }
+		}
+		otherVersion := fiber.NewError(fiber.StatusConflict, "The server that answered doesn't run this connection yet. Try again in a minute.")
+		if !runsShown() {
+			return otherVersion
+		}
 		result, err := d.Monitoring.TestLog(c.Context())
 		switch {
 		case errors.Is(err, logging.ErrMonitoringLogsOff):
@@ -321,6 +334,8 @@ func registerMonitoringRoutes(adm fiber.Router, d Deps) {
 			return fiber.NewError(fiber.StatusConflict, "a test log is already being sent")
 		case err != nil:
 			return err
+		case !runsShown():
+			return otherVersion
 		}
 		return sendData(c, fiber.StatusOK, result)
 	})

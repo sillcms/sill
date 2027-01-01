@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -418,4 +419,48 @@ func TestFollowerTellsWhichVersionItFollows(t *testing.T) {
 		t.Fatal(err)
 	}
 	wait(connection.Version)
+}
+
+func TestFollowerFollowsNoVersionWhileItSwitches(t *testing.T) {
+	pool := testdb.Open(t)
+	store, err := monitoring.NewStore(pool, "test session encryption key", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	follower := monitoring.NewFollower(store, testMonitor(t), monitoring.ExportTransport(true))
+	arrived, leave := make(chan struct{}, 16), make(chan struct{})
+	slow := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+		arrived <- struct{}{}
+		<-leave
+	}))
+	t.Cleanup(slow.Close)
+	t.Cleanup(sync.OnceFunc(func() { close(leave) }))
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	go func() { _ = follower.Run(ctx) }()
+	input := monitoring.Input{Label: "Operations", Address: slow.URL, HeaderName: "x-api-key", Key: logging.Secret("key"), Logs: true}
+	first, err := store.Connect(t.Context(), input, testdb.User(t, pool, "administrator"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for deadline := time.Now().Add(3 * time.Second); !follower.Follows(first.Version); time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("the first connection was never followed")
+		}
+	}
+	// Flushed to the old service, which doesn't answer, while the new one already runs.
+	slog.Info("held back until the switch")
+	input.Address = acceptingCollector(t).URL
+	second, err := store.Replace(t.Context(), first.ID, first.Version, input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-arrived:
+	case <-time.After(3 * time.Second):
+		t.Fatal("nothing was flushed to the old service")
+	}
+	if follower.Follows(first.Version) || follower.Follows(second.Version) {
+		t.Fatal("the follower names a version in the middle of a switch")
+	}
 }

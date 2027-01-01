@@ -765,3 +765,67 @@ func TestAConnectionThisServerNoLongerAllowsCanBeTurnedOff(t *testing.T) {
 		t.Fatalf("a refused address was tried %d times", len(calls))
 	}
 }
+
+func TestMonitoringStatusIsNotCurrentWhenTheServerSwitchesMeanwhile(t *testing.T) {
+	var store *monitoring.Store
+	var applied uuid.UUID
+	monitor := &fakeMonitoring{status: monitoringStatusFixture()}
+	app, _ := newApp(t, func(d *httpapi.Deps) {
+		store = monitoringConnectionDeps(t, d)
+		d.Monitoring = monitor
+		d.MonitoringFollows = func(version uuid.UUID) bool { return version == applied }
+	})
+	connection, err := store.Connect(t.Context(), monitoring.Input{
+		Label: "Operations", Address: "https://otel.example.test", HeaderName: "x-api-key", Key: logging.Secret("key"), Logs: true,
+	}, uuid.Nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	applied = connection.Version
+	monitor.during = func() { applied = uuid.New() }
+	status, body := request(t, app, http.MethodGet, "/api/v1/admin/monitoring", adminToken, "")
+	if status != http.StatusOK || !strings.Contains(string(body), `"up_to_date":false`) {
+		t.Fatalf("status read during a switch = %d %s, want up_to_date false", status, body)
+	}
+}
+
+func TestMonitoringTestLogIsOnlyForTheVersionThisServerRuns(t *testing.T) {
+	shown, other := uuid.New(), uuid.New()
+	applied := other
+	monitor := &fakeMonitoring{result: logging.MonitoringTestResult{Accepted: true}}
+	app, pool := newApp(t, func(d *httpapi.Deps) {
+		d.Monitoring = monitor
+		d.MonitoringFollows = func(version uuid.UUID) bool { return version == applied }
+	})
+	test := func(version string) (int, string) {
+		t.Helper()
+		status, body := requestIfMatch(t, app, http.MethodPost, "/api/v1/admin/monitoring/test", adminToken, "", version)
+		return status, string(body)
+	}
+	if status, body := test(`"` + shown.String() + `"`); status != http.StatusConflict || monitor.calls.Load() != 0 {
+		t.Fatalf("test for a version this server doesn't run = %d %s after %d sent, want 409 and nothing sent", status, body, monitor.calls.Load())
+	}
+	applied = shown
+	if status, body := test(`"` + shown.String() + `"`); status != http.StatusOK {
+		t.Fatalf("test for the running version = %d %s, want 200", status, body)
+	}
+	monitor.during = func() { applied = other }
+	if status, body := test(`"` + shown.String() + `"`); status != http.StatusConflict {
+		t.Fatalf("test during a switch = %d %s, want 409", status, body)
+	}
+	if status, body := test("not-a-version"); status != http.StatusBadRequest {
+		t.Fatalf("unreadable If-Match = %d %s, want 400", status, body)
+	}
+	if rows := auditRows(t, pool); len(rows) != 1 {
+		t.Fatalf("audit rows = %+v, want only the accepted test", rows)
+	}
+}
+
+func TestMonitoringTestLogForAConnectionTheEnvironmentOverrulesIsRefused(t *testing.T) {
+	monitor := &fakeMonitoring{result: logging.MonitoringTestResult{Accepted: true}}
+	app, _ := newApp(t, func(d *httpapi.Deps) { d.Monitoring = monitor })
+	status, body := requestIfMatch(t, app, http.MethodPost, "/api/v1/admin/monitoring/test", adminToken, "", `"`+uuid.NewString()+`"`)
+	if status != http.StatusConflict || monitor.calls.Load() != 0 {
+		t.Fatalf("test = %d %s after %d sent, want 409 and nothing sent", status, body, monitor.calls.Load())
+	}
+}

@@ -55,8 +55,9 @@ export const monitoringQuery = queryOptions({
   refetchInterval: ({ state }) => (state.data?.up_to_date === false ? 2_000 : 10_000),
 });
 
-export function sendMonitoringTestLog() {
-  return api<{ data: MonitoringTestResult }>('/monitoring/test', { method: 'POST' });
+// With the version of the stored connection, only a server that runs it sends the test.
+export function sendMonitoringTestLog(version: string | undefined) {
+  return api<{ data: MonitoringTestResult }>('/monitoring/test', { method: 'POST', headers: version === undefined ? {} : ifMatch(version) });
 }
 
 // Whether this server follows a connection that is on and still sends less than it asks for.
