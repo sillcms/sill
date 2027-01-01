@@ -190,7 +190,7 @@ function NameDialog({
     <Dialog open onOpenChange={(open) => !open && onClose()} size="sm" title={rename ? 'Rename view' : 'Save view'}>
       <form className="el-views-form" onSubmit={submit}>
         <Field label="Name">
-          <Input value={name} maxLength={80} autoFocus onChange={(e) => setName(e.target.value)} />
+          <Input value={name} maxLength={80} onChange={(e) => setName(e.target.value)} />
         </Field>
         {!rename && canShare && (
           <Checkbox checked={share} onCheckedChange={setShare}>

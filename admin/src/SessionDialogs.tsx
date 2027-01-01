@@ -195,6 +195,7 @@ function ExpiryWarning({ remainingMs }: { remainingMs: number }) {
     meta: { errorToast: false },
     onSuccess: () => leaveAfterSignOut((opts) => navigate(opts), () => queryClient.clear()),
   });
+  const stayButton = useRef<HTMLButtonElement>(null);
   const time = countdown(remainingMs);
   return (
     <Dialog
@@ -205,6 +206,7 @@ function ExpiryWarning({ remainingMs }: { remainingMs: number }) {
         if (!open && !stay.isPending) stay.mutate();
       }}
       role="alertdialog"
+      initialFocus={stayButton}
       keepMessages
       size="sm"
       title="Are you still there?"
@@ -219,7 +221,7 @@ function ExpiryWarning({ remainingMs }: { remainingMs: number }) {
           <Button onClick={() => signOut.mutate()} busy={signOut.isPending}>
             Sign out now
           </Button>
-          <Button variant="primary" onClick={() => stay.mutate()} busy={stay.isPending} autoFocus>
+          <Button variant="primary" onClick={() => stay.mutate()} busy={stay.isPending} ref={stayButton}>
             {fixed ? 'Keep working' : 'Stay signed in'}
           </Button>
         </>

@@ -86,6 +86,10 @@ async function second(count = 1) {
     });
   }
 }
+// The dialog library moves the focus a moment after a dialog opens or closes.
+async function settle(there: () => boolean) {
+  for (let i = 0; i < 50 && !there(); i++) await act(async () => new Promise((resolve) => setTimeout(resolve, 10)));
+}
 async function jump(ms: number) {
   now += ms - 1000;
   await second();
@@ -246,6 +250,25 @@ test('when the clock runs ahead, successful checks spread out instead of asking 
 });
 
 for (const how of ['Stay signed in', 'Escape']) {
+  test(`${how} gives the focus back to the text the question interrupted`, async () => {
+    recordExpiry(iso(t0 + 6 * minute));
+    await mount();
+    const typing = field();
+    typing?.focus();
+    await jump(minute);
+    await settle(() => document.activeElement?.textContent === 'Stay signed in');
+    expect(document.activeElement?.textContent).toBe('Stay signed in');
+    answer = () => Response.json({ data: profile('u1', now + 60 * minute) });
+    await act(async () => {
+      if (how === 'Escape') document.activeElement?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+      else [...document.querySelectorAll('button')].find((b) => b.textContent === how)?.click();
+    });
+    await second();
+    await settle(() => document.activeElement === typing);
+    expect(dialog()).toBeNull();
+    expect(document.activeElement).toBe(typing);
+  });
+
   test(`${how} closes the warning when the session cannot get more time, which comes back once in the last minute`, async () => {
     const end = t0 + 4 * minute;
     recordExpiry(iso(end));
