@@ -3,6 +3,7 @@ package netaccess
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"sync/atomic"
 	"time"
 
@@ -10,6 +11,7 @@ import (
 )
 
 type Follower struct {
+	pollEvery  time.Duration
 	configured *Rule
 	store      *Store
 	now        func() time.Time
@@ -23,7 +25,7 @@ func NewFollower(store *Store, now func() time.Time) *Follower {
 	if now == nil {
 		now = time.Now
 	}
-	return &Follower{store: store, now: now, reading: make(chan struct{}, 1)}
+	return &Follower{pollEvery: 30 * time.Second, store: store, now: now, reading: make(chan struct{}, 1)}
 }
 
 // NewConfiguredFollower follows a rule fixed in the server's configuration. It
@@ -90,27 +92,29 @@ func (f *Follower) Run(ctx context.Context) error {
 		<-ctx.Done()
 		return ctx.Err()
 	}
+	warned := false
 	for {
-		if err := f.listen(ctx); ctx.Err() != nil {
+		if err := f.listen(ctx, &warned); ctx.Err() != nil {
 			return err
 		}
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
-		case <-time.After(30 * time.Second):
+		case <-time.After(f.pollEvery):
 		}
 	}
 }
 
-func (f *Follower) listen(ctx context.Context) error {
+func (f *Follower) listen(ctx context.Context, warned *bool) error {
 	readCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	err := f.Refresh(readCtx)
 	cancel()
 	if err != nil {
 		return err
 	}
-	conn, err := pgx.Connect(ctx, f.store.pool.Config().ConnString())
+	conn, err := pgx.ConnectConfig(ctx, f.store.pool.Config().ConnConfig.Copy())
 	if err != nil {
+		f.warnListener(ctx, err, warned)
 		return err
 	}
 	defer func() {
@@ -119,8 +123,10 @@ func (f *Follower) listen(ctx context.Context) error {
 		_ = conn.Close(closeCtx) // A failed listener connection is discarded, never returned to the pool.
 	}()
 	if _, err := conn.Exec(ctx, `LISTEN network_access`); err != nil {
+		f.warnListener(ctx, err, warned)
 		return err
 	}
+	*warned = false
 	for {
 		readCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 		err := f.Refresh(readCtx)
@@ -132,15 +138,22 @@ func (f *Follower) listen(ctx context.Context) error {
 			select {
 			case <-ctx.Done():
 				return ctx.Err()
-			case <-time.After(30 * time.Second):
+			case <-time.After(f.pollEvery):
 			}
 			continue
 		}
-		wait, cancel := context.WithTimeout(ctx, 30*time.Second)
+		wait, cancel := context.WithTimeout(ctx, f.pollEvery)
 		_, err = conn.WaitForNotification(wait)
 		cancel()
 		if err != nil && !errors.Is(err, context.DeadlineExceeded) {
 			return err
 		}
+	}
+}
+
+func (f *Follower) warnListener(ctx context.Context, err error, warned *bool) {
+	if ctx.Err() == nil && !*warned {
+		slog.WarnContext(ctx, "network access listener unavailable", "event", "netaccess.listen_failed", "err", err)
+		*warned = true
 	}
 }
