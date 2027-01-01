@@ -13,7 +13,7 @@ import { LoadError } from './ui/Page';
 type Part = 'networks' | 'gateway';
 
 // The server keeps one wait for the whole rule and doesn't say which part was
-// changed, so turning one check off waits too while the other is on.
+// changed. Turning the gateway off waits too when the networks are on.
 function askingPart(access: NetworkAccess, part: Part): boolean {
   if (!access.applied || !access.confirm_by) return false;
   return part === 'networks' ? access.mode !== 'off' || access.networks.length > 0 : access.gateway.mode !== 'off' || !!access.gateway.provider;
@@ -34,6 +34,14 @@ export function ModeBadge({ access, part }: { access: NetworkAccess; part: Part 
   if (askingPart(access, part)) return <Badge tone="vio">{name}, not confirmed</Badge>;
   if (mode === 'on') return <Badge tone="ok">{name}</Badge>;
   return mode === 'watch' ? <Badge tone="vio">{name}</Badge> : <Badge>{name}</Badge>;
+}
+
+export function OffOnServer() {
+  return (
+    <p role="note" className="net-notice">
+      Turned off on the server with <code>ADMIN_NETWORK_ACCESS=off</code>. The rule below is not applied. To use it again, remove that setting and restart Sill.
+    </p>
+  );
 }
 
 const WAIT_MS = 10 * 60_000;
@@ -62,7 +70,7 @@ export function Trial({ access, part, confirmBy, busy, onKeep, onTurnOff }: { ac
     <div className="net-notice net-trial">
       <div>
         <strong>{shared ? 'It works for you. Keep this change?' : 'It works for you. Keep it on?'}</strong>
-        {shared && <p>Your answer is for the whole rule: {rule}.</p>}
+        <p>Your answer is for the whole rule: {rule}.</p>
         <p aria-hidden>Without your answer, Sill goes back to the rule from before in <span className="net-time">{countdown(remaining)}</span>. This is in case you locked yourself out.</p>
         {/* Changes once a minute, so a screen reader doesn't read out every second. */}
         <p className="ui-sr" role="status">{shared ? 'Keep this change?' : `Keep ${what} on?`} Without your answer, Sill goes back to the rule from before in {minutes === 1 ? '1 minute' : `${minutes} minutes`}.</p>

@@ -75,7 +75,7 @@ function Blocked({ block, router }: { block: NetworkBlock; router: { invalidate:
       }
       description={page.description}
       footer={
-        <Button variant="primary" autoFocus busy={trying} onClick={() => void tryAgain()}>
+        <Button variant="primary" busy={trying} onClick={() => void tryAgain()}>
           Try again
         </Button>
       }
