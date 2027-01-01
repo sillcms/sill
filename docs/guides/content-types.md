@@ -62,7 +62,9 @@ Taxonomies besides category and tag are declared the same way; see [Add a taxono
 5. Build and restart the API. The manifest lists the type:
 
    ```sh
-   curl -H "Authorization: Bearer $CMS_TOKEN" http://localhost:8795/api/v1/admin/content-model
+   printf 'Authorization: Bearer %s\n' "$CMS_TOKEN" |
+     curl -H @- http://localhost:8795/api/v1/admin/content-model
+   unset CMS_TOKEN
    ```
 
 The API runs the same check at start-up and exits when a declaration is wrong, for example with
@@ -203,9 +205,11 @@ columns above and `all`.
 An entry write sends the values as `fields`, an object keyed by field key:
 
 ```sh
-curl -X POST http://localhost:8795/api/v1/admin/entries \
-  -H "Authorization: Bearer $CMS_TOKEN" -H "Content-Type: application/json" \
-  -d '{"type":"event","slug":"meetup","lang":"en","title":"Meetup","fields":{"venue":"Town hall","starts_on":"2027-01-31"}}'
+printf 'Authorization: Bearer %s\n' "$CMS_TOKEN" |
+  curl -X POST http://localhost:8795/api/v1/admin/entries \
+    -H @- -H "Content-Type: application/json" \
+    -d '{"type":"event","slug":"meetup","lang":"en","title":"Meetup","fields":{"venue":"Town hall","starts_on":"2027-01-31"}}'
+unset CMS_TOKEN
 ```
 
 The API refuses a value its field does not take with `422` and names the field, such as `fields.venue`. See

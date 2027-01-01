@@ -144,8 +144,9 @@ After you unpublish something that must not stay readable, wait until the next u
 
 ```sh
 export CLOUDFLARE_ACCOUNT_ID=<account-id> CLOUDFLARE_API_TOKEN=<token>
-curl -sS -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" \
-  "https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/pages/projects/example-site/deployments?page=1" \
+printf 'Authorization: Bearer %s\n' "$CLOUDFLARE_API_TOKEN" |
+  curl -sS -H @- \
+    "https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/pages/projects/example-site/deployments?page=1" \
   | jq -r 'if .success then .result[] | "\(.created_on) \(.id) \(.url)" else .errors end'
 ```
 
@@ -157,6 +158,12 @@ cd web
 ```
 
 Wrangler asks you to confirm. Add `--force` for a deployment that has a branch alias. Cloudflare does not delete the latest deployment of a branch. A deleted deployment's address stops working.
+
+After the last deletion, remove the token from the shell:
+
+```sh
+unset CLOUDFLARE_API_TOKEN
+```
 
 You can also require a sign-in for the deployment addresses: in the Cloudflare dashboard, open **Workers & Pages**, select the project, then **Settings** > **General** > **Enable access policy**. This protects only the deployment addresses, not the project's `pages.dev` address or your own domain.
 
