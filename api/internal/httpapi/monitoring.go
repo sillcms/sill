@@ -179,7 +179,7 @@ func registerMonitoringRoutes(adm fiber.Router, d Deps) {
 			return err
 		}
 		exists := err == nil
-		if exists && (body.Version == nil || *body.Version != existing.Version) {
+		if exists != (body.Version != nil) || exists && *body.Version != existing.Version {
 			return monitoring.ErrConnectionChanged
 		}
 		if in.Key == "" {
@@ -192,6 +192,9 @@ func registerMonitoringRoutes(adm fiber.Router, d Deps) {
 					return monitoring.ValidationError{Msg: "key is required because the saved key cannot be read", Field: "key"}
 				case err != nil:
 					return err
+				}
+				if credentials.Connection.Version != existing.Version {
+					return monitoring.ErrConnectionChanged
 				}
 				in.Key = credentials.Key
 			}
@@ -241,15 +244,15 @@ func registerMonitoringRoutes(adm fiber.Router, d Deps) {
 		if body.Enabled != nil {
 			enabled = *body.Enabled
 		}
-		candidate, err := d.MonitoringConnections.ValidateDetails(monitoring.Input{
-			Label: label, Address: current.Address, HeaderName: current.HeaderName,
-			Logs: logs, Metrics: metrics,
-		})
-		if err != nil {
-			return err
-		}
 		turnsOn := enabled && (!current.Enabled || logs && !current.Logs || metrics && !current.Metrics)
 		if turnsOn {
+			candidate, err := d.MonitoringConnections.ValidateDetails(monitoring.Input{
+				Label: label, Address: current.Address, HeaderName: current.HeaderName,
+				Logs: logs, Metrics: metrics,
+			})
+			if err != nil {
+				return err
+			}
 			credentials, err := d.MonitoringConnections.Credentials(c.Context())
 			switch {
 			case errors.Is(err, monitoring.ErrNoConnection):

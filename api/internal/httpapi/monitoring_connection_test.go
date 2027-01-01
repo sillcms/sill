@@ -636,3 +636,97 @@ func TestMonitoringConnectionTriesAreLimitedToTenInTenMinutes(t *testing.T) {
 		t.Fatalf("429 leaks the key: %s", raw)
 	}
 }
+
+func TestAVersionedReplacementNeverBringsBackARemovedConnection(t *testing.T) {
+	tester := &fakeMonitoringConnectionTester{}
+	app, _ := newApp(t, func(d *httpapi.Deps) {
+		monitoringConnectionDeps(t, d)
+		d.MonitoringConnectionTester = tester
+	})
+	body := `{"label":"Operations","address":"http://127.0.0.1:4318","header_name":"x-api-key","key":"removed-key","logs":true,"metrics":false,"version":"` + uuid.NewString() + `"}`
+	status, raw := request(t, app, http.MethodPut, "/api/v1/admin/monitoring/connection", adminToken, body)
+	if status != http.StatusConflict {
+		t.Fatalf("replace a removed connection = %d %s, want 409", status, raw)
+	}
+	if calls := tester.calls(); len(calls) != 0 {
+		t.Fatalf("the replacement reached the service %d times", len(calls))
+	}
+}
+
+// replacedBeforeCredentials stands for another administrator who replaces the
+// connection between a request's two reads.
+type replacedBeforeCredentials struct {
+	*monitoring.Store
+	replacement monitoring.Input
+}
+
+func (s replacedBeforeCredentials) Credentials(ctx context.Context) (monitoring.Credentials, error) {
+	shown, err := s.Connection(ctx)
+	if err != nil {
+		return monitoring.Credentials{}, err
+	}
+	if _, err := s.Replace(ctx, shown.ID, shown.Version, s.replacement); err != nil {
+		return monitoring.Credentials{}, err
+	}
+	return s.Store.Credentials(ctx)
+}
+
+func TestAReusedKeyNeverGoesToTheAddressOfAnotherConnection(t *testing.T) {
+	tester := &fakeMonitoringConnectionTester{}
+	var store *monitoring.Store
+	app, _ := newApp(t, func(d *httpapi.Deps) {
+		store = monitoringConnectionDeps(t, d)
+		d.MonitoringConnections = replacedBeforeCredentials{Store: store, replacement: monitoring.Input{
+			Label: "Other", Address: "http://127.0.0.1:4319", HeaderName: "x-api-key", Key: logging.Secret("other-key"), Logs: true,
+		}}
+		d.MonitoringConnectionTester = tester
+	})
+	first, err := store.Connect(t.Context(), monitoring.Input{
+		Label: "Operations", Address: "http://127.0.0.1:4318", HeaderName: "x-api-key", Key: logging.Secret("first-key"), Logs: true,
+	}, uuid.Nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body := `{"label":"Renamed","address":"http://127.0.0.1:4318","header_name":"x-api-key","logs":true,"metrics":false,"version":"` + first.Version.String() + `"}`
+	status, raw := request(t, app, http.MethodPut, "/api/v1/admin/monitoring/connection", adminToken, body)
+	if status != http.StatusConflict {
+		t.Fatalf("replace = %d %s, want 409", status, raw)
+	}
+	if calls := tester.calls(); len(calls) != 0 {
+		t.Fatalf("the other connection's key was sent to the first address: %d tries", len(calls))
+	}
+}
+
+func TestAConnectionThisServerNoLongerAllowsCanBeTurnedOff(t *testing.T) {
+	tester := &fakeMonitoringConnectionTester{}
+	var allowed *monitoring.Store
+	app, _ := newApp(t, func(d *httpapi.Deps) {
+		allowed = monitoringConnectionDeps(t, d)
+		strict, err := monitoring.NewStore(d.Pool, "test session encryption key", false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		d.MonitoringConnections = strict
+		d.MonitoringConnectionTester = tester
+	})
+	connection, err := allowed.Connect(t.Context(), monitoring.Input{
+		Label: "Operations", Address: "http://127.0.0.1:4318", HeaderName: "x-api-key", Key: logging.Secret("key"), Logs: true,
+	}, uuid.Nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	patch := func(version uuid.UUID, body string) (int, []byte) {
+		return requestIfMatch(t, app, http.MethodPatch, "/api/v1/admin/monitoring/connection", adminToken, body, quotedHostVersion(version))
+	}
+	status, raw := patch(connection.Version, `{"enabled":false}`)
+	if status != http.StatusOK {
+		t.Fatalf("turn off = %d %s, want 200", status, raw)
+	}
+	off := dataOf[monitoring.Connection](t, raw)
+	if status, raw = patch(off.Version, `{"enabled":true}`); status != http.StatusUnprocessableEntity || !strings.Contains(string(raw), `"field":"address"`) {
+		t.Fatalf("turn on = %d %s, want 422 on the address", status, raw)
+	}
+	if calls := tester.calls(); len(calls) != 0 {
+		t.Fatalf("a refused address was tried %d times", len(calls))
+	}
+}

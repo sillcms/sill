@@ -20,7 +20,6 @@ import (
 	"go.opentelemetry.io/otel/metric"
 	collogpb "go.opentelemetry.io/proto/slim/otlp/collector/logs/v1"
 	colmetricpb "go.opentelemetry.io/proto/slim/otlp/collector/metrics/v1"
-	metricspb "go.opentelemetry.io/proto/slim/otlp/metrics/v1"
 	"google.golang.org/protobuf/proto"
 )
 
@@ -439,10 +438,10 @@ func TestStoredConnectionIgnoresEnvironmentExporterSettings(t *testing.T) {
 
 func TestConnectionCheckSendsOneTestLogAndOneEmptyMetricsExport(t *testing.T) {
 	type call struct {
-		path         string
-		key          string
-		logRecords   int
-		metricPoints int
+		path       string
+		key        string
+		logRecords int
+		metrics    int
 	}
 	var mu sync.Mutex
 	var calls []call
@@ -473,14 +472,7 @@ func TestConnectionCheckSendsOneTestLogAndOneEmptyMetricsExport(t *testing.T) {
 			}
 			for _, resource := range export.ResourceMetrics {
 				for _, scope := range resource.ScopeMetrics {
-					for _, metric := range scope.Metrics {
-						switch data := metric.Data.(type) {
-						case *metricspb.Metric_Sum:
-							got.metricPoints += len(data.Sum.DataPoints)
-						case *metricspb.Metric_Gauge:
-							got.metricPoints += len(data.Gauge.DataPoints)
-						}
-					}
+					got.metrics += len(scope.Metrics)
 				}
 			}
 		}
@@ -517,7 +509,7 @@ func TestConnectionCheckSendsOneTestLogAndOneEmptyMetricsExport(t *testing.T) {
 	if calls[0].path != "/v1/logs" || calls[0].logRecords != 1 {
 		t.Errorf("first call = %+v, want one test log at /v1/logs", calls[0])
 	}
-	if calls[1].path != "/v1/metrics" || calls[1].metricPoints != 0 {
+	if calls[1].path != "/v1/metrics" || calls[1].metrics != 0 {
 		t.Errorf("second call = %+v, want an empty metrics export at /v1/metrics", calls[1])
 	}
 	status := monitor.Status()
