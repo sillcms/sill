@@ -1,0 +1,186 @@
+/// <reference types="bun" />
+import './test-dom';
+import { afterEach, expect, test } from 'bun:test';
+import { type QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-query';
+import { createMemoryHistory, createRootRouteWithContext, createRoute, createRouter, RouterProvider } from '@tanstack/react-router';
+import { act } from 'react';
+import { createRoot } from 'react-dom/client';
+import { useAdminEvents } from './admin-events';
+import { api } from './api';
+import { NetworkBlockedPage } from './NetworkBlockedPage';
+import { networkBlock } from './network-block';
+import { createQueryClient } from './query-client';
+import { RouteError } from './route-error';
+import { toastManager } from './toast';
+
+const realFetch = globalThis.fetch;
+let streams: { closed: boolean }[] = [];
+class FakeEventSource {
+  closed = false;
+  constructor() {
+    streams.push(this);
+  }
+  addEventListener() {}
+  close() {
+    this.closed = true;
+  }
+}
+Object.assign(globalThis, { EventSource: FakeEventSource });
+
+const cleanups: (() => Promise<void>)[] = [];
+afterEach(async () => {
+  for (const cleanup of cleanups.splice(0)) await cleanup();
+  networkBlock.clear();
+  streams = [];
+  globalThis.fetch = realFetch;
+  document.body.innerHTML = '';
+});
+
+// The API as someone outside or inside the allowed networks sees it.
+function fakeApi(outside: boolean) {
+  const state = { outside, address: '192.0.2.44', down: false };
+  globalThis.fetch = Object.assign(
+    async (input: Parameters<typeof fetch>[0]) => {
+      if (state.down) throw new TypeError('no connection');
+      if (state.outside) {
+        return Response.json({ detail: 'your network is not allowed', code: 'network_not_allowed', address: state.address }, { status: 403 });
+      }
+      return Response.json({ data: String(input).endsWith('/note') ? 'saved note' : {} });
+    },
+    { preconnect: realFetch.preconnect },
+  );
+  return state;
+}
+
+function Editor() {
+  useAdminEvents();
+  const note = useQuery({ queryKey: ['note'], queryFn: async () => (await api<{ data: string }>('/note')).data, retry: false });
+  return note.data === undefined ? <p>No data</p> : <input aria-label="Note" defaultValue={note.data} />;
+}
+
+async function mount({ guarded = false } = {}) {
+  const queryClient = createQueryClient();
+  const root = createRootRouteWithContext<{ queryClient: QueryClient }>()();
+  const page = createRoute({
+    getParentRoute: () => root,
+    path: '/',
+    beforeLoad: async () => {
+      if (guarded) await api('/session');
+    },
+    component: Editor,
+  });
+  const router = createRouter({
+    routeTree: root.addChildren([page]),
+    history: createMemoryHistory({ initialEntries: ['/'] }),
+    context: { queryClient },
+    defaultErrorComponent: RouteError,
+    origin: 'http://localhost',
+  });
+  const host = document.createElement('div');
+  document.body.append(host);
+  const mounted = createRoot(host);
+  cleanups.push(() => act(async () => mounted.unmount()));
+  await act(async () => {
+    mounted.render(
+      <QueryClientProvider client={queryClient}>
+        <RouterProvider router={router} />
+        <NetworkBlockedPage router={router} />
+      </QueryClientProvider>,
+    );
+  });
+  return queryClient;
+}
+
+const text = () => document.body.textContent ?? '';
+const note = () => document.querySelector<HTMLInputElement>('input[aria-label="Note"]');
+const blockedPage = () => document.querySelector<HTMLElement>('[role="alertdialog"]');
+async function until(check: () => boolean, what: string) {
+  for (let i = 0; i < 100 && !check(); i++) await act(async () => new Promise((resolve) => setTimeout(resolve, 10)));
+  if (!check()) throw new Error(`timed out waiting for ${what}: ${text()}`);
+}
+async function press(label: string) {
+  const found = [...document.querySelectorAll<HTMLButtonElement>('button')].find((b) => b.textContent === label);
+  if (!found) throw new Error(`no button ${label}: ${text()}`);
+  await act(async () => found.click());
+}
+
+test('opening the admin from outside shows what to do and the address Sill sees, and the page loads after connecting', async () => {
+  const server = fakeApi(true);
+  await mount({ guarded: true });
+  await until(() => blockedPage() !== null, 'the page');
+  expect(blockedPage()?.textContent).toContain('Connect to your company network');
+  expect(blockedPage()?.textContent).toContain('192.0.2.44');
+
+  server.outside = false;
+  await press('Try again');
+  await until(() => blockedPage() === null && note()?.value === 'saved note', 'the admin');
+});
+
+test('leaving the network while working keeps the unsaved text, and raises no message', async () => {
+  const server = fakeApi(false);
+  const added: unknown[] = [];
+  const add = toastManager.add.bind(toastManager);
+  toastManager.add = (toast) => {
+    added.push(toast);
+    return add(toast);
+  };
+  const queryClient = await mount();
+  await until(() => note() !== null, 'the note');
+  const field = note();
+  if (!field) throw new Error('no note');
+  field.value = 'typed, not saved';
+
+  server.outside = true;
+  await act(async () => {
+    await queryClient.invalidateQueries({ queryKey: ['note'] });
+    await queryClient
+      .getMutationCache()
+      .build(queryClient, { mutationFn: () => api('/note', { method: 'PUT' }) })
+      .execute(undefined)
+      .catch(() => {});
+  });
+  toastManager.add = add;
+  await until(() => blockedPage() !== null, 'the page');
+  expect(note()).toBe(field);
+  expect(added).toEqual([]);
+
+  server.outside = false;
+  await press('Try again');
+  await until(() => blockedPage() === null, 'the admin');
+  expect(note()).toBe(field);
+  expect(field.value).toBe('typed, not saved');
+});
+
+test('trying again from outside says so and shows the new address', async () => {
+  const server = fakeApi(true);
+  await mount();
+  await until(() => blockedPage() !== null, 'the page');
+  server.address = '198.51.100.9';
+  await press('Try again');
+  await until(() => text().includes('198.51.100.9'), 'the new address');
+  expect(blockedPage()?.querySelector('[role="alert"]')?.textContent).toBe('This address is not allowed either.');
+
+  server.address = '198.51.100.9';
+  await press('Try again');
+  await until(() => text().includes('Still not allowed.'), 'the answer');
+
+  server.down = true;
+  await press('Try again');
+  await until(() => text().includes('Could not reach the server.'), 'the failure');
+  expect(blockedPage()).not.toBeNull();
+});
+
+test('the live updates stop while blocked and start again afterwards', async () => {
+  const server = fakeApi(false);
+  const queryClient = await mount();
+  await until(() => note() !== null, 'the note');
+  expect(streams.map((s) => s.closed)).toEqual([false]);
+  server.outside = true;
+  await act(async () => queryClient.invalidateQueries({ queryKey: ['note'] }));
+  await until(() => blockedPage() !== null, 'the page');
+  expect(streams.map((s) => s.closed)).toEqual([true]);
+  server.outside = false;
+  await press('Try again');
+  await until(() => streams.length === 2, 'a new stream');
+  expect(streams.map((s) => s.closed)).toEqual([true, false]);
+});

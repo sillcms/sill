@@ -5,6 +5,7 @@ import { deployKeys } from './deploys';
 import { entryKeys } from './entries';
 import { homeKeys } from './home';
 import { shellKeys } from './nav';
+import { useNetworkBlock } from './network-block';
 import { notificationKeys } from './notifications';
 import { publishingHostKeys } from './publishing-host';
 import { toolKeys } from './tools';
@@ -137,12 +138,15 @@ export function attachAdminEvents(
 // reconciles what was missed.
 export function useAdminEvents() {
   const queryClient = useQueryClient();
+  // A refused stream never reconnects by itself, so it starts anew afterwards.
+  const blocked = useNetworkBlock() !== undefined;
   useEffect(() => {
+    if (blocked) return;
     const source = new EventSource('/api/v1/admin/events');
     const detach = attachAdminEvents((type, handler) => source.addEventListener(type, handler), queryClient);
     return () => {
       detach();
       source.close();
     };
-  }, [queryClient]);
+  }, [queryClient, blocked]);
 }
