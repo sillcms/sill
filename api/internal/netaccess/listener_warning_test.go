@@ -298,3 +298,57 @@ func TestFollowerGivesASingleHostTheWholeTime(t *testing.T) {
 		}
 	}
 }
+
+// Two hosts with sslmode=prefer are four configurations, but each host gets
+// half of the time, because pgx gives both tries at one address one limit.
+func TestFollowerSplitsTheTimeByHostNotByTry(t *testing.T) {
+	seed := testdb.Open(t)
+	cfg := seed.Config()
+	dial := cfg.ConnConfig.DialFunc
+	host, port, tlsConfig := cfg.ConnConfig.Host, cfg.ConnConfig.Port, cfg.ConnConfig.TLSConfig
+	real := net.JoinHostPort(host, strconv.Itoa(int(port)))
+	silent := &pgconn.FallbackConfig{Host: "192.0.2.1", Port: port, TLSConfig: tlsConfig}
+	slow := &pgconn.FallbackConfig{Host: host, Port: port, TLSConfig: tlsConfig}
+	cfg.ConnConfig.Host = silent.Host
+	cfg.ConnConfig.Fallbacks = []*pgconn.FallbackConfig{silent, slow, slow}
+	cfg.ConnConfig.LookupFunc = func(_ context.Context, host string) ([]string, error) { return []string{host}, nil }
+	cfg.ConnConfig.RuntimeParams["application_name"] = "slow-second-host"
+	cfg.ConnConfig.DialFunc = func(ctx context.Context, network, address string) (net.Conn, error) {
+		if address != real {
+			<-ctx.Done()
+			return nil, ctx.Err()
+		}
+		conn, err := dial(ctx, network, address)
+		if err == nil {
+			time.Sleep(600 * time.Millisecond) // More than a quarter of the time, less than half.
+		}
+		return conn, err
+	}
+	cfg.BeforeConnect = func(_ context.Context, c *pgx.ConnConfig) error {
+		c.Host, c.DialFunc = host, dial
+		return nil
+	}
+	pool, err := pgxpool.NewWithConfig(t.Context(), cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+	follower := NewFollower(NewStore(pool, nil), nil)
+	follower.listenWithin = 2 * time.Second
+	ctx, cancel := context.WithCancel(t.Context())
+	var wg sync.WaitGroup
+	wg.Go(func() { _ = follower.Run(ctx) })
+	defer func() {
+		cancel()
+		wg.Wait()
+	}()
+	deadline := time.Now().Add(8 * time.Second)
+	for listening := 0; listening == 0; time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("the slow second host got less than half of the time")
+		}
+		if err := seed.QueryRow(t.Context(), `SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND application_name = 'slow-second-host' AND query = 'LISTEN network_access'`).Scan(&listening); err != nil {
+			t.Fatal(err)
+		}
+	}
+}

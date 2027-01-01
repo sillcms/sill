@@ -4,12 +4,12 @@ import (
 	"context"
 	"errors"
 	"log/slog"
-	"slices"
+	"net"
+	"strconv"
 	"sync/atomic"
 	"time"
 
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgconn"
 )
 
 type Follower struct {
@@ -142,11 +142,15 @@ func (f *Follower) listen(ctx context.Context, warned *bool) error {
 	defer cancel()
 	cfg := f.store.pool.Config().ConnConfig.Copy()
 	// Without a limit of its own, a silent first host would use all the time.
-	// sslmode=prefer lists the same host twice; that alone is no second host.
-	if slices.ContainsFunc(cfg.Fallbacks, func(b *pgconn.FallbackConfig) bool { return b.Host != cfg.Host || b.Port != cfg.Port }) {
-		perTry := f.listenWithin / time.Duration(len(cfg.Fallbacks)+1)
-		if cfg.ConnectTimeout == 0 || cfg.ConnectTimeout > perTry {
-			cfg.ConnectTimeout = perTry
+	// sslmode=prefer lists each host twice, and pgx gives both tries one limit.
+	hosts := map[string]bool{net.JoinHostPort(cfg.Host, strconv.Itoa(int(cfg.Port))): true}
+	for _, b := range cfg.Fallbacks {
+		hosts[net.JoinHostPort(b.Host, strconv.Itoa(int(b.Port)))] = true
+	}
+	if len(hosts) > 1 {
+		perHost := f.listenWithin / time.Duration(len(hosts))
+		if cfg.ConnectTimeout == 0 || cfg.ConnectTimeout > perHost {
+			cfg.ConnectTimeout = perHost
 		}
 	}
 	conn, err := pgx.ConnectConfig(listenCtx, cfg)
