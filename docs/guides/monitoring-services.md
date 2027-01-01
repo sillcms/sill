@@ -253,7 +253,7 @@ Both files were tried with a running Sill, Prometheus 3.17.0 and Grafana 13.4.1 
 - **Keep the whole Prometheus port private.** Prometheus listens on every network interface without a password, so whoever reaches the port can read all metrics and write false ones. Limit it with `--web.listen-address`, or set a password and TLS with `--web.config.file`.
 - **Keep another service's key to itself.** A key in `OTEL_EXPORTER_OTLP_HEADERS` goes to every address you set, Prometheus included. Put the key of a log service in `OTEL_EXPORTER_OTLP_LOGS_HEADERS`.
 - **A service connected in the admin stops receiving** logs and metrics as soon as the environment sets one of the endpoint variables.
-- **Several servers** that send to one Prometheus each need their own name, such as `OTEL_RESOURCE_ATTRIBUTES=service.instance.id=web-1`. Without it their numbers overwrite each other.
+- **Several servers** that send to one Prometheus are told apart by `service.instance.id`, a random UUID that changes at each start. Set `OTEL_RESOURCE_ATTRIBUTES=service.instance.id=web-1` for a fixed one.
 
 ## When nothing arrives
 

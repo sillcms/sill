@@ -78,8 +78,9 @@ two. The environment exporters read the standard `OTEL_EXPORTER_OTLP_*`
 variables themselves, so vendor tokens for them go in
 `OTEL_EXPORTER_OTLP_HEADERS`. Those headers go to the log address and the
 metrics address: when the two are different services, use
-`OTEL_EXPORTER_OTLP_LOGS_HEADERS` and `OTEL_EXPORTER_OTLP_METRICS_HEADERS`. The OTel resource carries `service.name` and
-`service.version`. For the environment's connection, exports are compressed
+`OTEL_EXPORTER_OTLP_LOGS_HEADERS` and `OTEL_EXPORTER_OTLP_METRICS_HEADERS`. The OTel resource carries `service.name`,
+`service.version` and `service.instance.id`. The instance id is a random UUID that changes each time the server starts; set
+`OTEL_RESOURCE_ATTRIBUTES=service.instance.id=web-1` for a fixed one. For the environment's connection, exports are compressed
 with gzip by default. `OTEL_EXPORTER_OTLP_COMPRESSION=none` turns compression
 off; `OTEL_EXPORTER_OTLP_LOGS_COMPRESSION` and
 `OTEL_EXPORTER_OTLP_METRICS_COMPRESSION` apply to one signal and win over the
