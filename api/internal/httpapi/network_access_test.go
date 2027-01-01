@@ -45,7 +45,7 @@ func TestNetworkAccessRefusesBeforeCredentials(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	resp.Body.Close()
+	_ = resp.Body.Close()
 	if resp.StatusCode != 503 {
 		t.Fatalf("uninitialized status = %d", resp.StatusCode)
 	}
@@ -67,7 +67,7 @@ func TestNetworkAccessRefusesBeforeCredentials(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			defer resp.Body.Close()
+			defer func() { _ = resp.Body.Close() }()
 			body, err := io.ReadAll(resp.Body)
 			if err != nil {
 				t.Fatal(err)
@@ -125,7 +125,7 @@ func TestTokenNetworkDoesNotAdmitBrowserCredentials(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		resp.Body.Close()
+		_ = resp.Body.Close()
 		if resp.StatusCode != tt.want {
 			t.Errorf("%s: status %d, want %d", tt.path, resp.StatusCode, tt.want)
 		}
@@ -192,7 +192,7 @@ func TestNetworkAccessSettings(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		defer r.Body.Close()
+		defer func() { _ = r.Body.Close() }()
 		b, err := io.ReadAll(r.Body)
 		if err != nil {
 			t.Fatal(err)
@@ -254,7 +254,7 @@ func TestNetworkAccessCountsAttemptsAndUse(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		resp.Body.Close()
+		_ = resp.Body.Close()
 		if resp.StatusCode != 403 {
 			t.Fatalf("%s status = %d, want 403", tt.path, resp.StatusCode)
 		}
@@ -266,7 +266,7 @@ func TestNetworkAccessCountsAttemptsAndUse(t *testing.T) {
 		t.Fatal(err)
 	}
 	body, _ := io.ReadAll(resp.Body)
-	resp.Body.Close()
+	_ = resp.Body.Close()
 	if resp.StatusCode != 401 {
 		t.Fatalf("inside status = %d body %s, want unauthenticated 401", resp.StatusCode, body)
 	}
@@ -345,7 +345,7 @@ func TestNetworkAccessRecordsValidCredentialNamesPassively(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		resp.Body.Close()
+		_ = resp.Body.Close()
 		if resp.StatusCode != 403 {
 			t.Fatalf("%s status = %d, want 403", address, resp.StatusCode)
 		}
@@ -461,7 +461,7 @@ func TestNetworkAccessAuditWrites(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		defer resp.Body.Close()
+		defer func() { _ = resp.Body.Close() }()
 		out, err := io.ReadAll(resp.Body)
 		if err != nil {
 			t.Fatal(err)
@@ -567,7 +567,7 @@ func TestNetworkAccessWalksEveryRoute(t *testing.T) {
 			t.Fatalf("%s %s: %v", route.Method, route.Path, err)
 		}
 		body, err := io.ReadAll(resp.Body)
-		resp.Body.Close()
+		_ = resp.Body.Close()
 		if err != nil {
 			t.Fatalf("%s %s: %v", route.Method, route.Path, err)
 		}
@@ -619,7 +619,7 @@ func TestNetworkAccessDoesNotCheckSignInPassword(t *testing.T) {
 		t.Fatal(err)
 	}
 	body, _ := io.ReadAll(resp.Body)
-	resp.Body.Close()
+	_ = resp.Body.Close()
 	if resp.StatusCode != 403 || !strings.Contains(string(body), `"code":"network_not_allowed"`) {
 		t.Fatalf("sign-in = %d %s, want network refusal", resp.StatusCode, body)
 	}
@@ -667,7 +667,7 @@ func TestNetworkAccessForwardedForChains(t *testing.T) {
 				t.Fatal(err)
 			}
 			body, _ := io.ReadAll(resp.Body)
-			resp.Body.Close()
+			_ = resp.Body.Close()
 			if resp.StatusCode != tt.want {
 				t.Fatalf("status = %d body %s, want %d", resp.StatusCode, body, tt.want)
 			}
@@ -682,7 +682,7 @@ func TestNetworkAccessForwardedForChains(t *testing.T) {
 		t.Fatal(err)
 	}
 	body, _ := io.ReadAll(resp.Body)
-	resp.Body.Close()
+	_ = resp.Body.Close()
 	if resp.StatusCode != 403 || !strings.Contains(string(body), `"code":"network_not_allowed"`) {
 		t.Fatalf("untrusted forwarded status = %d body %s, want network refusal", resp.StatusCode, body)
 	}
@@ -728,7 +728,7 @@ func TestNetworkAccessAddsNoRequestQuery(t *testing.T) {
 			t.Fatal(err)
 		}
 		body, _ := io.ReadAll(resp.Body)
-		resp.Body.Close()
+		_ = resp.Body.Close()
 		if resp.StatusCode != 200 {
 			t.Fatalf("status = %d body %s, want 200", resp.StatusCode, body)
 		}
@@ -759,7 +759,7 @@ func TestNetworkAccessReadNamesTheBearerNetwork(t *testing.T) {
 		t.Fatal(err)
 	}
 	body, _ := io.ReadAll(resp.Body)
-	resp.Body.Close()
+	_ = resp.Body.Close()
 	if resp.StatusCode != 200 || !strings.Contains(string(body), `"network":"automation"`) {
 		t.Fatalf("read = %d %s, want the bearer network", resp.StatusCode, body)
 	}
