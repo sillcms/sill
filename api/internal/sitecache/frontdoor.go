@@ -35,6 +35,7 @@ import (
 	"gocms/api/internal/logging"
 	"gocms/api/internal/mcpserver"
 	"gocms/api/internal/netaccess"
+	"gocms/api/internal/netaccess/subjects"
 	"gocms/api/internal/redirects"
 	"gocms/api/internal/storage"
 )
@@ -105,7 +106,7 @@ type NotFoundRecorder interface {
 type Config struct {
 	NetworkAccess         *netaccess.Follower
 	NetworkAccessCounter  *netaccess.Counter
-	NetworkAccessSubjects *netaccess.Subjects
+	NetworkAccessSubjects *subjects.Lookup
 	NetworkAccessOff      bool
 	Origin                string
 	APIOrigin             string
@@ -196,7 +197,7 @@ type SiteBehavior struct {
 type frontDoor struct {
 	networkAccess         *netaccess.Follower
 	networkAccessCounter  *netaccess.Counter
-	networkAccessSubjects *netaccess.Subjects
+	networkAccessSubjects *subjects.Lookup
 	networkAccessOff      bool
 	origin                *url.URL
 	apiOrigin             *url.URL
@@ -330,7 +331,7 @@ func NewApp(cfg Config) (*fiber.App, error) {
 	}
 	networkAccessSubjects := cfg.NetworkAccessSubjects
 	if networkAccessSubjects == nil {
-		networkAccessSubjects = netaccess.NewSubjects(nil, nil)
+		networkAccessSubjects = subjects.New(nil, nil)
 	}
 	door := &frontDoor{
 		origin: origin, apiOrigin: apiOrigin, cache: cache, redirects: cfg.Redirects, redirectHits: cfg.RedirectHits, notFound: notFound,

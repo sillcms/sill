@@ -38,6 +38,7 @@ import (
 	"gocms/api/internal/metrics"
 	"gocms/api/internal/model"
 	"gocms/api/internal/netaccess"
+	"gocms/api/internal/netaccess/subjects"
 	"gocms/api/internal/notifications"
 	"gocms/api/internal/previews"
 	"gocms/api/internal/redirects"
@@ -53,7 +54,7 @@ type Deps struct {
 	NetworkAccess         *netaccess.Follower
 	NetworkAccessStore    *netaccess.Store
 	NetworkAccessCounter  *netaccess.Counter
-	NetworkAccessSubjects *netaccess.Subjects
+	NetworkAccessSubjects *subjects.Lookup
 	NetworkAccessOff      bool
 	Metrics               *metrics.Instruments
 	Pool                  *pgxpool.Pool
@@ -229,7 +230,7 @@ func New(d Deps) *fiber.App {
 		}
 	}
 	if d.NetworkAccessSubjects == nil {
-		d.NetworkAccessSubjects = netaccess.NewSubjects(d.Auth, func() bool { return d.Backups != nil && d.Backups.ReadsStopped() })
+		d.NetworkAccessSubjects = subjects.New(d.Auth, func() bool { return d.Backups != nil && d.Backups.ReadsStopped() })
 	}
 	d.entrySaves = newRateLimiter(d.EntrySaveRate)
 	app := fiber.New(fiber.Config{

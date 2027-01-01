@@ -1,4 +1,4 @@
-package netaccess
+package subjects
 
 import (
 	"context"
@@ -6,27 +6,28 @@ import (
 	"time"
 
 	"gocms/api/internal/auth"
+	"gocms/api/internal/netaccess"
 )
 
 // Subjects names the person or token behind a refused request. The API and the
 // front door share one, so they share its limits.
-type Subjects struct {
+type Lookup struct {
 	credentials *auth.Store
 	stopped     func() bool
 	perAddress  *auth.RateLimiter
 	all         *auth.RateLimiter
 }
 
-// NewSubjects looks names up in credentials, except while stopped reports true.
+// New looks names up in credentials, except while stopped reports true.
 // A nil stopped never stops it.
-func NewSubjects(credentials *auth.Store, stopped func() bool) *Subjects {
-	return &Subjects{credentials: credentials, stopped: stopped, perAddress: auth.NewRateLimiter(2, time.Second), all: auth.NewRateLimiter(5, time.Second)}
+func New(credentials *auth.Store, stopped func() bool) *Lookup {
+	return &Lookup{credentials: credentials, stopped: stopped, perAddress: auth.NewRateLimiter(2, time.Second), all: auth.NewRateLimiter(5, time.Second)}
 }
 
 // Name returns the name behind a valid credential without advancing its use
 // times, or "". A bearer header wins over the session cookie, as
 // authentication does.
-func (s *Subjects) Name(ctx context.Context, address, authorization, cookie string) string {
+func (s *Lookup) Name(ctx context.Context, address, authorization, cookie string) string {
 	bearer, hasBearer := strings.CutPrefix(authorization, "Bearer ")
 	if s.credentials == nil || !hasBearer && cookie == "" {
 		return ""
@@ -38,7 +39,7 @@ func (s *Subjects) Name(ctx context.Context, address, authorization, cookie stri
 	}
 	// One address gets part of the lookups, so made-up credentials from it
 	// don't use up the names of everyone else.
-	if allowed, _ := s.perAddress.Allow(attemptAddress(address)); !allowed {
+	if allowed, _ := s.perAddress.Allow(netaccess.AttemptAddress(address)); !allowed {
 		return ""
 	}
 	if allowed, _ := s.all.Allow("all"); !allowed {
