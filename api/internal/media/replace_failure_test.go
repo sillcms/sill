@@ -893,6 +893,8 @@ func TestARecoveryDeletesNoFileThatTheStorageSaysIsNotThere(t *testing.T) {
 func TestAFailedReplaceDoesNotPutBackADeletedFile(t *testing.T) {
 	f, flaky, item := flakyFixture(t, false, func(*flakyDriver) {})
 	refuseWrites(t, f.pool, "media", false)
+	store, gone := storeWithOrder(t, f, flaky)
+	store.jobs = f.store.jobs
 	deletePool := testdb.OpenWithParam(t, f.pool, "application_name", "failed_replace_delete_lock_test")
 	deleteStore := NewStore(deletePool, f.driver, f.notify, f.store.jobs)
 	deleted := make(chan error, 1)
@@ -901,12 +903,13 @@ func TestAFailedReplaceDoesNotPutBackADeletedFile(t *testing.T) {
 		once.Do(func() {
 			go func() {
 				_, err := deleteStore.Delete(context.Background(), item.ID, f.owner)
+				close(gone)
 				deleted <- err
 			}()
 			waitForLockWait(t, f.pool, nil, "failed_replace_delete_lock_test", "")
 		})
 	}
-	_, err := f.store.replaceNow(t.Context(), item.ID, bytes.NewReader(pngOf(t, 12, 6, 200)), 10<<20, f.owner)
+	_, err := store.replaceNow(t.Context(), item.ID, bytes.NewReader(pngOf(t, 12, 6, 200)), 10<<20, f.owner)
 	if _, unsettled := errors.AsType[*UnsettledReplaceError](err); err == nil || unsettled {
 		t.Errorf("Replace = %v, want the database's refusal", err)
 	}
@@ -926,6 +929,38 @@ func TestAFailedReplaceDoesNotPutBackADeletedFile(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
+	}
+	if files := storedFiles(t, f.root); len(files) != 0 {
+		t.Errorf("stored files = %v, want none", files)
+	}
+}
+
+// The repair can also get the row first. The storage never answered the replace's
+// write, so the kept copy stays, and the cleanup job finds the file by it.
+func TestAWriteThatEndsAfterTheRepairAndTheDeleteLeavesNoFile(t *testing.T) {
+	f, _, item := flakyFixture(t, false, func(d *flakyDriver) { d.before = true })
+	if _, err := f.store.replaceNow(t.Context(), item.ID, bytes.NewReader(pngOf(t, 12, 6, 200)), 10<<20, f.owner); err == nil {
+		t.Fatal("Replace reported no error")
+	}
+	if _, err := f.store.Delete(t.Context(), item.ID, f.owner); err != nil {
+		t.Fatal(err)
+	}
+	purge := NewPurgeWorker(f.pool, f.driver, f.notify)
+	if err := workPurgeJobs(t, f.pool, purge); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.pool.Exec(t.Context(), `DELETE FROM river_job`); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.driver.Put(t.Context(), item.StorageKey, strings.NewReader("the new file"), -1, ""); err != nil {
+		t.Fatal(err)
+	}
+	f.anHourLater(t)
+	if err := f.cleanupWorker(f.driver).Work(t.Context(), nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := workPurgeJobs(t, f.pool, purge); err != nil {
+		t.Fatal(err)
 	}
 	if files := storedFiles(t, f.root); len(files) != 0 {
 		t.Errorf("stored files = %v, want none", files)
