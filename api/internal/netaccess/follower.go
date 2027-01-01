@@ -11,13 +11,16 @@ import (
 )
 
 type Follower struct {
-	attempted  atomic.Bool
-	after      func(time.Duration) <-chan time.Time
-	pollEvery  time.Duration
-	configured *Rule
-	store      *Store
-	now        func() time.Time
-	state      atomic.Pointer[State]
+	attempted atomic.Bool
+	after     func(time.Duration) <-chan time.Time
+	pollEvery time.Duration
+	// listenWithin limits connecting and LISTEN, so a database that stays silent
+	// doesn't stop the regular reads.
+	listenWithin time.Duration
+	configured   *Rule
+	store        *Store
+	now          func() time.Time
+	state        atomic.Pointer[State]
 	// reading lets one Refresh at a time read and store, so an older read never
 	// replaces a newer one.
 	reading chan struct{}
@@ -27,7 +30,7 @@ func NewFollower(store *Store, now func() time.Time) *Follower {
 	if now == nil {
 		now = time.Now
 	}
-	return &Follower{after: time.After, pollEvery: 30 * time.Second, store: store, now: now, reading: make(chan struct{}, 1)}
+	return &Follower{after: time.After, pollEvery: 30 * time.Second, listenWithin: 5 * time.Second, store: store, now: now, reading: make(chan struct{}, 1)}
 }
 
 // NewConfiguredFollower follows a rule fixed in the server's configuration. It
@@ -129,7 +132,9 @@ func (f *Follower) listen(ctx context.Context, warned *bool) error {
 	if err != nil {
 		return err
 	}
-	conn, err := pgx.ConnectConfig(ctx, f.store.pool.Config().ConnConfig.Copy())
+	listenCtx, cancel := context.WithTimeout(ctx, f.listenWithin)
+	defer cancel()
+	conn, err := pgx.ConnectConfig(listenCtx, f.store.pool.Config().ConnConfig.Copy())
 	if err != nil {
 		f.warnListener(ctx, err, warned)
 		return err
@@ -139,7 +144,7 @@ func (f *Follower) listen(ctx context.Context, warned *bool) error {
 		defer cancel()
 		_ = conn.Close(closeCtx) // A failed listener connection is discarded, never returned to the pool.
 	}()
-	if _, err := conn.Exec(ctx, `LISTEN network_access`); err != nil {
+	if _, err := conn.Exec(listenCtx, `LISTEN network_access`); err != nil {
 		f.warnListener(ctx, err, warned)
 		return err
 	}

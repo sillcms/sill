@@ -124,3 +124,58 @@ func TestFollowerWarnsOnceUntilListeningRecovers(t *testing.T) {
 		t.Fatalf("warnings after recovery and failure = %d, want 2", got)
 	}
 }
+
+func TestFollowerGivesUpOnASilentListener(t *testing.T) {
+	seed := testdb.Open(t)
+	cfg := seed.Config()
+	dial := cfg.ConnConfig.DialFunc
+	var silent atomic.Int64
+	cfg.ConnConfig.DialFunc = func(context.Context, string, string) (net.Conn, error) {
+		silent.Add(1)
+		client, server := net.Pipe() // Nobody answers on the server side.
+		t.Cleanup(func() { _ = server.Close() })
+		return client, nil
+	}
+	cfg.BeforeConnect = func(_ context.Context, c *pgx.ConnConfig) error {
+		c.DialFunc = dial
+		return nil
+	}
+	pool, err := pgxpool.NewWithConfig(t.Context(), cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+	follower := NewFollower(NewStore(pool, nil), nil)
+	follower.pollEvery = 10 * time.Millisecond
+	follower.listenWithin = 50 * time.Millisecond
+	ctx, cancel := context.WithCancel(t.Context())
+	var wg sync.WaitGroup
+	var runErr error
+	wg.Go(func() { runErr = follower.Run(ctx) })
+	defer func() {
+		cancel()
+		wg.Wait()
+		if !errors.Is(runErr, context.Canceled) {
+			t.Errorf("Run = %v", runErr)
+		}
+	}()
+	deadline := time.Now().Add(10 * time.Second)
+	for silent.Load() == 0 {
+		if time.Now().After(deadline) {
+			t.Fatal("the follower never tried to listen")
+		}
+		time.Sleep(time.Millisecond)
+	}
+	if _, err := NewStore(seed, nil).Save(t.Context(), "watch", nil, uuid.Nil, uuid.Nil, "192.0.2.1", nil); err != nil {
+		t.Fatal(err)
+	}
+	for {
+		if rule, ready := follower.Current(); ready && rule.Mode == "watch" {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("a listener that never answers kept the changed rule away")
+		}
+		time.Sleep(time.Millisecond)
+	}
+}
