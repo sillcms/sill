@@ -696,12 +696,15 @@ func otlGzip(signal string) bool {
 	return true
 }
 
-// unknownCompressionVariables names each compression variable whose value an
-// endpoint-configured signal will not recognize. A general variable that counts
-// for both signals is returned once.
-func unknownCompressionVariables() []string {
+// ignoredCompression is a compression variable with an unknown value, and the
+// compression that is used without it.
+type ignoredCompression struct{ variable, used string }
+
+// ignoredCompressions lists the unknown compression values of the signals with an
+// endpoint. A general variable that counts for both signals is returned once.
+func ignoredCompressions() []ignoredCompression {
 	seen := map[string]bool{}
-	var out []string
+	var out []ignoredCompression
 	for _, signal := range []string{"LOGS", "METRICS"} {
 		if (signal == "LOGS" && !otlpLogsEndpointConfigured()) || (signal == "METRICS" && !otlpMetricsEndpointConfigured()) {
 			continue
@@ -716,7 +719,11 @@ func unknownCompressionVariables() []string {
 		}
 		if !seen[key] {
 			seen[key] = true
-			out = append(out, key)
+			used := "none"
+			if otlGzip(signal) {
+				used = "gzip"
+			}
+			out = append(out, ignoredCompression{key, used})
 		}
 	}
 	return out
