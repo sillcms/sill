@@ -6,7 +6,7 @@ import { Controller, useForm } from 'react-hook-form';
 import { z } from 'zod';
 import { ApiError, errorText, whileOwnedBy } from './api';
 import { formatDateTime } from './format';
-import { Attempts, ModeBadge, Trial } from './network-access-parts';
+import { Attempts, bothOn, ModeBadge, Trial } from './network-access-parts';
 import {
   CHANGED_ELSEWHERE,
   checkNetworkAddress,
@@ -125,7 +125,7 @@ export function NetworkAccessCard({ access }: { access: NetworkAccess }) {
     onMutate: () => setProblem(''),
     onSuccess: async (saved) => {
       await follow(saved);
-      showToast('Network access stays on.');
+      showToast(bothOn(saved) ? 'Both checks stay on.' : 'Network access stays on.');
     },
     onError: (error) => {
       if (!explain(error)) setProblem(errorText(error));
@@ -189,7 +189,7 @@ export function NetworkAccessCard({ access }: { access: NetworkAccess }) {
         )}
         {proxy && <ProxyNotice proxy={proxy} />}
         {access.applied && access.mode === 'on' && access.confirm_by && (
-          <Trial key={`trial ${access.version}`} what="network access" confirmBy={access.confirm_by} busy={busy} onKeep={() => confirm.mutate(access.version)} onTurnOff={turnOff} />
+          <Trial key={`trial ${access.version}`} what="network access" both={bothOn(access)} confirmBy={access.confirm_by} busy={busy} onKeep={() => confirm.mutate(access.version)} onTurnOff={turnOff} />
         )}
         <div className="net-you">
           <span>You are at</span>

@@ -231,7 +231,7 @@ First put the gateway in front as described above.
 3. Choose the gateway and enter its details. For Cloudflare Access that is the team domain and the application's Audience (AUD) tag, for Google the audience of the resource.
 4. Select **Check my request**. Sill checks the pass on the request you are sending at that moment and says what is wrong when it doesn't fit. Only a request that passed offers **Turn on**.
 5. Select **Watch only** first when programs use Sill too. Nobody is refused then, and the card lists who came without a pass during the last seven days.
-6. Select **Turn on**, and then **Keep it on** within ten minutes. Without that answer, Sill goes back to the rule from before.
+6. After watching, select **Check my request** again. Select **Turn on**, and then **Keep it on** within ten minutes. Without that answer, Sill goes back to the rule from before. When the allowed networks are on too, the one answer is for both.
 
 The rule can also come from a file or a variable on the server, as below. The card then shows it and can't change it.
 

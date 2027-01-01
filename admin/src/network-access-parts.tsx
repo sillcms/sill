@@ -18,9 +18,13 @@ export function ModeBadge({ access, mode }: { access: NetworkAccess; mode: Netwo
 
 const WAIT_MS = 10 * 60_000;
 
+// The server keeps one wait for the whole rule and doesn't say which part is new.
+const BOTH_CHECKS = 'the allowed networks and the company gateway';
+export const bothOn = (access: NetworkAccess) => access.mode === 'on' && access.gateway.mode === 'on';
+
 // The server decides when the wait is over; this only shows it. A computer
 // clock that is behind would otherwise promise more than the 10 minutes.
-export function Trial({ what, confirmBy, busy, onKeep, onTurnOff }: { what: string; confirmBy: string; busy: boolean; onKeep: () => void; onTurnOff: () => void }) {
+export function Trial({ what, both, confirmBy, busy, onKeep, onTurnOff }: { what: string; both: boolean; confirmBy: string; busy: boolean; onKeep: () => void; onTurnOff: () => void }) {
   const queryClient = useQueryClient();
   const left = () => Math.min(WAIT_MS, Math.max(0, Date.parse(confirmBy) - Date.now()));
   const [remaining, setRemaining] = useState(left);
@@ -40,8 +44,9 @@ export function Trial({ what, confirmBy, busy, onKeep, onTurnOff }: { what: stri
       <div>
         <strong>It works for you. Keep it on?</strong>
         <p aria-hidden>Without your answer, Sill goes back to the rule from before in <span className="net-time">{countdown(remaining)}</span>. This is in case you locked yourself out.</p>
+        {both && <p>Your answer is for both: {BOTH_CHECKS}.</p>}
         {/* Changes once a minute, so a screen reader doesn't read out every second. */}
-        <p className="ui-sr" role="status">Keep {what} on? Without your answer, Sill goes back to the rule from before in {minutes === 1 ? '1 minute' : `${minutes} minutes`}.</p>
+        <p className="ui-sr" role="status">Keep {both ? BOTH_CHECKS : what} on? Without your answer, Sill goes back to the rule from before in {minutes === 1 ? '1 minute' : `${minutes} minutes`}.</p>
       </div>
       <div className="pg-row">
         <Button variant="primary" busy={busy} onClick={onKeep}>Keep it on</Button>
@@ -97,7 +102,7 @@ export function Attempts({ mode, reason }: { mode: NetworkMode; reason: NetworkA
             ))}
           </ul>
           {!all && data.length > FIRST_ROWS && <div><Button size="sm" onClick={() => setAll(true)}>Show all {data.length}</Button></div>}
-          {all && newest?.length === ATTEMPTS_LIMIT && <p className="pg-note">Taken from the newest {ATTEMPTS_LIMIT} attempts.</p>}
+          {(all || data.length <= FIRST_ROWS) && newest?.length === ATTEMPTS_LIMIT && <p className="pg-note">Taken from the newest {ATTEMPTS_LIMIT} attempts.</p>}
         </>
       )}
     </section>

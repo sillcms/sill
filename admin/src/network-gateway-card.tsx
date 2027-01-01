@@ -1,7 +1,7 @@
 import { zodResolver } from '@hookform/resolvers/zod';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { ExternalLink } from 'lucide-react';
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Controller, useForm } from 'react-hook-form';
 import { z } from 'zod';
 import { ApiError, errorText } from './api';
@@ -21,7 +21,7 @@ import {
   saveNetworkAccess,
   shownElsewhere,
 } from './network-access';
-import { Attempts, ModeBadge, Trial } from './network-access-parts';
+import { Attempts, bothOn, ModeBadge, Trial } from './network-access-parts';
 import { showToast } from './toast';
 import { Badge } from './ui/Badge';
 import { Button } from './ui/Button';
@@ -101,7 +101,7 @@ export function CompanyGatewayCard({ access }: { access: NetworkAccess }) {
     onMutate: () => setProblem(''),
     onSuccess: async (saved) => {
       await follow(saved);
-      showToast('The company gateway stays on.');
+      showToast(bothOn(saved) ? 'Both checks stay on.' : 'The company gateway stays on.');
     },
     onError: explain,
   });
@@ -130,7 +130,7 @@ export function CompanyGatewayCard({ access }: { access: NetworkAccess }) {
           </div>
         )}
         {access.applied && gateway.mode === 'on' && access.confirm_by && (
-          <Trial key={`trial ${access.version}`} what="the company gateway" confirmBy={access.confirm_by} busy={busy} onKeep={() => confirm.mutate()} onTurnOff={() => setMode('off')} />
+          <Trial key={`trial ${access.version}`} what="the company gateway" both={bothOn(access)} confirmBy={access.confirm_by} busy={busy} onKeep={() => confirm.mutate()} onTurnOff={() => setMode('off')} />
         )}
         {gateway.mode === 'watch' && <p className="pg-note">Nobody is refused. Sill counts the requests that come without a pass, so you can see what would stop working.</p>}
         {(fixed || gateway.mode === 'on') && <GatewayFacts gateway={gateway} />}
@@ -200,6 +200,8 @@ function GatewayForm({ gateway, busy, onReady, onSave, onTurnOff, onRefused }: G
     setAnswer(next);
     onReady(typeof next === 'object' && next.passed);
   };
+  // The form goes when somebody else changes the gateway, and its answer with it.
+  useEffect(() => () => onReady(false), [onReady]);
   // An answer is about the values it was asked for.
   const onChange = () => show(undefined);
 

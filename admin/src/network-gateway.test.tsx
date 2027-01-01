@@ -79,6 +79,7 @@ async function mount() {
     mounted.render(<QueryClientProvider client={client}><RouterProvider router={router} /></QueryClientProvider>);
   });
   await until(() => cardNamed('Company gateway') !== undefined, 'the card');
+  return client;
 }
 
 const text = () => document.body.textContent ?? '';
@@ -234,4 +235,35 @@ test('a network change refused for the gateway says so', async () => {
   const remove = card('Network access').querySelector<HTMLButtonElement>('button[aria-label="Remove Office"]');
   await act(async () => remove?.click());
   await until(() => (card('Network access').textContent ?? '').includes('The company gateway is on'), 'the reason');
+});
+
+const office = { id: 'o', name: 'Office', range: '203.0.113.0/28', use: 'all', last_used_at: null } as const;
+
+test('with both checks on, the question names both, because one answer keeps both', async () => {
+  const both = { mode: 'on', networks: [office], network: 'o', gateway: { mode: 'on', ...cloudflare }, confirm_by: new Date(Date.now() + 10 * 60_000).toISOString() } as const;
+  fakeApi(access({ ...both, networks: [...both.networks] }));
+  await mount();
+  for (const title of ['Company gateway', 'Network access']) {
+    expect(card(title).textContent).toContain('Your answer is for both: the allowed networks and the company gateway.');
+  }
+});
+
+test('a check says nothing about a gateway somebody else saved meanwhile', async () => {
+  const { state } = fakeApi(access({ gateway: { mode: 'off', ...cloudflare } }));
+  const client = await mount();
+  await press('Check my request');
+  await shows('Ready');
+  state.current = { ...state.current, version: '7f1f6f18-7d6a-4f7d-a8fb-c89f1d9a2000', gateway: { mode: 'off', ...cloudflare, team_domain: 'other.cloudflareaccess.com' } };
+  await act(async () => client.invalidateQueries());
+  await until(() => field('Team domain').value === 'other.cloudflareaccess.com', 'the other gateway');
+  expect(card().textContent).not.toContain('Ready');
+});
+
+test('a short list says so when older attempts may be missing', async () => {
+  const row = { day: '2027-01-01', last_at: '2027-01-01T09:12:00Z', count: 1, blocked_count: 1, subject: '', kind: 'admin' } as const;
+  const attempts = Array.from({ length: 100 }, (_, i) => ({ ...row, address: `192.0.2.${i}`, reason: i < 5 ? 'gateway' : 'network' }) as const);
+  fakeApi(access({ gateway: { mode: 'on', ...cloudflare } }), attempts);
+  await mount();
+  await shows('192.0.2.4');
+  expect(card().textContent).toContain('Taken from the newest 100 attempts.');
 });
