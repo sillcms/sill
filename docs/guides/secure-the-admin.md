@@ -58,12 +58,12 @@ Ask your network team for the address your VPN uses **on the internet**, often c
 
 Sill can check the address itself, before anyone signs in. The list covers the admin, its sign-in page, API tokens, MCP and connecting apps. The public site, comments, preview links and the mail provider's reports stay open. Only administrators can change it.
 
-1. [Check that Sill sees people's own addresses](#check-that-sill-sees-peoples-own-addresses). Behind a proxy that `TRUSTED_PROXIES` doesn't name, Sill refuses to turn the list on.
+1. [Check that Sill sees people's own addresses](#check-that-sill-sees-peoples-own-addresses). If you see the address of your proxy or CDN there, name it in `TRUSTED_PROXIES` first. Otherwise the list lets in everyone who comes through that proxy. Don't rely on a warning: Sill notices only a proxy that connects to it directly and sends `X-Forwarded-For` or `Forwarded`.
 2. Connect to the VPN and open **Security** in the admin. The **Network access** card shows the address you are at.
 3. Select **Add network**, and enter a name and the VPN's address or range. Add the IPv6 range the same way. For a build server, choose **API tokens only**: its address then can't be used to sign in.
 4. Choose **Watch only** and save. Nobody is blocked yet. After a few working days, look at **Would have been blocked, last 7 days** and add what is missing.
 5. Choose **Only from allowed networks** and save. Sill refuses the change if your own address isn't in the list.
-6. Select **Keep it on** within 10 minutes. Without that answer, Sill goes back to the rule from before.
+6. Select **Keep it on** within 10 minutes. Without that answer, Sill goes back to the rule from before. Sill asks again after every change to the list while it is on.
 
 People outside the list see a page that asks them to connect to the company network and shows their address. To find out whether someone could get in, enter their address under **Check an address**.
 
@@ -228,7 +228,7 @@ Never trust a whole network in `TRUSTED_PROXIES`. Every computer in it could the
 
 | What they see | Cause | What to do |
 | --- | --- | --- |
-| "Connect to your company network", with their address | Their address isn't in the list in Sill | Connect to the VPN and select **Try again**. If it is on, an administrator adds the address shown |
+| "Connect to your company network", with their address | Their address isn't in the list in Sill | Connect to the VPN and select **Try again**. If it is on, compare the address shown with your VPN's. An administrator adds it only if it belongs to your company |
 | The proxy's `403` text | Their address isn't in the list at the proxy | Connect to the VPN. If it is on, compare its exit address with the list |
 | The gateway's sign-in page again and again | The gateway's policy doesn't include them | Change the policy at the gateway |
 | Sill's sign-in page refuses them | The network is fine; the account isn't | See [Help someone who lost their device](admin.md#help-someone-who-lost-their-device) |
