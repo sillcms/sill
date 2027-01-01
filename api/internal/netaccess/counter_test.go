@@ -1,6 +1,7 @@
 package netaccess_test
 
 import (
+	"context"
 	"fmt"
 	"testing"
 	"time"
@@ -51,5 +52,40 @@ func TestCounterBoundsAndFlush(t *testing.T) {
 	}
 	if total != 1100 {
 		t.Fatalf("second flush duplicated counts: %d", total)
+	}
+}
+
+func TestCounterRunFlushesAtShutdown(t *testing.T) {
+	pool := testdb.Open(t)
+	s := netaccess.NewStore(pool, nil)
+	if _, err := s.Save(t.Context(), "watch", []netaccess.NetworkInput{{ID: "office", Name: "Office", Range: "192.0.2.0/24", Use: "all"}}, uuid.Nil, uuid.Nil, "192.0.2.1", nil); err != nil {
+		t.Fatal(err)
+	}
+	c := netaccess.NewCounter(pool)
+	c.Record(netaccess.Attempt{Address: "198.51.100.7", Kind: "admin", At: time.Now().UTC(), Blocked: true})
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan struct{})
+	reported := make(chan error, 1)
+	go func() {
+		defer close(done)
+		c.Run(ctx, time.Hour, func(err error) { reported <- err })
+	}()
+	cancel()
+	select {
+	case <-done:
+	case <-time.After(3 * time.Second):
+		t.Fatal("counter did not stop")
+	}
+	select {
+	case err := <-reported:
+		t.Fatalf("flush error: %v", err)
+	default:
+	}
+	var count int
+	if err := pool.QueryRow(t.Context(), `SELECT count FROM network_access_attempts WHERE address = '198.51.100.7'`).Scan(&count); err != nil {
+		t.Fatal(err)
+	}
+	if count != 1 {
+		t.Fatalf("count = %d, want 1", count)
 	}
 }

@@ -144,3 +144,25 @@ func (c *Counter) Flush(ctx context.Context) error {
 	}
 	return err
 }
+
+// Run flushes every interval until ctx ends, then flushes once more. Errors go
+// to report.
+func (c *Counter) Run(ctx context.Context, interval time.Duration, report func(error)) {
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			final, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+			defer cancel()
+			if err := c.Flush(final); err != nil && report != nil {
+				report(err)
+			}
+			return
+		case <-ticker.C:
+			if err := c.Flush(ctx); err != nil && ctx.Err() == nil && report != nil {
+				report(err)
+			}
+		}
+	}
+}
