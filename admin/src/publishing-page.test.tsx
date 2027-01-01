@@ -2182,7 +2182,7 @@ test.each([
   } else {
     expect(account).toBeNull();
     expect(dialog().textContent).not.toContain('Cloudflare');
-    for (const text of ['User settings', 'Applications', 'Personal access tokens', 'New access token', 'expiry date', 'teams that require single sign-on and that you did not allow', 'no narrower']) {
+    for (const text of ['User settings', 'Applications', 'Personal access tokens', 'New access token', 'expiry date', 'If a team requires single sign-on, allow the token for that team.', 'teams that require single sign-on and that you did not allow', 'no narrower']) {
       expect(dialog().textContent).toContain(text);
     }
     expect(dialog().querySelector('a[href="https://app.netlify.com/user/applications"]')).not.toBeNull();
