@@ -146,6 +146,7 @@ var metadataAddresses = []netip.Addr{
 
 var (
 	compatible = netip.MustParsePrefix("::/96")
+	translated = netip.MustParsePrefix("::ffff:0:0:0/96")
 	nat64      = netip.MustParsePrefix("64:ff9b::/96")
 	localNAT64 = netip.MustParsePrefix("64:ff9b:1::/48")
 	sixToFour  = netip.MustParsePrefix("2002::/16")
@@ -153,7 +154,7 @@ var (
 
 // carriedIPv4 returns the IPv4 addresses a gateway may read out of ip. The
 // local NAT64 range leaves the place to the network: RFC 6052 puts the address
-// around byte 8 for the whole /48 and at the end for a /96 inside it.
+// around byte 8 for a /48, /56 or /64 and at the end for a /96.
 func carriedIPv4(ip netip.Addr) []netip.Addr {
 	if !ip.Is6() {
 		return nil
@@ -161,10 +162,15 @@ func carriedIPv4(ip netip.Addr) []netip.Addr {
 	b := ip.As16()
 	last := netip.AddrFrom4([4]byte(b[12:16]))
 	switch {
-	case compatible.Contains(ip), nat64.Contains(ip):
+	case compatible.Contains(ip), translated.Contains(ip), nat64.Contains(ip):
 		return []netip.Addr{last}
 	case localNAT64.Contains(ip):
-		return []netip.Addr{last, netip.AddrFrom4([4]byte{b[6], b[7], b[9], b[10]})}
+		return []netip.Addr{
+			netip.AddrFrom4([4]byte{b[6], b[7], b[9], b[10]}),
+			netip.AddrFrom4([4]byte{b[7], b[9], b[10], b[11]}),
+			netip.AddrFrom4([4]byte(b[9:13])),
+			last,
+		}
 	case sixToFour.Contains(ip):
 		return []netip.Addr{netip.AddrFrom4([4]byte(b[2:6]))}
 	}

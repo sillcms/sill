@@ -411,6 +411,14 @@ test('a refused turn-on is forgotten once a corrected connection is saved', asyn
   expect(text()).not.toContain('Sending stays off.');
 });
 
+test('the key field asks the browser for no saved password', async () => {
+  fakeApi(overview());
+  await using _page = await mount();
+  await shows('Nothing is sent.');
+  await press('Connect a monitoring service');
+  expect(input('key').autocomplete).toBe('new-password');
+});
+
 test('a save that ends after its form was closed leaves a newly opened form alone', async () => {
   const api = fakeApi(connected());
   await using _page = await mount();
@@ -419,7 +427,9 @@ test('a save that ends after its form was closed leaves a newly opened form alon
   await type('label', 'First');
   const answer = api.hold();
   await pressInDialog('Save');
-  await pressInDialog('Cancel');
+  const cancel = [...(dialog()?.querySelectorAll('button') ?? [])].find((b) => b.textContent === 'Cancel');
+  expect(cancel?.disabled).toBe(true);
+  await act(async () => dialog()?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })));
   await until(() => dialog() === null, 'the closed form');
   await press('Change');
   await type('label', 'Second');

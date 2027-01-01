@@ -239,7 +239,7 @@ function ConnectionForm({ connection, onSaved, onClose, onConflict }: { connecti
   // The form belongs to the version it was opened with, also after the status refreshed behind it.
   const [saved] = useState(connection);
   const [schema] = useState(() => connectionSchema(saved));
-  // A save can end after Cancel, when the dialog may already show another form.
+  // A save can end after Escape closed the form, when the dialog may already show another form.
   const open = useRef(false);
   useEffect(() => {
     open.current = true;
@@ -310,7 +310,7 @@ function ConnectionForm({ connection, onSaved, onClose, onConflict }: { connecti
         error={errors.key?.message}
         description={mayKeepKey ? 'Leave empty to keep the saved key.' : 'The whole value of the header, with a word such as Basic or Bearer in front when the service asks for it. Stored encrypted and never shown again.'}
       >
-        <Input type="password" autoComplete="off" spellCheck={false} {...register('key')} />
+        <Input type="password" autoComplete="new-password" spellCheck={false} {...register('key')} />
       </Field>
       <div className="ui-field">
         <Controller control={control} name="logs" render={({ field }) => <Switch checked={field.value} onCheckedChange={field.onChange}>Send logs</Switch>} />
@@ -319,7 +319,7 @@ function ConnectionForm({ connection, onSaved, onClose, onConflict }: { connecti
       </div>
       <div className="pg-row">
         <Button type="submit" variant="primary" busy={isSubmitting}>{saved ? 'Save' : 'Connect'}</Button>
-        <Button onClick={onClose}>Cancel</Button>
+        <Button disabled={isSubmitting} onClick={onClose}>Cancel</Button>
       </div>
     </form>
   );
