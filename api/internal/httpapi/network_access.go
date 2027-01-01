@@ -387,6 +387,11 @@ func networkAccess(d Deps) fiber.Handler {
 		c.Set(fiber.HeaderCacheControl, "no-store")
 		if decision.Refusal == "gateway" {
 			slog.DebugContext(c.Context(), "sign-in gateway pass refused", "event", "netaccess.gateway_pass_refused", "reason", decision.Gateway.Reason)
+			if networkPath(c.Path()) == "/oauth/authorize" {
+				status, page := sitecache.GatewayRefusalPage(decision.GatewayUnavailable())
+				c.Set(fiber.HeaderContentType, "text/html; charset=utf-8")
+				return c.Status(status).SendString(page)
+			}
 			if decision.GatewayUnavailable() {
 				return errGatewayUnavailable
 			}

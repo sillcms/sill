@@ -20,6 +20,7 @@ import (
 	"gocms/api/internal/httpapi"
 	"gocms/api/internal/netaccess"
 	"gocms/api/internal/netaccess/gateway"
+	"gocms/api/internal/netaccess/subjects"
 	"gocms/api/internal/testdb"
 )
 
@@ -531,5 +532,50 @@ func TestNetworkAccessGatewayAndNetworkBothOn(t *testing.T) {
 				t.Fatalf("body = %s, want code %s", body, tt.code)
 			}
 		})
+	}
+}
+
+func TestNetworkAccessOffLooksUpNobody(t *testing.T) {
+	var lookups atomic.Int64
+	app, _ := newApp(t, func(d *httpapi.Deps) {
+		follower := netaccess.NewFollower(netaccess.NewStore(d.Pool, nil), nil)
+		if err := follower.Refresh(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		d.NetworkAccess = follower
+		d.NetworkAccessSubjects = subjects.New(d.Auth, nil)
+		d.NetworkAccessSubjects.Now = func() time.Time { lookups.Add(1); return time.Now() }
+	})
+	if status, body := request(t, app, "GET", "/api/v1/admin/users", adminToken, ""); status != 200 {
+		t.Fatalf("request = %d %s", status, body)
+	}
+	if got := lookups.Load(); got != 0 {
+		t.Fatalf("names looked up = %d, want none while the rule is off", got)
+	}
+}
+
+func TestOAuthAuthorizeShowsAPageWhenTheGatewayRefuses(t *testing.T) {
+	verifier, _, _, _ := newGatewayPassVerifier(t)
+	app, _ := newApp(t, func(d *httpapi.Deps) {
+		store := netaccess.NewStore(d.Pool, nil)
+		saveTestGatewayRule(t, store, "off", nil, "on")
+		follower := netaccess.NewFollower(store, nil)
+		if err := follower.Refresh(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		d.NetworkAccess = follower
+		d.NetworkGateway = verifier
+	})
+	resp, err := app.Test(httptest.NewRequest("GET", "/oauth/authorize", nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resp.StatusCode != 403 || !strings.HasPrefix(resp.Header.Get("Content-Type"), "text/html") || !strings.Contains(string(body), "<h1>Company sign-in required</h1>") || resp.Header.Get("Cache-Control") != "no-store" {
+		t.Fatalf("authorize = %d %v %s, want the page", resp.StatusCode, resp.Header, body)
 	}
 }

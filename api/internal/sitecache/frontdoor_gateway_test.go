@@ -114,8 +114,8 @@ func TestOAuthNetworkAccessGateway(t *testing.T) {
 		t.Fatalf("good pass = %d %s, want the API's OAuth 400", resp.Code, resp.Body.String())
 	}
 	resp = send("/oauth/authorize")
-	if resp.Code != 403 || !strings.Contains(resp.Body.String(), `"code":"gateway_required"`) {
-		t.Fatalf("authorize without a pass = %d %s, want gateway_required", resp.Code, resp.Body.String())
+	if resp.Code != 403 || !strings.HasPrefix(resp.Header().Get("Content-Type"), "text/html") || !strings.Contains(resp.Body.String(), "<h1>Company sign-in required</h1>") {
+		t.Fatalf("authorize without a pass = %d %s, want the page for people", resp.Code, resp.Body.String())
 	}
 	resp = send("/.well-known/oauth-authorization-server")
 	if resp.Code == 403 && strings.Contains(resp.Body.String(), `"code":"gateway_required"`) {

@@ -36,7 +36,7 @@ func (d AccessDecision) GatewayUnavailable() bool {
 // rule. A watch mode is counted by the caller but never refuses here.
 func CheckNetworkAndGateway(ctx context.Context, address string, trusted []*net.IPNet, bearer bool, rule netaccess.Rule, verifier GatewayVerifier, passValues []string) AccessDecision {
 	out := AccessDecision{Network: CheckNetwork(address, trusted, bearer, rule)}
-	out.NetworkDenied = !out.Network.Allowed
+	out.NetworkDenied = (rule.Mode == "watch" || rule.Mode == "on") && !out.Network.Allowed
 	if rule.Mode == "on" && out.NetworkDenied {
 		out.Refusal = "network"
 		return out
@@ -54,6 +54,15 @@ func CheckNetworkAndGateway(ctx context.Context, address string, trusted []*net.
 		out.Refusal = "gateway"
 	}
 	return out
+}
+
+// GatewayRefusalPage is what a person sees at /oauth/authorize, which a browser
+// opens, when the gateway rule refuses them.
+func GatewayRefusalPage(unavailable bool) (int, string) {
+	if unavailable {
+		return fiber.StatusServiceUnavailable, `<!doctype html><html lang="en"><title>Company sign-in can't be checked</title><h1>Company sign-in can't be checked</h1><p>Try again in a few minutes.</p></html>`
+	}
+	return fiber.StatusForbidden, `<!doctype html><html lang="en"><title>Company sign-in required</title><h1>Company sign-in required</h1><p>Open this page through your company's sign-in to continue.</p></html>`
 }
 
 // GatewayPassValues reads only the signed-pass header of the configured
@@ -81,10 +90,10 @@ func RecordAccessAttempt(counter *netaccess.Counter, configured bool, rule netac
 			counter.Used(decision.Network.NetworkID, at)
 		}
 	}
-	if (rule.Mode == "watch" || rule.Mode == "on") && decision.NetworkDenied {
+	if decision.NetworkDenied {
 		counter.Record(netaccess.Attempt{Address: address, Kind: kind, Subject: subject, At: at, Blocked: rule.Mode == "on", Reason: "network"})
 	}
-	if (rule.Gateway.Mode == "watch" || rule.Gateway.Mode == "on") && decision.GatewayDenied {
+	if decision.GatewayDenied {
 		counter.Record(netaccess.Attempt{Address: address, Kind: kind, Subject: subject, At: at, Blocked: rule.Gateway.Mode == "on", Reason: "gateway"})
 	}
 }
