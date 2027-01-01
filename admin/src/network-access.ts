@@ -1,12 +1,16 @@
-import { queryOptions } from '@tanstack/react-query';
+import { type QueryClient, queryOptions } from '@tanstack/react-query';
 import type { components } from '../../web/src/lib/api/admin-schema';
 import { ApiError, api } from './api';
+import { isNetworkRefusal } from './network-block';
 
 export type NetworkAccess = components['schemas']['NetworkAccess'];
 export type NetworkAccessNetwork = components['schemas']['NetworkAccessNetwork'];
 export type NetworkAccessInput = components['schemas']['NetworkAccessInput'];
 export type NetworkAccessCheck = components['schemas']['NetworkAccessCheck'];
 export type NetworkAccessAttempt = components['schemas']['NetworkAccessAttempt'];
+export type Gateway = components['schemas']['NetworkAccessGateway'];
+export type GatewayCheck = components['schemas']['NetworkAccessGatewayCheck'];
+export type GatewaySettings = components['schemas']['NetworkAccessGatewayCheckInput'];
 export type NetworkMode = NetworkAccess['mode'];
 
 export const networkAccessKeys = {
@@ -47,6 +51,25 @@ export function confirmNetworkAccess(version: string) {
 export function checkNetworkAddress(address: string) {
   return api<{ data: NetworkAccessCheck }>(`${BASE}/check`, { method: 'POST', body: JSON.stringify({ address }) }).then((r) => r.data);
 }
+
+// Whether the request it is sent with carries a pass these settings accept.
+export function checkGateway(settings: GatewaySettings) {
+  return api<{ data: GatewayCheck }>(`${BASE}/gateway/check`, { method: 'POST', body: JSON.stringify(settings) }).then((r) => r.data);
+}
+
+export async function followRule(queryClient: QueryClient, saved: NetworkAccess) {
+  // A read that began before the change would bring the old rule back.
+  await queryClient.cancelQueries({ queryKey: networkAccessKeys.rule() });
+  queryClient.setQueryData(networkAccessKeys.rule(), saved);
+  void queryClient.invalidateQueries({ queryKey: networkAccessKeys.attempts() });
+}
+
+export const CHANGED_ELSEWHERE = 'Someone else changed this rule. This is the newest version; make your change again if it is still needed.';
+
+// Errors the person already sees somewhere else: the closed proof dialog, the
+// page over the admin, or the sign-in dialog.
+export const shownElsewhere = (error: unknown) =>
+  error instanceof ApiError && (error.proofCancelled || error.status === 401 || isNetworkRefusal(error.problem));
 
 export const refusalCode = (error: unknown) => (error instanceof ApiError ? error.problem.code : undefined);
 

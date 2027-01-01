@@ -13,6 +13,7 @@ import { can } from '../../capabilities';
 import { applyServerErrors } from '../../form-errors';
 import { GUIDE_URL, networkAccessQuery } from '../../network-access';
 import { NetworkAccessCard } from '../../network-access-card';
+import { CompanyGatewayCard } from '../../network-gateway-card';
 import {
   type PasswordPolicy,
   passwordPolicyQuery,
@@ -93,7 +94,10 @@ function SecurityPage() {
       {networkAccess.isPending ? (
         <Card title="Network access"><span className="pg-skel" aria-hidden /></Card>
       ) : networkAccess.data ? (
-        <NetworkAccessCard access={networkAccess.data} />
+        <>
+          <NetworkAccessCard access={networkAccess.data} />
+          <CompanyGatewayCard access={networkAccess.data} />
+        </>
       ) : (
         <Card title="Network access"><LoadError what="the allowed networks" onRetry={() => void networkAccess.refetch()} /></Card>
       )}
