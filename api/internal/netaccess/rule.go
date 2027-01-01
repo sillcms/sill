@@ -1,0 +1,34 @@
+package netaccess
+
+import "net/netip"
+
+type Network struct {
+	ID    string       `json:"id"`
+	Name  string       `json:"name"`
+	Range netip.Prefix `json:"range"`
+	Use   string       `json:"use"`
+}
+
+type Rule struct {
+	Mode     string    `json:"mode"`
+	Networks []Network `json:"networks"`
+}
+
+type Decision struct {
+	Allowed   bool   `json:"allowed"`
+	NetworkID string `json:"network_id,omitempty"`
+}
+
+func Check(address string, bearer bool, rule Rule) Decision {
+	addr, err := netip.ParseAddr(address)
+	if err != nil || addr.Zone() != "" {
+		return Decision{}
+	}
+	addr = addr.Unmap()
+	for _, network := range rule.Networks {
+		if network.Range.Contains(addr) && (network.Use == "all" || network.Use == "tokens" && bearer) {
+			return Decision{Allowed: true, NetworkID: network.ID}
+		}
+	}
+	return Decision{}
+}
