@@ -661,3 +661,43 @@ func TestNetworkAccessGatewayMovesToAnotherApplicationThroughWatch(t *testing.T)
 		t.Fatalf("old pass after the move = %d %s, want 403", status, out)
 	}
 }
+
+// Every new team name makes Sill fetch keys from another address, so trying
+// them by saving counts like trying them with the check.
+func TestNetworkAccessGatewaySaveSharesTheCheckLimit(t *testing.T) {
+	verifier, key, now, _ := newGatewayPassVerifier(t)
+	pass := signGatewayPass(t, key, now)
+	app, pool := newApp(t, func(d *httpapi.Deps) {
+		d.NetworkAccessStore = netaccess.NewStore(d.Pool, nil)
+		d.NetworkGateway = verifier
+	})
+	_, _, cookie := passwordUser(t, app, pool, auth.RoleAdministrator)
+	const base = "/api/v1/admin/security/network-access"
+	settings := `"provider":"cloudflare_access","team_domain":"team.cloudflareaccess.com","audience":"` + testGatewayAudience + `"`
+	for i := range 9 {
+		if status, out := gatewayCookieCall(t, app, http.MethodPost, base+"/gateway/check", cookie, "{"+settings+"}", ""); status != 200 {
+			t.Fatalf("check %d = %d %s", i+1, status, out)
+		}
+	}
+	on := `{"mode":"off","networks":[],"gateway":{"mode":"on",` + settings + `}}`
+	status, out := gatewayCookieCall(t, app, http.MethodPut, base, cookie, on, pass)
+	if status != 200 {
+		t.Fatalf("the tenth try = %d %s, want it saved", status, out)
+	}
+	var saved struct {
+		Data netaccess.State `json:"data"`
+	}
+	if err := json.Unmarshal(out, &saved); err != nil {
+		t.Fatal(err)
+	}
+	version := `"version":"` + saved.Data.Version.String() + `"`
+	other := `{"mode":"off","networks":[],` + version + `,"gateway":{"mode":"on",` + strings.Replace(settings, `"team.`, `"other.`, 1) + `}}`
+	if status, out = gatewayCookieCall(t, app, http.MethodPut, base, cookie, other, pass); status != 429 {
+		t.Fatalf("the eleventh try = %d %s, want the limit", status, out)
+	}
+	// The gateway in force is no new address: its rule can still be changed.
+	same := `{"mode":"watch","networks":[],` + version + `}`
+	if status, out = gatewayCookieCall(t, app, http.MethodPut, base, cookie, same, pass); status != 200 {
+		t.Fatalf("a change beside the same gateway = %d %s, want 200", status, out)
+	}
+}

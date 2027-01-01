@@ -102,7 +102,7 @@ func TestStoreRevertAuditsSystem(t *testing.T) {
 	if actor != nil {
 		t.Fatalf("reverted actor = %v, want the system", actor)
 	}
-	if via != "system" || objectID != "network-access" || objectName != "watch" || changes != 1 {
+	if via != "system" || objectID != "network-access" || objectName != "networks watch, gateway off" || changes != 1 {
 		t.Fatalf("reverted audit = via %q object %q name %q changes %d", via, objectID, objectName, changes)
 	}
 }
