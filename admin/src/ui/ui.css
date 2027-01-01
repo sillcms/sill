@@ -679,6 +679,23 @@ textarea.ui-inp {
   box-shadow: 0 0 0 1px var(--ring);
 }
 
+/* The text keeps its contrast: a choice nobody can change is still read. */
+.ui-opt:has([data-disabled]) {
+  border-color: var(--line);
+  background: var(--fill);
+  box-shadow: none;
+  cursor: not-allowed;
+}
+
+.ui-opt .ui-radio[data-disabled] {
+  border-color: var(--line3);
+  background: var(--muted);
+}
+
+.ui-opt .ui-radio[data-disabled] .ui-radio-dot {
+  background: var(--line3);
+}
+
 .ui-opt-text {
   display: flex;
   flex-direction: column;

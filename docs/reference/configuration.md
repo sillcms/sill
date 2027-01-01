@@ -122,6 +122,20 @@ Upgrade note: set `SESSION_ENCRYPTION_KEY` before deploying this version, or the
 | `SITE_LOGO_URL` | none | Optional absolute or site-relative organization logo URL used in structured metadata |
 | `SITE_TWITTER` | none | Optional X (Twitter) handle for the site, with or without `@`, rendered as `twitter:site` |
 
+`SITE_URL` is read once when each process starts. `/.well-known/ard.json` and `/.well-known/agent.json` use it for absolute URLs and are publicly cacheable for one hour, so changing `SITE_URL` requires a restart, and shared caches can keep the old origin for up to one hour.
+
+The public front door forwards `/oauth/*` and `/.well-known/oauth-*` to `CMS_API_URL` so the OAuth endpoints advertised under `SITE_URL` are reachable. If a deployment puts another reverse proxy in front of the processes instead, it must preserve these paths, cookies, authorization headers, request bodies, and repeated `Set-Cookie` response headers when routing them to the API listener.
+
+The renderer reads `SITE_URL`, `SITE_NAME`, `SITE_DESCRIPTION`, `SITE_LOGO_URL`, `SITE_NOINDEX`, `SITE_THEME`, `SITE_TWITTER` and `SITE_AI_*` both in server mode (the `web` service) and in static builds (run by the `api` service, which passes only an allow-list of exact names to the build). `docker-compose.yml` sets them once in `x-site-env` and gives that block to both services, so both modes render the same site.
+
+### What the server fetches from `SITE_URL`
+
+`SITE_URL` is operator configuration, and the API trusts it. For Settings → Agents, the API process itself requests fixed public files and published pages under `SITE_URL` (`GET /api/v1/admin/agents/reachability` and `/agents/preview`). It does not check where the address points, so a private or loopback `SITE_URL` is fetched too. Only set it to an address the API may reach. Nothing in a request to these routes can name another address.
+
+If `SITE_URL` carries credentials (`https://user:password@staging.example.com`), these requests send them as HTTP Basic authentication, so the checks and previews work on a password-protected site. The routes never return or log the credentials. These requests also use the API process's `HTTP_PROXY`, `HTTPS_PROXY` and `NO_PROXY` variables.
+
+The readiness check (`POST /api/v1/admin/agent-readiness/run`) is stricter: with `APP_ENV=production` it refuses a `SITE_URL` that is or resolves to a private address, and one with credentials. With `APP_ENV=development` it fetches any private `SITE_URL`, so use `development` only on your own computer.
+
 ### Allowed networks in configuration
 
 `ADMIN_NETWORK_ACCESS_FILE` names a JSON or YAML file, and `ADMIN_NETWORK_ACCESS` holds the same document as text. JSON is read through the YAML parser, so either output of Terraform's `jsonencode` or `yamlencode` is accepted. The document is at most 256 KiB and exactly one document; anchors, aliases and merge keys are refused. Unknown or duplicate keys, a missing or wrong `version`, a missing or wrong `mode`, wrong value types, an unreadable file and empty text stop startup. Errors name the line, and the network's position and name when the error belongs to one network.
@@ -142,20 +156,6 @@ networks:
 A configured rule replaces the stored rule as soon as the server starts. It is not read again and does not use the database, so changing the file or variable has no effect until a restart. The stored rule is not changed and applies again after the configuration is removed and the server restarts. While the configuration is present, reads report source `configuration`, configured networks have `last_used_at` null, and writes through the API answer `409` with `network_access_configured`. Mode `on` without an `all` network logs one startup warning because people cannot sign in through it.
 
 `ADMIN_NETWORK_ACCESS=off` is the recovery setting, not a document. It wins over `ADMIN_NETWORK_ACCESS_FILE`, keeps the stored rule editable, and stops every network rule from being applied until the variable is removed and the server restarts.
-
-`SITE_URL` is read once when each process starts. `/.well-known/ard.json` and `/.well-known/agent.json` use it for absolute URLs and are publicly cacheable for one hour, so changing `SITE_URL` requires a restart, and shared caches can keep the old origin for up to one hour.
-
-The public front door forwards `/oauth/*` and `/.well-known/oauth-*` to `CMS_API_URL` so the OAuth endpoints advertised under `SITE_URL` are reachable. If a deployment puts another reverse proxy in front of the processes instead, it must preserve these paths, cookies, authorization headers, request bodies, and repeated `Set-Cookie` response headers when routing them to the API listener.
-
-The renderer reads `SITE_URL`, `SITE_NAME`, `SITE_DESCRIPTION`, `SITE_LOGO_URL`, `SITE_NOINDEX`, `SITE_THEME`, `SITE_TWITTER` and `SITE_AI_*` both in server mode (the `web` service) and in static builds (run by the `api` service, which passes only an allow-list of exact names to the build). `docker-compose.yml` sets them once in `x-site-env` and gives that block to both services, so both modes render the same site.
-
-### What the server fetches from `SITE_URL`
-
-`SITE_URL` is operator configuration, and the API trusts it. For Settings → Agents, the API process itself requests fixed public files and published pages under `SITE_URL` (`GET /api/v1/admin/agents/reachability` and `/agents/preview`). It does not check where the address points, so a private or loopback `SITE_URL` is fetched too. Only set it to an address the API may reach. Nothing in a request to these routes can name another address.
-
-If `SITE_URL` carries credentials (`https://user:password@staging.example.com`), these requests send them as HTTP Basic authentication, so the checks and previews work on a password-protected site. The routes never return or log the credentials. These requests also use the API process's `HTTP_PROXY`, `HTTPS_PROXY` and `NO_PROXY` variables.
-
-The readiness check (`POST /api/v1/admin/agent-readiness/run`) is stricter: with `APP_ENV=production` it refuses a `SITE_URL` that is or resolves to a private address, and one with credentials. With `APP_ENV=development` it fetches any private `SITE_URL`, so use `development` only on your own computer.
 
 ## Database connections
 
