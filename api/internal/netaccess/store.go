@@ -158,7 +158,7 @@ func writeState(ctx context.Context, tx pgx.Tx, state State, actor uuid.UUID, no
 	return saved, nil
 }
 
-func (s *Store) Confirm(ctx context.Context, version uuid.UUID, address string, actor uuid.UUID) (State, error) {
+func (s *Store) Confirm(ctx context.Context, version uuid.UUID, address string, actor uuid.UUID, trusted []netip.Prefix) (State, error) {
 	return db.InTx(ctx, s.pool, func(tx pgx.Tx) (State, error) {
 		current, err := lockState(ctx, tx, version)
 		if err != nil {
@@ -169,6 +169,15 @@ func (s *Store) Confirm(ctx context.Context, version uuid.UUID, address string, 
 		}
 		if !Check(address, false, current.Rule).Allowed {
 			return State{}, ErrWouldLockOut
+		}
+		addr, err := netip.ParseAddr(address)
+		if err != nil {
+			return State{}, ErrWouldLockOut
+		}
+		for _, proxy := range trusted {
+			if proxy.Contains(addr.Unmap()) {
+				return State{}, ErrWouldLockOut
+			}
 		}
 		current.ConfirmBy, current.Former = nil, nil
 		return writeState(ctx, tx, current, actor, s.now())

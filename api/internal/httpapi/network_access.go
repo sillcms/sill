@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"context"
 	"errors"
 	"log/slog"
 	"net"
@@ -73,7 +74,9 @@ func registerNetworkAccessRoutes(adm fiber.Router, d Deps) {
 		if d.NetworkAccess == nil {
 			return
 		}
-		if err := d.NetworkAccess.Refresh(c.Context()); err != nil {
+		ctx, cancel := context.WithTimeout(c.Context(), 5*time.Second)
+		defer cancel()
+		if err := d.NetworkAccess.Refresh(ctx); err != nil {
 			slog.WarnContext(c.Context(), "the changed network rule applies here after the next read", "event", "network_access.refresh_failed", "err", err)
 		}
 	}
@@ -106,13 +109,9 @@ func registerNetworkAccessRoutes(adm fiber.Router, d Deps) {
 				return networkProxyRefusal{proxy}
 			}
 		}
-		trusted := make([]netip.Prefix, 0, len(d.TrustedProxies))
-		for _, proxy := range d.TrustedProxies {
-			prefix, err := netip.ParsePrefix(proxy.String())
-			if err != nil {
-				return err
-			}
-			trusted = append(trusted, prefix)
+		trusted, err := networkProxyPrefixes(d.TrustedProxies)
+		if err != nil {
+			return err
 		}
 		save := d.NetworkAccessStore.Save
 		if d.NetworkAccessOff {
@@ -141,7 +140,11 @@ func registerNetworkAccessRoutes(adm fiber.Router, d Deps) {
 		if err != nil {
 			return err
 		}
-		state, err := d.NetworkAccessStore.Confirm(c.Context(), in.Version, sitecache.ClientIP(c, d.TrustedProxies), u.ID)
+		trusted, err := networkProxyPrefixes(d.TrustedProxies)
+		if err != nil {
+			return err
+		}
+		state, err := d.NetworkAccessStore.Confirm(c.Context(), in.Version, sitecache.ClientIP(c, d.TrustedProxies), u.ID, trusted)
 		if err != nil {
 			return err
 		}
@@ -172,7 +175,7 @@ func registerNetworkAccessRoutes(adm fiber.Router, d Deps) {
 		if err != nil {
 			return err
 		}
-		people, tokens := netaccess.Check(in.Address, false, state.Rule), netaccess.Check(in.Address, true, state.Rule)
+		people, tokens := sitecache.CheckNetwork(in.Address, d.TrustedProxies, false, state.Rule), sitecache.CheckNetwork(in.Address, d.TrustedProxies, true, state.Rule)
 		return sendData(c, fiber.StatusOK, fiber.Map{"allowed_for_people": people.Allowed, "allowed_for_tokens": tokens.Allowed, "network": tokens.NetworkID})
 	})
 }
@@ -334,4 +337,16 @@ func networkAttemptKind(c fiber.Ctx) string {
 		return "token"
 	}
 	return "admin"
+}
+
+func networkProxyPrefixes(proxies []*net.IPNet) ([]netip.Prefix, error) {
+	trusted := make([]netip.Prefix, 0, len(proxies))
+	for _, proxy := range proxies {
+		prefix, err := netip.ParsePrefix(proxy.String())
+		if err != nil {
+			return nil, err
+		}
+		trusted = append(trusted, prefix)
+	}
+	return trusted, nil
 }

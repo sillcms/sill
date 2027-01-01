@@ -61,10 +61,10 @@ func TestStoreConfirmationDeadline(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.Confirm(t.Context(), on.Version, "198.51.100.1", uuid.Nil); !errors.Is(err, netaccess.ErrWouldLockOut) {
+	if _, err := s.Confirm(t.Context(), on.Version, "198.51.100.1", uuid.Nil, nil); !errors.Is(err, netaccess.ErrWouldLockOut) {
 		t.Fatalf("outside confirm = %v", err)
 	}
-	confirmed, err := s.Confirm(t.Context(), on.Version, "192.0.2.1", uuid.Nil)
+	confirmed, err := s.Confirm(t.Context(), on.Version, "192.0.2.1", uuid.Nil, nil)
 	if err != nil || confirmed.ConfirmBy != nil {
 		t.Fatalf("confirm = %+v, %v", confirmed, err)
 	}

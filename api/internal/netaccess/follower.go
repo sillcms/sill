@@ -3,6 +3,7 @@ package netaccess
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"sync/atomic"
 	"time"
 
@@ -10,10 +11,16 @@ import (
 )
 
 type Follower struct {
-	configured *Rule
-	store      *Store
-	now        func() time.Time
-	state      atomic.Pointer[State]
+	attempted atomic.Bool
+	after     func(time.Duration) <-chan time.Time
+	pollEvery time.Duration
+	// listenWithin limits connecting and LISTEN, so a database that stays silent
+	// doesn't stop the regular reads.
+	listenWithin time.Duration
+	configured   *Rule
+	store        *Store
+	now          func() time.Time
+	state        atomic.Pointer[State]
 	// reading lets one Refresh at a time read and store, so an older read never
 	// replaces a newer one.
 	reading chan struct{}
@@ -23,7 +30,7 @@ func NewFollower(store *Store, now func() time.Time) *Follower {
 	if now == nil {
 		now = time.Now
 	}
-	return &Follower{store: store, now: now, reading: make(chan struct{}, 1)}
+	return &Follower{after: time.After, pollEvery: 30 * time.Second, listenWithin: 5 * time.Second, store: store, now: now, reading: make(chan struct{}, 1)}
 }
 
 // NewConfiguredFollower follows a rule fixed in the server's configuration. It
@@ -57,6 +64,7 @@ func (f *Follower) Current() (Rule, bool) {
 }
 
 func (f *Follower) Refresh(ctx context.Context) error {
+	f.attempted.Store(true)
 	if f.configured != nil {
 		return nil
 	}
@@ -90,27 +98,45 @@ func (f *Follower) Run(ctx context.Context) error {
 		<-ctx.Done()
 		return ctx.Err()
 	}
+	warned := false
+	retry := time.Second
+	if f.attempted.Load() && f.state.Load() == nil {
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-f.after(retry):
+		}
+		retry *= 2
+	}
 	for {
-		if err := f.listen(ctx); ctx.Err() != nil {
+		if err := f.listen(ctx, &warned); ctx.Err() != nil {
 			return err
+		}
+		delay := f.pollEvery
+		if f.state.Load() == nil {
+			delay = retry
+			retry = min(2*retry, 30*time.Second)
 		}
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
-		case <-time.After(30 * time.Second):
+		case <-f.after(delay):
 		}
 	}
 }
 
-func (f *Follower) listen(ctx context.Context) error {
+func (f *Follower) listen(ctx context.Context, warned *bool) error {
 	readCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	err := f.Refresh(readCtx)
 	cancel()
 	if err != nil {
 		return err
 	}
-	conn, err := pgx.Connect(ctx, f.store.pool.Config().ConnString())
+	listenCtx, cancel := context.WithTimeout(ctx, f.listenWithin)
+	defer cancel()
+	conn, err := pgx.ConnectConfig(listenCtx, f.store.pool.Config().ConnConfig.Copy())
 	if err != nil {
+		f.warnListener(ctx, err, warned)
 		return err
 	}
 	defer func() {
@@ -118,9 +144,11 @@ func (f *Follower) listen(ctx context.Context) error {
 		defer cancel()
 		_ = conn.Close(closeCtx) // A failed listener connection is discarded, never returned to the pool.
 	}()
-	if _, err := conn.Exec(ctx, `LISTEN network_access`); err != nil {
+	if _, err := conn.Exec(listenCtx, `LISTEN network_access`); err != nil {
+		f.warnListener(ctx, err, warned)
 		return err
 	}
+	*warned = false
 	for {
 		readCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 		err := f.Refresh(readCtx)
@@ -132,15 +160,22 @@ func (f *Follower) listen(ctx context.Context) error {
 			select {
 			case <-ctx.Done():
 				return ctx.Err()
-			case <-time.After(30 * time.Second):
+			case <-f.after(f.pollEvery):
 			}
 			continue
 		}
-		wait, cancel := context.WithTimeout(ctx, 30*time.Second)
+		wait, cancel := context.WithTimeout(ctx, f.pollEvery)
 		_, err = conn.WaitForNotification(wait)
 		cancel()
 		if err != nil && !errors.Is(err, context.DeadlineExceeded) {
 			return err
 		}
+	}
+}
+
+func (f *Follower) warnListener(ctx context.Context, err error, warned *bool) {
+	if ctx.Err() == nil && !*warned {
+		slog.WarnContext(ctx, "network access listener unavailable", "event", "netaccess.listen_failed", "err", err)
+		*warned = true
 	}
 }
