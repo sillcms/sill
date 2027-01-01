@@ -1556,7 +1556,8 @@ func (d *frontDoor) handleOAuthAPI(c fiber.Ctx) error {
 			return c.SendStatus(fiber.StatusServiceUnavailable)
 		}
 		address := ClientIP(c, d.trustedProxies)
-		if rule.Mode == "on" && !netaccess.Check(address, strings.HasPrefix(c.Get(fiber.HeaderAuthorization), "Bearer "), rule).Allowed {
+		bearer := strings.HasPrefix(c.Get(fiber.HeaderAuthorization), "Bearer ") && !strings.EqualFold(strings.TrimRight(c.Path(), "/"), "/oauth/authorize")
+		if rule.Mode == "on" && !netaccess.Check(address, bearer, rule).Allowed {
 			if strings.EqualFold(strings.TrimRight(c.Path(), "/"), "/oauth/authorize") {
 				c.Set(fiber.HeaderContentType, "text/html; charset=utf-8")
 				return c.Status(fiber.StatusForbidden).SendString("<!doctype html><html lang=\"en\"><title>Network not allowed</title><h1>Network not allowed</h1><p>Connect to an allowed network to continue.</p></html>")

@@ -68,6 +68,53 @@ func TestNetworkAccessRefusesBeforeCredentials(t *testing.T) {
 	}
 }
 
+func TestTokenNetworkDoesNotAdmitBrowserCredentials(t *testing.T) {
+	var store *netaccess.Store
+	var follower *netaccess.Follower
+	app, pool := newApp(t, func(d *httpapi.Deps) {
+		store = netaccess.NewStore(d.Pool, nil)
+		follower = netaccess.NewFollower(store, nil)
+		if err := follower.Refresh(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		d.NetworkAccess = follower
+	})
+	personWithPassword(t, pool, "browser@example.test")
+	cookie := sessionCookie(t, login(t, app, "browser@example.test", sessionPassword))
+	_, err := store.Save(t.Context(), "on", []netaccess.NetworkInput{
+		{ID: "office", Name: "Office", Range: "192.0.2.0/24", Use: "all"},
+		{ID: "tokens", Name: "Tokens", Range: "0.0.0.0/32", Use: "tokens"},
+	}, uuid.Nil, uuid.Nil, "192.0.2.1", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := follower.Refresh(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	for _, tt := range []struct {
+		method, path, body string
+		want               int
+	}{
+		{"GET", "/api/v1/admin/me", "", 401},
+		{"GET", "/oauth/authorize", "", 403},
+		{"POST", "/api/v1/admin/session", `{"email":"browser@example.test","password":"correct horse battery"}`, 403},
+	} {
+		req := httptest.NewRequest(tt.method, tt.path, strings.NewReader(tt.body))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Authorization", "Bearer invalid")
+		req.Header.Set(auth.CSRFHeader, "1")
+		req.AddCookie(cookie)
+		resp, err := app.Test(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		if resp.StatusCode != tt.want {
+			t.Errorf("%s: status %d, want %d", tt.path, resp.StatusCode, tt.want)
+		}
+	}
+}
+
 func TestNetworkAccessEnvironment(t *testing.T) {
 	t.Setenv("DATABASE_URL", "postgres://localhost/test")
 	for _, tt := range []struct {

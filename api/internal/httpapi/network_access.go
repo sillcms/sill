@@ -162,6 +162,22 @@ func networkCovered(method, raw string) bool {
 	return p == "/api/v1/admin" || strings.HasPrefix(p, "/api/v1/admin/") || p == "/mcp" || p == "/oauth/authorize" || p == "/oauth/token"
 }
 
+func networkBearerEligible(c fiber.Ctx) bool {
+	if !strings.HasPrefix(c.Get(fiber.HeaderAuthorization), "Bearer ") {
+		return false
+	}
+	p := networkPath(c.Path())
+	if p == "/oauth/authorize" || p == "/api/v1/admin/email-change/confirm" {
+		return false
+	}
+	for _, prefix := range []string{"/api/v1/admin/session", "/api/v1/admin/password-reset", "/api/v1/admin/invite"} {
+		if p == prefix || strings.HasPrefix(p, prefix+"/") {
+			return p == "/api/v1/admin/session/expiry" && c.Method() == fiber.MethodGet
+		}
+	}
+	return true
+}
+
 func networkAccess(d Deps) fiber.Handler {
 	return func(c fiber.Ctx) error {
 		if d.NetworkAccess == nil || d.NetworkAccessOff || !networkCovered(c.Method(), c.Path()) {
@@ -173,7 +189,7 @@ func networkAccess(d Deps) fiber.Handler {
 			return fiber.NewError(fiber.StatusServiceUnavailable, "network access is not ready")
 		}
 		address := sitecache.ClientIP(c, d.TrustedProxies)
-		if rule.Mode != "on" || netaccess.Check(address, strings.HasPrefix(c.Get(fiber.HeaderAuthorization), "Bearer "), rule).Allowed {
+		if rule.Mode != "on" || netaccess.Check(address, networkBearerEligible(c), rule).Allowed {
 			return c.Next()
 		}
 		if networkPath(c.Path()) == "/oauth/authorize" {
