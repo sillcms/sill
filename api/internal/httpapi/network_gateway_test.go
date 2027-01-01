@@ -178,6 +178,44 @@ func TestNetworkAccessGatewayMiddleware(t *testing.T) {
 	}
 }
 
+func TestNetworkAccessGatewayUnavailable(t *testing.T) {
+	key, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Date(2027, 1, 1, 12, 0, 0, 0, time.UTC)
+	pass := signGatewayPass(t, key, now)
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusBadGateway)
+	}))
+	defer server.Close()
+	verifier := gateway.NewVerifier(func(gateway.Settings) string { return server.URL }, server.Client(), func() time.Time { return now })
+	defer verifier.Close()
+	var store *netaccess.Store
+	app, _ := newApp(t, func(d *httpapi.Deps) {
+		store = netaccess.NewStore(d.Pool, nil)
+		saveTestGatewayRule(t, store, "off", nil, "on")
+		follower := netaccess.NewFollower(store, nil)
+		if err := follower.Refresh(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		d.NetworkAccess = follower
+		d.NetworkGateway = verifier
+	})
+	req := httptest.NewRequest("GET", "/api/v1/admin/users", nil)
+	req.Header.Set("Authorization", "Bearer "+adminToken)
+	req.Header.Set("Cf-Access-Jwt-Assertion", pass)
+	resp, err := app.Test(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, _ := io.ReadAll(resp.Body)
+	_ = resp.Body.Close()
+	if resp.StatusCode != 503 || !strings.Contains(string(body), `"code":"gateway_unavailable"`) || resp.Header.Get("Cache-Control") != "no-store" {
+		t.Fatalf("unfetchable keys = %d %s %v, want gateway_unavailable", resp.StatusCode, body, resp.Header)
+	}
+}
+
 func TestNetworkAccessGatewayWatchAndEnvironmentOff(t *testing.T) {
 	verifier, key, now, _ := newGatewayPassVerifier(t)
 	pass := signGatewayPass(t, key, now)
