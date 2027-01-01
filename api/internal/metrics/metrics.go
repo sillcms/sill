@@ -27,12 +27,13 @@ type Instruments struct {
 }
 
 type instrumentSet struct {
-	meter   metric.Meter
-	mail    metric.Int64Counter
-	hook    metric.Int64Counter
-	publish metric.Int64Counter
-	http    metric.Float64Histogram
-	jobs    metric.Float64Histogram
+	meter     metric.Meter
+	mail      metric.Int64Counter
+	hook      metric.Int64Counter
+	publish   metric.Int64Counter
+	http      metric.Float64Histogram
+	jobs      metric.Float64Histogram
+	discarded metric.Int64Counter
 }
 
 func New(provider metric.MeterProvider) (*Instruments, error) {
@@ -99,7 +100,23 @@ func newInstrumentSet(provider metric.MeterProvider) (*instrumentSet, error) {
 	if err != nil {
 		return nil, fmt.Errorf("job duration: %w", err)
 	}
+	m.discarded, err = m.meter.Int64Counter("cms.jobs.discarded", metric.WithUnit("{job}"))
+	if err != nil {
+		return nil, fmt.Errorf("discarded job counter: %w", err)
+	}
+	// Without a value before it, the first failure is no increase, and an alert
+	// on the increase stays silent.
+	startAtZero(m.mail, "sent", "refused", "withheld", "failed")
+	startAtZero(m.publish, "succeeded", "failed")
+	startAtZero(m.hook, "succeeded", "failed")
+	m.discarded.Add(context.Background(), 0)
 	return m, nil
+}
+
+func startAtZero(counter metric.Int64Counter, results ...string) {
+	for _, result := range results {
+		counter.Add(context.Background(), 0, metric.WithAttributes(attribute.String("result", result)))
+	}
 }
 
 func (m *Instruments) current() *instrumentSet {

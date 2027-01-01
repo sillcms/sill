@@ -47,6 +47,9 @@ func checkDeployMetric(t *testing.T, reader *sdkmetric.ManualReader, name, resul
 				continue
 			}
 			for _, point := range m.Data.(metricdata.Sum[int64]).DataPoints {
+				if point.Value == 0 {
+					continue // every result starts at zero
+				}
 				labels := attribute.NewSet(attribute.String("result", result))
 				if !point.Attributes.Equals(&labels) {
 					t.Errorf("labels = %v, want %v", point.Attributes, labels)
