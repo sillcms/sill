@@ -106,7 +106,11 @@ func NewHandler(cfg Config) http.Handler {
 			http.NotFound(w, r)
 			return
 		}
-		if strings.HasPrefix(r.URL.Path, "/media/") && len(r.URL.Path) > len("/media/") {
+		if strings.HasPrefix(r.URL.Path, "/media/") {
+			if strings.Trim(strings.TrimPrefix(r.URL.Path, "/media/"), "/") == "" {
+				http.NotFound(w, r)
+				return
+			}
 			w.Header().Set("Content-Security-Policy", "default-src 'none'; sandbox")
 			if r.Method != http.MethodGet && r.Method != http.MethodHead {
 				http.NotFound(w, r)

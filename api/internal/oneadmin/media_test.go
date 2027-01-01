@@ -272,6 +272,7 @@ func TestAdminMediaKeepsThePortBoundary(t *testing.T) {
 	handler := oneadmin.NewHandler(oneadmin.Config{Root: root, SiteOrigin: gateway.URL})
 	for _, path := range []string{
 		"/media/pending/private.png", "/media/PENDING/private.png", "/media/missing.png",
+		"/media/", "/media//", "/media///",
 		"/media/../api/v1/admin/users", "/media/%2e%2e/api/v1/admin/users",
 		"/media/a%2fb.png", "/media/a%2Fb.png", "/media/./photo.png",
 		"/media/.%09./entries", "/media/.%0a./api/public/v1/entries", "/media/.%0D./_astro/app.js", "/media/..%09",
@@ -289,7 +290,7 @@ func TestAdminMediaKeepsThePortBoundary(t *testing.T) {
 	if got := calls.Load(); got != 3 {
 		t.Fatalf("front door calls = %d, want only the 3 unambiguous media reads", got)
 	}
-	for _, path := range []string{"/media", "/media/", "/media-other", "/entries/entry-1"} {
+	for _, path := range []string{"/media", "/media-other", "/entries/entry-1"} {
 		res := httptest.NewRecorder()
 		handler.ServeHTTP(res, httptest.NewRequest(http.MethodGet, path, nil))
 		if res.Code != http.StatusOK || res.Body.String() != "admin shell" {
