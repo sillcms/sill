@@ -154,7 +154,7 @@ Use the file or the variable, not both. The server reads either one only when it
 docker compose --profile app up -d --force-recreate api
 ```
 
-The API read then reports source `configuration`, saving through the API answers `409`, and checking an address and reading blocked attempts still work.
+The Security page then shows the rule and says that it comes from the server configuration. Nobody can change it there, and saving through the API answers `409`. Checking an address and the list of blocked attempts work as before.
 
 Terraform can produce the document without a Sill provider. This example needs no provider at all:
 
