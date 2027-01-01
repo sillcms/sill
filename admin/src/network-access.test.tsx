@@ -10,6 +10,7 @@ import { isAddress, type NetworkAccess, type NetworkAccessAttempt, networkAccess
 import { networkBlock } from './network-block';
 import { createQueryClient } from './query-client';
 import { routeTree } from './routeTree.gen';
+import { pageOwner } from './session-expiry';
 import { profileFor } from './test-capabilities';
 
 class SilentEventSource {
@@ -286,6 +287,30 @@ test('a save waits for the present address, so no second one can bring the forme
   await until(() => dialog()?.textContent?.includes('198.18.5.20') ?? false, 'the dialog');
   expect(open().textContent).not.toContain('203.0.113.7');
 });
+
+for (const [what, change] of [
+  ['another user signed in', () => pageOwner.open('another user')],
+  ['a sign-out', () => pageOwner.leave()],
+] as const) {
+  test(`the address read after a lock-out refusal reaches nobody after ${what}`, async () => {
+    const { state, reads } = fakeApi(withNetworks({ address: '203.0.113.7' }));
+    await mount();
+    state.current = { ...state.current, address: '198.18.5.20', network: '' };
+    state.refusal = { status: 422, body: { detail: 'your address must belong to an all network', code: 'would_lock_out' } };
+    let release = () => {};
+    reads.hold = new Promise((resolve) => {
+      release = resolve;
+    });
+    await choose('Only from allowed networks');
+    await press('Save');
+    await until(() => reads.held === 1, 'the read');
+    change();
+    release();
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 60)));
+    expect(dialog()).toBeNull();
+    expect(text()).not.toContain('198.18.5.20');
+  });
+}
 
 test('a failed refresh of the blocked list says so', async () => {
   const { reads } = fakeApi(withNetworks({ mode: 'on' }));

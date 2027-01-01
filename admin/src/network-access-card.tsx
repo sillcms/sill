@@ -4,7 +4,7 @@ import { ExternalLink } from 'lucide-react';
 import { type FormEvent, useEffect, useRef, useState } from 'react';
 import { Controller, useForm } from 'react-hook-form';
 import { z } from 'zod';
-import { ApiError, errorText } from './api';
+import { ApiError, errorText, whileOwnedBy } from './api';
 import { formatDateTime } from './format';
 import {
   ATTEMPTS_LIMIT,
@@ -28,7 +28,7 @@ import {
   shownRange,
 } from './network-access';
 import { isNetworkRefusal } from './network-block';
-import { countdown } from './session-expiry';
+import { countdown, pageOwner } from './session-expiry';
 import { showToast } from './toast';
 import { Badge } from './ui/Badge';
 import { Button } from './ui/Button';
@@ -79,13 +79,16 @@ export function NetworkAccessCard({ access }: { access: NetworkAccess }) {
   // refused one may be newer than the one on the page. Reading it is part of
   // the request, so the buttons wait for it too.
   const withPresentAddress = async (request: Promise<NetworkAccess>) => {
+    const owner = pageOwner.get();
     try {
       return await request;
     } catch (error) {
       if (refusalCode(error) !== 'would_lock_out') throw error;
-      const present = await readNetworkAccess().catch((failure: unknown) => {
-        throw shownElsewhere(failure) ? failure : new AddressUnread();
-      });
+      const present = await readNetworkAccess()
+        .catch((failure: unknown) => {
+          throw shownElsewhere(failure) ? failure : new AddressUnread();
+        })
+        .finally(() => whileOwnedBy(owner));
       await queryClient.cancelQueries({ queryKey: networkAccessKeys.rule() });
       queryClient.setQueryData(networkAccessKeys.rule(), present);
       throw error;
