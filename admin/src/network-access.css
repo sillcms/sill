@@ -1,0 +1,162 @@
+.net-you {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-6) var(--sp-12);
+  margin: 0;
+  padding: var(--sp-12);
+  border-radius: var(--r-md);
+  background: var(--fill);
+  font-size: var(--text-base);
+}
+
+.net-you > :first-child {
+  font-weight: 500;
+}
+
+.net-you > .ui-badge,
+.net-you > dd {
+  margin-inline: auto 0;
+}
+
+.net-range {
+  font-family: var(--font-mono);
+  font-size: var(--text-sm);
+  overflow-wrap: anywhere;
+}
+
+.net-notice {
+  margin: 0;
+  padding: var(--sp-12);
+  border: 1px solid var(--warn-bd);
+  border-radius: var(--r-md);
+  background: var(--warn-bg);
+  color: var(--warn);
+  font-size: var(--text-sm);
+}
+
+.net-trial {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-12) var(--sp-16);
+}
+
+.net-trial > :first-child {
+  flex: 1 1 260px;
+  min-width: 0;
+}
+
+.net-trial p,
+.net-proxy p {
+  margin: var(--sp-4) 0 0;
+}
+
+.net-time {
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+}
+
+.net-part,
+.net-form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-12);
+}
+
+.net-form {
+  gap: var(--sp-16);
+}
+
+.net-part h3 {
+  margin: 0;
+  font-size: var(--text-sm);
+  font-weight: 600;
+}
+
+.net-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-8);
+}
+
+.net-none {
+  margin: 0;
+  padding: var(--sp-16);
+  border: 1px dashed var(--line);
+  border-radius: var(--r-lg);
+  color: var(--mut);
+  font-size: var(--text-sm);
+  text-align: center;
+}
+
+.net-list {
+  margin: 0;
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: var(--r-lg);
+  list-style: none;
+  font-size: var(--text-base);
+}
+
+.net-list > li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-4) var(--sp-16);
+  padding: var(--sp-8) var(--sp-12);
+}
+
+.net-list > li + li {
+  border-top: 1px solid var(--line);
+}
+
+.net-name {
+  flex: 1 1 180px;
+  min-width: 0;
+}
+
+.net-what,
+.net-use {
+  flex: 1 1 200px;
+  min-width: 0;
+}
+
+.net-name > *,
+.net-use > *,
+.net-what > .pg-note {
+  display: block;
+}
+
+.net-name > strong {
+  font-weight: 500;
+}
+
+.net-use {
+  font-size: var(--text-sm);
+}
+
+.net-check {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: var(--sp-8);
+}
+
+.net-check > .ui-field {
+  flex: 1 1 180px;
+  min-width: 0;
+}
+
+/* Level with the input, also when an error stands under it. */
+.net-check > .ui-btn {
+  margin-top: calc(var(--text-sm) * 1.45 + var(--sp-6));
+}
+
+.net-brand {
+  display: block;
+  height: 24px;
+  margin-bottom: var(--sp-16);
+}

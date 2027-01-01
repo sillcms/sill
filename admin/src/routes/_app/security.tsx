@@ -11,6 +11,8 @@ import { SessionPolicyCard } from '../../session-policy-card';
 import { ApiError, sessionQuery } from '../../api';
 import { can } from '../../capabilities';
 import { applyServerErrors } from '../../form-errors';
+import { GUIDE_URL, networkAccessQuery } from '../../network-access';
+import { NetworkAccessCard } from '../../network-access-card';
 import {
   type PasswordPolicy,
   passwordPolicyQuery,
@@ -33,6 +35,7 @@ export const Route = createFileRoute('/_app/security')({
   loader: ({ context }) => {
     const me = context.queryClient.getQueryData(sessionQuery.queryKey);
     if (!me || !can(me, 'settings:manage')) return;
+    void context.queryClient.query(networkAccessQuery).catch(noop);
     void context.queryClient.query(rolesQuery).catch(noop);
     void context.queryClient.query(ssoPolicyQuery).catch(noop);
     void context.queryClient.query(passwordPolicyQuery).catch(noop);
@@ -41,8 +44,6 @@ export const Route = createFileRoute('/_app/security')({
   },
   component: SecurityPage,
 });
-
-const GUIDE_URL = 'https://sill-docs-4am.pages.dev/guides/secure-the-admin/';
 
 const PolicySchema = z.object({
   allowed_domains: z.string().refine((s) => parseDomains(s).length <= 100, 'List at most 100 domains.'),
@@ -65,6 +66,7 @@ function SecurityPage() {
   const { data: me } = useSuspenseQuery(sessionQuery);
   const allowed = can(me, 'settings:manage');
   const { data, isPending, isError, refetch } = useQuery({ ...ssoPolicyQuery, enabled: allowed });
+  const networkAccess = useQuery({ ...networkAccessQuery, enabled: allowed });
   const roles = useQuery({ ...rolesQuery, enabled: allowed });
   const passwordPolicy = useQuery({ ...passwordPolicyQuery, enabled: allowed });
   const sessionPolicy = useQuery({ ...sessionPolicyQuery, enabled: allowed });
@@ -85,9 +87,16 @@ function SecurityPage() {
     <AccountSecurityPage
       profile={me}
       title="Security"
-      sub="Who can sign in to the admin, and how."
+      sub="Who can sign in to the admin, from where, and how."
       actions={<a href={GUIDE_URL} target="_blank" rel="noreferrer">Guide: secure sign-in <ExternalLink size={13} aria-hidden /></a>}
     >
+      {networkAccess.isPending ? (
+        <Card title="Network access"><span className="pg-skel" aria-hidden /></Card>
+      ) : networkAccess.data ? (
+        <NetworkAccessCard access={networkAccess.data} />
+      ) : (
+        <Card title="Network access"><LoadError what="the allowed networks" onRetry={() => void networkAccess.refetch()} /></Card>
+      )}
       {isError && !data ? (
         <LoadError what="the single sign-on settings" onRetry={() => void refetch()} />
       ) : isPending ? (
