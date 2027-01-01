@@ -55,6 +55,56 @@ func TestCounterBoundsAndFlush(t *testing.T) {
 	}
 }
 
+func TestCounterCapsTheStoredRows(t *testing.T) {
+	pool := testdb.Open(t)
+	s := netaccess.NewStore(pool, nil)
+	if _, err := s.Save(t.Context(), "watch", nil, uuid.Nil, uuid.Nil, "192.0.2.1", nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(t.Context(), `INSERT INTO network_access_attempts (address, kind, subject, day, count, blocked_count, last_at)
+		SELECT '192.' || i / 256 || '.' || i % 256 || '.1', 'admin', '', current_date, 1, 1, now()
+		FROM generate_series(1, 9999) i`); err != nil {
+		t.Fatal(err)
+	}
+	c := netaccess.NewCounter(pool)
+	at := time.Now().UTC()
+	c.Record(netaccess.Attempt{Address: "203.0.113.7", Kind: "admin", At: at, Blocked: true})
+	if err := c.Flush(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	var rows int
+	if err := pool.QueryRow(t.Context(), `SELECT count(*) FROM network_access_attempts`).Scan(&rows); err != nil {
+		t.Fatal(err)
+	}
+	if rows != 10000 {
+		t.Fatalf("rows = %d, want the 10,000-row cap", rows)
+	}
+	var other int
+	if err := pool.QueryRow(t.Context(), `SELECT count FROM network_access_attempts WHERE address = 'other'`).Scan(&other); err != nil {
+		t.Fatal(err)
+	}
+	if other != 1 {
+		t.Fatalf("other count = %d, want the new attempt", other)
+	}
+	var leaked bool
+	if err := pool.QueryRow(t.Context(), `SELECT EXISTS(SELECT 1 FROM network_access_attempts WHERE address = '203.0.113.7')`).Scan(&leaked); err != nil {
+		t.Fatal(err)
+	}
+	if leaked {
+		t.Fatal("the 10,001st address became its own row")
+	}
+	c.Record(netaccess.Attempt{Address: "203.0.113.8", Kind: "admin", At: at, Blocked: true})
+	if err := c.Flush(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if err := pool.QueryRow(t.Context(), `SELECT count(*), (SELECT count FROM network_access_attempts WHERE address = 'other') FROM network_access_attempts`).Scan(&rows, &other); err != nil {
+		t.Fatal(err)
+	}
+	if rows != 10000 || other != 2 {
+		t.Fatalf("rows %d other %d, want 10,000 rows and two overflow attempts", rows, other)
+	}
+}
+
 func TestCounterRunFlushesAtShutdown(t *testing.T) {
 	pool := testdb.Open(t)
 	s := netaccess.NewStore(pool, nil)
