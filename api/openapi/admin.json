@@ -18934,7 +18934,7 @@
       "get": {
         "operationId": "getNetworkAccess",
         "summary": "Read the allowed-network rule",
-        "description": "Reads the rule that applies, the caller's address as the server sees it, and the network it belongs to. A rule from ADMIN_NETWORK_ACCESS or ADMIN_NETWORK_ACCESS_FILE has source configuration, and its networks have last_used_at null. When ADMIN_NETWORK_ACCESS=off the stored rule is returned with source environment and applied false. A scoped token is refused. Needs settings:manage.",
+        "description": "Reads the network and sign-in gateway rule that applies, the caller's address as the server sees it, and the network it belongs to. A rule from ADMIN_NETWORK_ACCESS or ADMIN_NETWORK_ACCESS_FILE has source configuration, and its networks have last_used_at null. When ADMIN_NETWORK_ACCESS=off the stored rule is returned with source environment and applied false. A scoped token is refused. Needs settings:manage.",
         "tags": ["security"],
         "responses": {
           "200": {
@@ -18958,7 +18958,7 @@
       "put": {
         "operationId": "putNetworkAccess",
         "summary": "Replace the allowed-network rule",
-        "description": "Replaces mode and networks. version is required once a rule row exists and must be the shown version: a missing or old one is 409. When the rule comes from ADMIN_NETWORK_ACCESS or ADMIN_NETWORK_ACCESS_FILE, the answer is 409 with network_access_configured; change that configuration and restart the server. Turning on, or changing the rule while it is on, starts a ten-minute confirmation wait; POST confirm ends it, otherwise the former rule returns. off and watch need no confirmation. Turning on is 422 with would_lock_out when the caller's own address is in no all network. on and watch are 422 with proxy_not_trusted when forwarding headers come from a peer outside TRUSTED_PROXIES. A network overlapping a trusted proxy is refused. API tokens are refused, and the browser session needs a fresh second-step proof. Needs settings:manage.",
+        "description": "Replaces mode and networks, and optionally the sign-in gateway. An absent gateway keeps the stored one. version is required once a rule row exists and must be the shown version: a missing or old one is 409. When the rule comes from ADMIN_NETWORK_ACCESS or ADMIN_NETWORK_ACCESS_FILE, the answer is 409 with network_access_configured; change that configuration and restart the server. Turning on, or changing the rule while it is on, starts a ten-minute confirmation wait; POST confirm ends it, otherwise the former rule returns. off and watch need no confirmation. Turning on is 422 with would_lock_out when the caller's own address is in no all network. on and watch are 422 with proxy_not_trusted when forwarding headers come from a peer outside TRUSTED_PROXIES. A network overlapping a trusted proxy is refused. When the new gateway mode is on, the same request needs a valid pass for those new settings or the answer is 422 with gateway_pass_missing and reason. API tokens are refused, and the browser session needs a fresh second-step proof. Needs settings:manage.",
         "tags": ["security"],
         "requestBody": {
           "required": true,
@@ -18991,7 +18991,7 @@
       "post": {
         "operationId": "confirmNetworkAccess",
         "summary": "Confirm a changed allowed-network rule",
-        "description": "Ends the ten-minute confirmation wait for the shown version. When the rule comes from ADMIN_NETWORK_ACCESS or ADMIN_NETWORK_ACCESS_FILE, the answer is 409 with network_access_configured; change that configuration and restart the server. The confirming request must itself pass the new rule through an all network, or the answer is 422 with would_lock_out. API tokens are refused, and the browser session needs a fresh second-step proof. Needs settings:manage.",
+        "description": "Ends the ten-minute confirmation wait for the shown version. When the rule comes from ADMIN_NETWORK_ACCESS or ADMIN_NETWORK_ACCESS_FILE, the answer is 409 with network_access_configured; change that configuration and restart the server. The confirming request must itself pass the new rule through an all network when network mode is on, or the answer is 422 with would_lock_out. When the new gateway mode is on, it also needs a valid pass for those new settings or the answer is 422 with gateway_pass_missing and reason. API tokens are refused, and the browser session needs a fresh second-step proof. Needs settings:manage.",
         "tags": ["security"],
         "requestBody": {
           "required": true,
@@ -19051,11 +19051,43 @@
         }
       }
     },
+    "/api/v1/admin/security/network-access/gateway/check": {
+      "post": {
+        "operationId": "checkNetworkAccessGateway",
+        "summary": "Check the caller's pass for sign-in gateway settings",
+        "description": "Checks the signed pass on this request against the supplied provider, team domain and audience, without saving them. subject is the email or common_name only when the pass is valid; otherwise it is empty and reason is one of missing, malformed, wrong_audience, wrong_issuer, expired, not_yet_valid, bad_signature or keys_unavailable. At most 10 checks in 10 minutes for each person. A scoped token is refused. Needs settings:manage.",
+        "tags": ["security"],
+        "requestBody": {
+          "required": true,
+          "content": {"application/json": {"schema": {"$ref": "#/components/schemas/NetworkAccessGatewayCheckInput"}}}
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": ["data"],
+                  "properties": {"data": {"$ref": "#/components/schemas/NetworkAccessGatewayCheck"}}
+                }
+              }
+            }
+          },
+          "400": {"$ref": "#/components/responses/BadRequest"},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "429": {"$ref": "#/components/responses/TooManyRequests"},
+          "503": {"description": "Network access is not ready"},
+          "500": {"$ref": "#/components/responses/InternalError"}
+        }
+      }
+    },
     "/api/v1/admin/security/network-access/blocked": {
       "get": {
         "operationId": "listNetworkAccessAttempts",
         "summary": "List counted network access attempts",
-        "description": "Lists the aggregated attempts from outside the rule, newest first. An IPv6 address is counted under its /64. In watch mode blocked_count stays zero because nothing was refused. Rows expire after seven days. A scoped token is refused. Needs settings:manage.",
+        "description": "Lists the aggregated attempts from outside the network rule or without a valid gateway pass, newest first; reason says which. An IPv6 address is counted under its /64. In watch mode blocked_count stays zero because nothing was refused. Rows expire after seven days. A scoped token is refused. Needs settings:manage.",
         "tags": ["security"],
         "parameters": [
           {"name": "limit", "in": "query", "schema": {"type": "integer", "minimum": 1, "maximum": 100, "default": 50}},
@@ -27646,6 +27678,9 @@
             "type": "string",
             "enum": [
               "validation",
+              "gateway_required",
+              "gateway_unavailable",
+              "gateway_pass_missing",
               "not_found",
               "forbidden",
               "conflict",
@@ -27722,6 +27757,11 @@
               "timeout"
             ],
             "description": "The fixed monitoring-service failure code when a connection check is refused; never the service's answer"
+          },
+          "reason": {
+            "type": "string",
+            "enum": ["missing", "malformed", "wrong_audience", "wrong_issuer", "expired", "not_yet_valid", "bad_signature", "keys_unavailable"],
+            "description": "The fixed gateway pass refusal reason; set when code is gateway_pass_missing"
           }
         },
         "required": [
@@ -30077,12 +30117,23 @@
           "use": {"type": "string", "enum": ["all", "tokens"]}
         }
       },
+      "NetworkAccessGateway": {
+        "type": "object",
+        "required": ["mode"],
+        "properties": {
+          "mode": {"type": "string", "enum": ["off", "watch", "on"], "description": "off asks for no pass, watch counts invalid or missing passes but lets requests through, on refuses them"},
+          "provider": {"type": "string", "enum": ["cloudflare_access", "google_iap"]},
+          "team_domain": {"type": "string", "description": "Cloudflare Access team host name such as team.cloudflareaccess.com; only for cloudflare_access"},
+          "audience": {"type": "string", "description": "The 64-character Cloudflare Access application audience tag, or the Google IAP audience beginning /projects/<number>/"}
+        }
+      },
       "NetworkAccess": {
         "type": "object",
-        "required": ["mode", "networks", "version", "confirm_by", "address", "network", "source", "applied"],
+        "required": ["mode", "networks", "gateway", "version", "confirm_by", "address", "network", "source", "applied"],
         "properties": {
           "mode": {"type": "string", "enum": ["off", "watch", "on"]},
           "networks": {"type": "array", "maxItems": 100, "items": {"$ref": "#/components/schemas/NetworkAccessNetwork"}},
+          "gateway": {"$ref": "#/components/schemas/NetworkAccessGateway"},
           "version": {"type": "string", "format": "uuid", "description": "Opaque version required by PUT and confirm once a row exists"},
           "confirm_by": {"type": ["string", "null"], "format": "date-time", "description": "End of the ten-minute confirmation wait; after it the former rule returns unless confirm succeeded"},
           "address": {"type": "string", "description": "The caller's address as the server sees it"},
@@ -30098,6 +30149,7 @@
         "properties": {
           "mode": {"type": "string", "enum": ["off", "watch", "on"]},
           "networks": {"type": "array", "maxItems": 100, "items": {"$ref": "#/components/schemas/NetworkAccessNetworkInput"}},
+          "gateway": {"$ref": "#/components/schemas/NetworkAccessGateway"},
           "version": {"type": "string", "format": "uuid", "description": "The shown version; required once a rule row exists"}
         }
       },
@@ -30105,6 +30157,24 @@
         "type": "object",
         "required": ["version"],
         "properties": {"version": {"type": "string", "format": "uuid"}}
+      },
+      "NetworkAccessGatewayCheckInput": {
+        "type": "object",
+        "required": ["provider", "audience"],
+        "properties": {
+          "provider": {"type": "string", "enum": ["cloudflare_access", "google_iap"]},
+          "team_domain": {"type": "string", "description": "Required for cloudflare_access; forbidden for google_iap"},
+          "audience": {"type": "string"}
+        }
+      },
+      "NetworkAccessGatewayCheck": {
+        "type": "object",
+        "required": ["passed", "reason", "subject"],
+        "properties": {
+          "passed": {"type": "boolean"},
+          "reason": {"type": "string", "enum": ["", "missing", "malformed", "wrong_audience", "wrong_issuer", "expired", "not_yet_valid", "bad_signature", "keys_unavailable"]},
+          "subject": {"type": "string", "description": "The email or common_name from the valid pass; empty otherwise"}
+        }
       },
       "NetworkAccessCheckInput": {
         "type": "object",
@@ -30122,12 +30192,13 @@
       },
       "NetworkAccessAttempt": {
         "type": "object",
-        "required": ["address", "kind", "subject", "day", "count", "blocked_count", "last_at"],
+        "required": ["address", "kind", "subject", "day", "reason", "count", "blocked_count", "last_at"],
         "properties": {
           "address": {"type": "string"},
           "kind": {"type": "string", "enum": ["sign_in", "admin", "token", "mcp", "oauth", "other"]},
           "subject": {"type": "string", "description": "The valid session or token name when known; empty otherwise"},
           "day": {"type": "string", "format": "date"},
+          "reason": {"type": "string", "enum": ["network", "gateway"]},
           "count": {"type": "integer", "format": "int64"},
           "blocked_count": {"type": "integer", "format": "int64", "description": "How many of count were refused; zero in watch mode"},
           "last_at": {"type": "string", "format": "date-time"}
