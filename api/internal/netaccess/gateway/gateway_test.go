@@ -516,3 +516,33 @@ func TestVerifierRefreshesHourlyWithoutMakingAKnownKeyWait(t *testing.T) {
 		t.Fatalf("pass with the key read hourly = %+v", result)
 	}
 }
+
+func TestVerifierKeepsItsKeysWhenTheProviderAnswersWithoutOne(t *testing.T) {
+	now := time.Date(2027, 1, 1, 12, 0, 0, 0, time.UTC)
+	clock := newMutableClock(now)
+	keys := newPassKeys(t)
+	ecOnly, err := json.Marshal(jose.JSONWebKeySet{Keys: []jose.JSONWebKey{{Key: &keys.ecdsa.PublicKey, KeyID: "other", Algorithm: string(jose.ES256), Use: "sig"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	verifier := gateway.NewVerifier(func(gateway.Settings) string { return keys.server.URL }, keys.server.Client(), clock.now)
+	defer verifier.Close()
+	known := signPass(t, keys.rsa, "current", jose.RS256, cloudflareClaims(now))
+	if result := verifier.Check(t.Context(), cloudflareTestSettings(), []string{known}); !result.Passed {
+		t.Fatalf("first pass = %+v", result)
+	}
+	for i, answer := range [][]byte{[]byte(`{}`), []byte(`{"keys":[]}`), ecOnly} {
+		keys.keyset.Store(answer)
+		clock.add(31 * time.Second)
+		unknown := signPass(t, keys.rsa, "unknown", jose.RS256, cloudflareClaims(now))
+		if result := verifier.Check(t.Context(), cloudflareTestSettings(), []string{unknown}); result.Passed {
+			t.Fatalf("unknown key id passed after %s", answer)
+		}
+		if got := keys.fetches.Load(); got != int64(i+2) {
+			t.Fatalf("fetches = %d, want %d", got, i+2)
+		}
+		if result := verifier.Check(t.Context(), cloudflareTestSettings(), []string{known}); !result.Passed {
+			t.Fatalf("known key after the answer %s = %+v, want it kept", answer, result)
+		}
+	}
+}

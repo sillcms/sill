@@ -207,6 +207,7 @@ func providerKeys(in jose.JSONWebKeySet, provider string) jose.JSONWebKeySet {
 }
 
 type keyCache struct {
+	provider    string
 	mu          sync.Mutex
 	keys        jose.JSONWebKeySet
 	successAt   time.Time
@@ -221,11 +222,11 @@ type keyFetch struct {
 	err  error
 }
 
-func (v *Verifier) cacheFor(url string) *keyCache {
+func (v *Verifier) cacheFor(url, provider string) *keyCache {
 	v.mu.Lock()
 	cache := v.caches[url]
 	if cache == nil {
-		cache = &keyCache{}
+		cache = &keyCache{provider: provider}
 		v.caches[url] = cache
 	}
 	v.mu.Unlock()
@@ -247,7 +248,7 @@ func (v *Verifier) keys(ctx context.Context, settings Settings, kid string) (jos
 	if !strings.HasPrefix(url, "https://") {
 		return jose.JSONWebKeySet{}, false
 	}
-	cache := v.cacheFor(url)
+	cache := v.cacheFor(url, settings.Provider)
 	keys, successAt := cache.snapshot()
 	now := v.now()
 	usable := usableKeys(keys, successAt, now)
@@ -311,6 +312,10 @@ func (v *Verifier) runFetch(ctx context.Context, cache *keyCache, url string, fe
 	fetchCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), fetchTimeout)
 	keys, err := v.fetchKeys(fetchCtx, url)
 	cancel()
+	// An answer without a key the provider signs with would lock everyone out.
+	if err == nil && len(providerKeys(keys, cache.provider).Keys) == 0 {
+		err = errors.New("key address answered no usable key")
+	}
 	logFailure := false
 	cache.mu.Lock()
 	if err == nil {
