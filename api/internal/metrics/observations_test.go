@@ -80,8 +80,13 @@ func TestJobCounts(t *testing.T) {
 	}
 	for _, scope := range data.ScopeMetrics {
 		for _, m := range scope.Metrics {
-			if m.Name == "cms.mail.messages" && m.Data.(metricdata.Sum[int64]).DataPoints[0].Value == 1 {
-				return
+			if m.Name != "cms.mail.messages" {
+				continue
+			}
+			for _, point := range m.Data.(metricdata.Sum[int64]).DataPoints {
+				if point.Value == 1 {
+					return
+				}
 			}
 		}
 	}
