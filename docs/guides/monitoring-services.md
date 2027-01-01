@@ -87,6 +87,8 @@ Connect directly when the service offers an OTLP address over HTTPS, takes its k
 
 ## Run a collector
 
+If you connect one of these collectors through the admin, the form requires a header name and a key even though the collector asks for neither. Enter, for example, `X-Collector` as the header name and any word as the key.
+
 The examples need the **contrib** version of the collector, and use the setting names of version 0.167.0. Put one of the files below next to `docker-compose.yml` as `otel-collector.yaml`.
 
 Datadog, for logs and metrics:
