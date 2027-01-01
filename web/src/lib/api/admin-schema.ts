@@ -5107,12 +5107,12 @@ export interface paths {
         };
         /**
          * Read the allowed-network rule
-         * @description Reads the rule that applies, the caller's address as the server sees it, and the network it belongs to. A rule from ADMIN_NETWORK_ACCESS or ADMIN_NETWORK_ACCESS_FILE has source configuration, and its networks have last_used_at null. When ADMIN_NETWORK_ACCESS=off the stored rule is returned with source environment and applied false. A scoped token is refused. Needs settings:manage.
+         * @description Reads the network and sign-in gateway rule that applies, the caller's address as the server sees it, and the network it belongs to. A rule from ADMIN_NETWORK_ACCESS or ADMIN_NETWORK_ACCESS_FILE has source configuration, and its networks have last_used_at null. When ADMIN_NETWORK_ACCESS=off the stored rule is returned with source environment and applied false. A scoped token is refused. Needs settings:manage.
          */
         get: operations["getNetworkAccess"];
         /**
          * Replace the allowed-network rule
-         * @description Replaces mode and networks. version is required once a rule row exists and must be the shown version: a missing or old one is 409. When the rule comes from ADMIN_NETWORK_ACCESS or ADMIN_NETWORK_ACCESS_FILE, the answer is 409 with network_access_configured; change that configuration and restart the server. Turning on, or changing the rule while it is on, starts a ten-minute confirmation wait; POST confirm ends it, otherwise the former rule returns. off and watch need no confirmation. Turning on is 422 with would_lock_out when the caller's own address is in no all network. on and watch are 422 with proxy_not_trusted when forwarding headers come from a peer outside TRUSTED_PROXIES. A network overlapping a trusted proxy is refused. API tokens are refused, and the browser session needs a fresh second-step proof. Needs settings:manage.
+         * @description Replaces mode and networks, and optionally the sign-in gateway. An absent gateway keeps the stored one. version is required once a rule row exists and must be the shown version: a missing or old one is 409. When the rule comes from ADMIN_NETWORK_ACCESS or ADMIN_NETWORK_ACCESS_FILE, the answer is 409 with network_access_configured; change that configuration and restart the server. Turning on, or changing the rule while it is on, starts a ten-minute confirmation wait; POST confirm ends it, otherwise the former rule returns. off and watch need no confirmation. Turning on is 422 with would_lock_out when the caller's own address is in no all network. on and watch are 422 with proxy_not_trusted when forwarding headers come from a peer outside TRUSTED_PROXIES. A network overlapping a trusted proxy is refused. When the new gateway mode is on, the same request needs a valid pass for those new settings or the answer is 422 with gateway_pass_missing and reason. API tokens are refused, and the browser session needs a fresh second-step proof. Needs settings:manage.
          */
         put: operations["putNetworkAccess"];
         post?: never;
@@ -5133,7 +5133,7 @@ export interface paths {
         put?: never;
         /**
          * Confirm a changed allowed-network rule
-         * @description Ends the ten-minute confirmation wait for the shown version. When the rule comes from ADMIN_NETWORK_ACCESS or ADMIN_NETWORK_ACCESS_FILE, the answer is 409 with network_access_configured; change that configuration and restart the server. The confirming request must itself pass the new rule through an all network, or the answer is 422 with would_lock_out. API tokens are refused, and the browser session needs a fresh second-step proof. Needs settings:manage.
+         * @description Ends the ten-minute confirmation wait for the shown version. When the rule comes from ADMIN_NETWORK_ACCESS or ADMIN_NETWORK_ACCESS_FILE, the answer is 409 with network_access_configured; change that configuration and restart the server. The confirming request must itself pass the new rule through an all network when network mode is on, or the answer is 422 with would_lock_out. When the new gateway mode is on, it also needs a valid pass for those new settings or the answer is 422 with gateway_pass_missing and reason. API tokens are refused, and the browser session needs a fresh second-step proof. Needs settings:manage.
          */
         post: operations["confirmNetworkAccess"];
         delete?: never;
@@ -5162,6 +5162,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/admin/security/network-access/gateway/check": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Check the caller's pass for sign-in gateway settings
+         * @description Checks the signed pass on this request against the supplied provider, team domain and audience, without saving them. subject is the email or common_name only when the pass is valid; otherwise it is empty and reason is one of missing, malformed, wrong_audience, wrong_issuer, expired, not_yet_valid, bad_signature or keys_unavailable. At most 10 checks in 10 minutes for each person. A scoped token is refused. Needs settings:manage.
+         */
+        post: operations["checkNetworkAccessGateway"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/admin/security/network-access/blocked": {
         parameters: {
             query?: never;
@@ -5171,7 +5191,7 @@ export interface paths {
         };
         /**
          * List counted network access attempts
-         * @description Lists the aggregated attempts from outside the rule, newest first. An IPv6 address is counted under its /64. In watch mode blocked_count stays zero because nothing was refused. Rows expire after seven days. A scoped token is refused. Needs settings:manage.
+         * @description Lists the aggregated attempts from outside the network rule or without a valid gateway pass, newest first; reason says which. An IPv6 address is counted under its /64. In watch mode blocked_count stays zero because nothing was refused. Rows expire after seven days. A scoped token is refused. Needs settings:manage.
          */
         get: operations["listNetworkAccessAttempts"];
         put?: never;
@@ -8105,7 +8125,7 @@ export interface components {
             /** @description Request path */
             instance: string;
             /** @enum {string} */
-            code: "validation" | "not_found" | "forbidden" | "conflict" | "unauthorized" | "too_large" | "rate_limited" | "bad_request" | "internal" | "stale_version" | "user_changed" | "precondition_required" | "gone" | "approval_required" | "busy";
+            code: "validation" | "gateway_required" | "gateway_unavailable" | "gateway_pass_missing" | "not_found" | "forbidden" | "conflict" | "unauthorized" | "too_large" | "rate_limited" | "bad_request" | "internal" | "stale_version" | "user_changed" | "precondition_required" | "gone" | "approval_required" | "busy";
             /** @description Same value as the X-Request-Id response header */
             request_id: string;
             errors?: {
@@ -8130,6 +8150,11 @@ export interface components {
              * @enum {string}
              */
             failure?: "key_refused" | "not_found" | "rejected" | "rate_limited" | "service_error" | "unreachable" | "certificate" | "timeout";
+            /**
+             * @description The fixed gateway pass refusal reason; set when code is gateway_pass_missing
+             * @enum {string}
+             */
+            reason?: "missing" | "malformed" | "wrong_audience" | "wrong_issuer" | "expired" | "not_yet_valid" | "bad_signature" | "keys_unavailable";
         };
         /** @description Publishing host status. environment and connection are null when absent; neither carries a token. */
         PublishingHostStatus: {
@@ -9013,10 +9038,24 @@ export interface components {
             /** @enum {string} */
             use: "all" | "tokens";
         };
+        NetworkAccessGateway: {
+            /**
+             * @description off asks for no pass, watch counts invalid or missing passes but lets requests through, on refuses them
+             * @enum {string}
+             */
+            mode: "off" | "watch" | "on";
+            /** @enum {string} */
+            provider?: "cloudflare_access" | "google_iap";
+            /** @description Cloudflare Access team host name such as team.cloudflareaccess.com; only for cloudflare_access */
+            team_domain?: string;
+            /** @description The 64-character Cloudflare Access application audience tag, or the Google IAP audience beginning /projects/<number>/ */
+            audience?: string;
+        };
         NetworkAccess: {
             /** @enum {string} */
             mode: "off" | "watch" | "on";
             networks: components["schemas"]["NetworkAccessNetwork"][];
+            gateway: components["schemas"]["NetworkAccessGateway"];
             /**
              * Format: uuid
              * @description Opaque version required by PUT and confirm once a row exists
@@ -9044,6 +9083,7 @@ export interface components {
             /** @enum {string} */
             mode: "off" | "watch" | "on";
             networks: components["schemas"]["NetworkAccessNetworkInput"][];
+            gateway?: components["schemas"]["NetworkAccessGateway"];
             /**
              * Format: uuid
              * @description The shown version; required once a rule row exists
@@ -9053,6 +9093,20 @@ export interface components {
         NetworkAccessConfirmInput: {
             /** Format: uuid */
             version: string;
+        };
+        NetworkAccessGatewayCheckInput: {
+            /** @enum {string} */
+            provider: "cloudflare_access" | "google_iap";
+            /** @description Required for cloudflare_access; forbidden for google_iap */
+            team_domain?: string;
+            audience: string;
+        };
+        NetworkAccessGatewayCheck: {
+            passed: boolean;
+            /** @enum {string} */
+            reason: "" | "missing" | "malformed" | "wrong_audience" | "wrong_issuer" | "expired" | "not_yet_valid" | "bad_signature" | "keys_unavailable";
+            /** @description The email or common_name from the valid pass; empty otherwise */
+            subject: string;
         };
         NetworkAccessCheckInput: {
             /** @description One literal IPv4 or IPv6 address */
@@ -9072,6 +9126,8 @@ export interface components {
             subject: string;
             /** Format: date */
             day: string;
+            /** @enum {string} */
+            reason: "network" | "gateway";
             /** Format: int64 */
             count: number;
             /**
@@ -20530,6 +20586,44 @@ export interface operations {
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
+            500: components["responses"]["InternalError"];
+            /** @description Network access is not ready */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    checkNetworkAccessGateway: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NetworkAccessGatewayCheckInput"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["NetworkAccessGatewayCheck"];
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            429: components["responses"]["TooManyRequests"];
             500: components["responses"]["InternalError"];
             /** @description Network access is not ready */
             503: {
