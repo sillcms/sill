@@ -1,0 +1,149 @@
+package netaccess
+
+import (
+	"context"
+	"errors"
+	"net/netip"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"gocms/api/internal/db"
+)
+
+var ErrChanged = db.Conflict("network access changed since it was read")
+var ErrWouldLockOut = errors.New("would_lock_out")
+
+type State struct {
+	Rule
+	Version   uuid.UUID  `json:"version"`
+	ConfirmBy *time.Time `json:"confirm_by"`
+	Former    *Rule      `json:"-"`
+}
+
+func (s State) Effective(now time.Time) Rule {
+	if s.ConfirmBy != nil && !now.Before(*s.ConfirmBy) && s.Former != nil {
+		return *s.Former
+	}
+	return s.Rule
+}
+
+type Store struct {
+	pool *pgxpool.Pool
+	now  func() time.Time
+}
+
+func NewStore(pool *pgxpool.Pool, now func() time.Time) *Store {
+	if now == nil {
+		now = time.Now
+	}
+	return &Store{pool: pool, now: now}
+}
+
+const stateColumns = `mode, networks, version, confirm_by, former`
+
+func scanState(row pgx.Row) (State, error) {
+	var s State
+	err := row.Scan(&s.Mode, &s.Networks, &s.Version, &s.ConfirmBy, &s.Former)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return State{Rule: Rule{Mode: "off", Networks: []Network{}}}, nil
+	}
+	return s, err
+}
+
+func (s *Store) Read(ctx context.Context) (State, error) {
+	return scanState(s.pool.QueryRow(ctx, `SELECT `+stateColumns+` FROM network_access WHERE id`))
+}
+
+func (s *Store) Save(ctx context.Context, mode string, inputs []NetworkInput, version, actor uuid.UUID, address string, trusted []netip.Prefix) (State, error) {
+	rule, err := Validate(mode, inputs, trusted)
+	if err != nil {
+		return State{}, err
+	}
+	if mode == "on" && !Check(address, false, rule).Allowed {
+		return State{}, ErrWouldLockOut
+	}
+	return db.InTx(ctx, s.pool, func(tx pgx.Tx) (State, error) {
+		current, err := lockState(ctx, tx, version)
+		if err != nil {
+			return State{}, err
+		}
+		now := s.now()
+		next := State{Rule: rule}
+		if mode == "on" {
+			former := current.Effective(now)
+			if current.ConfirmBy != nil && now.Before(*current.ConfirmBy) && current.Former != nil {
+				former = *current.Former
+			}
+			deadline := now.Add(10 * time.Minute)
+			next.ConfirmBy, next.Former = &deadline, &former
+		}
+		return writeState(ctx, tx, next, actor, now)
+	})
+}
+
+func lockState(ctx context.Context, tx pgx.Tx, version uuid.UUID) (State, error) {
+	if _, err := tx.Exec(ctx, `LOCK TABLE network_access IN EXCLUSIVE MODE`); err != nil {
+		return State{}, err
+	}
+	current, err := scanState(tx.QueryRow(ctx, `SELECT `+stateColumns+` FROM network_access WHERE id`))
+	if err != nil {
+		return State{}, err
+	}
+	if current.Version != version {
+		return State{}, ErrChanged
+	}
+	return current, nil
+}
+
+func writeState(ctx context.Context, tx pgx.Tx, state State, actor uuid.UUID, now time.Time) (State, error) {
+	var updatedBy *uuid.UUID
+	if actor != uuid.Nil {
+		updatedBy = &actor
+	}
+	saved, err := scanState(tx.QueryRow(ctx, `INSERT INTO network_access (id, mode, networks, confirm_by, former, updated_by, updated_at)
+		VALUES (true, $1, $2, $3, $4, $5, $6)
+		ON CONFLICT (id) DO UPDATE SET mode = EXCLUDED.mode, networks = EXCLUDED.networks,
+		confirm_by = EXCLUDED.confirm_by, former = EXCLUDED.former, updated_by = EXCLUDED.updated_by,
+		updated_at = EXCLUDED.updated_at, version = gen_random_uuid() RETURNING `+stateColumns,
+		state.Mode, state.Networks, state.ConfirmBy, state.Former, updatedBy, now))
+	if err != nil {
+		return State{}, err
+	}
+	if _, err := tx.Exec(ctx, `SELECT pg_notify('network_access', '')`); err != nil {
+		return State{}, err
+	}
+	return saved, nil
+}
+
+func (s *Store) Confirm(ctx context.Context, version uuid.UUID, address string, actor uuid.UUID) (State, error) {
+	return db.InTx(ctx, s.pool, func(tx pgx.Tx) (State, error) {
+		current, err := lockState(ctx, tx, version)
+		if err != nil {
+			return State{}, err
+		}
+		if current.ConfirmBy == nil || !s.now().Before(*current.ConfirmBy) {
+			return State{}, ErrChanged
+		}
+		if !Check(address, false, current.Rule).Allowed {
+			return State{}, ErrWouldLockOut
+		}
+		current.ConfirmBy, current.Former = nil, nil
+		return writeState(ctx, tx, current, actor, s.now())
+	})
+}
+
+func (s *Store) Revert(ctx context.Context, version uuid.UUID) (State, error) {
+	return db.InTx(ctx, s.pool, func(tx pgx.Tx) (State, error) {
+		current, err := lockState(ctx, tx, version)
+		if err != nil {
+			return State{}, err
+		}
+		if current.ConfirmBy == nil || s.now().Before(*current.ConfirmBy) || current.Former == nil {
+			return State{}, ErrChanged
+		}
+		return writeState(ctx, tx, State{Rule: *current.Former}, uuid.Nil, s.now())
+	})
+}
