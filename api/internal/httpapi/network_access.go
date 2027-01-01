@@ -116,6 +116,17 @@ func registerNetworkAccessRoutes(adm fiber.Router, d Deps) {
 		noteAudit(c, auditNote{Action: "network_access.confirmed", ObjectName: state.Mode, Changes: len(state.Networks)})
 		return view(c, state)
 	})
+	adm.Get(base+"/blocked", manage, refuseScopedToken, available, func(c fiber.Ctx) error {
+		limit, offset, err := listPage(c)
+		if err != nil {
+			return err
+		}
+		rows, err := d.NetworkAccessStore.ListAttempts(c.Context(), limit, offset)
+		if err != nil {
+			return err
+		}
+		return sendData(c, fiber.StatusOK, rows)
+	})
 	adm.Post(base+"/check", manage, refuseScopedToken, available, func(c fiber.Ctx) error {
 		type input struct {
 			Address string `json:"address"`

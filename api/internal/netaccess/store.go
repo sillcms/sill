@@ -147,3 +147,32 @@ func (s *Store) Revert(ctx context.Context, version uuid.UUID) (State, error) {
 		return writeState(ctx, tx, State{Rule: *current.Former}, uuid.Nil, s.now())
 	})
 }
+
+type AttemptRow struct {
+	Address      string    `json:"address"`
+	Kind         string    `json:"kind"`
+	Subject      string    `json:"subject"`
+	Day          string    `json:"day"`
+	Count        int64     `json:"count"`
+	BlockedCount int64     `json:"blocked_count"`
+	LastAt       time.Time `json:"last_at"`
+}
+
+// ListAttempts reads the stored blocked-attempt counts newest first.
+func (s *Store) ListAttempts(ctx context.Context, limit, offset int) ([]AttemptRow, error) {
+	rows, err := s.pool.Query(ctx, `SELECT address, kind, subject, day::text, count, blocked_count, last_at
+		FROM network_access_attempts ORDER BY last_at DESC, address, kind, subject, day LIMIT $1 OFFSET $2`, limit, offset)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []AttemptRow{}
+	for rows.Next() {
+		var row AttemptRow
+		if err := rows.Scan(&row.Address, &row.Kind, &row.Subject, &row.Day, &row.Count, &row.BlockedCount, &row.LastAt); err != nil {
+			return nil, err
+		}
+		out = append(out, row)
+	}
+	return out, rows.Err()
+}

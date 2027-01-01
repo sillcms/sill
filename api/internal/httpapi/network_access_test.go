@@ -382,3 +382,43 @@ func TestNetworkAccessRecordsValidCredentialNamesPassively(t *testing.T) {
 		t.Fatal("passive token subject lookup advanced last_used_at")
 	}
 }
+
+func TestNetworkAccessBlockedList(t *testing.T) {
+	pool := testdb.Open(t)
+	store := netaccess.NewStore(pool, nil)
+	if _, err := store.Save(t.Context(), "watch", []netaccess.NetworkInput{{ID: "office", Name: "Office", Range: "192.0.2.0/24", Use: "all"}}, uuid.Nil, uuid.Nil, "192.0.2.1", nil); err != nil {
+		t.Fatal(err)
+	}
+	counter := netaccess.NewCounter(pool)
+	at := time.Date(2027, 1, 2, 3, 4, 5, 0, time.UTC)
+	counter.Record(netaccess.Attempt{Address: "198.51.100.7", Kind: "admin", Subject: "Person", At: at, Blocked: true})
+	counter.Record(netaccess.Attempt{Address: "198.51.100.7", Kind: "admin", Subject: "Person", At: at.Add(time.Minute), Blocked: false})
+	if err := counter.Flush(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	app, _ := newAppWithPool(t, pool, func(d *httpapi.Deps) { d.NetworkAccessStore = store })
+	status, body := request(t, app, "GET", "/api/v1/admin/security/network-access/blocked", adminToken, "")
+	if status != 200 {
+		t.Fatalf("blocked status = %d body %s", status, body)
+	}
+	var out struct {
+		Data []struct {
+			Address string `json:"address"`
+			Kind    string `json:"kind"`
+			Subject string `json:"subject"`
+			Day     string `json:"day"`
+			Count   int    `json:"count"`
+			Blocked int    `json:"blocked_count"`
+		}
+	}
+	if err := json.Unmarshal(body, &out); err != nil {
+		t.Fatal(err)
+	}
+	if len(out.Data) != 1 {
+		t.Fatalf("rows = %+v, want one", out.Data)
+	}
+	row := out.Data[0]
+	if row.Address != "198.51.100.7" || row.Kind != "admin" || row.Subject != "Person" || row.Day != "2027-01-02" || row.Count != 2 || row.Blocked != 1 {
+		t.Fatalf("row = %+v", row)
+	}
+}
