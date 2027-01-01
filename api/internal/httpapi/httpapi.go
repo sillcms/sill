@@ -246,12 +246,13 @@ func New(d Deps) *fiber.App {
 	}
 	app.Use(recoverMiddleware())
 	app.Use(requestIDMiddleware)
-	app.Use(admitBody(d))
+	app.Use(admitBodyHeaders(d))
 
 	if d.LogRequests {
 		app.Use(logging.RequestLogger())
 	}
 	app.Use(networkAccess(d))
+	app.Use(admitBody(d))
 
 	app.Get("/healthz", func(c fiber.Ctx) error { return c.SendString("ok") })
 	var readyCheck health.Check

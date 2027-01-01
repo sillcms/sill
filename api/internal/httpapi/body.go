@@ -60,24 +60,42 @@ func uploadLimit(c fiber.Ctx, d Deps) (limit int, ok bool) {
 	return 0, false
 }
 
-// admitBody reads the body of an ordinary request before anything else runs,
-// so no later step waits on a slow client. An upload's body is left on the
-// connection for receiveUpload, which also applies the restore fence.
+// admitBodyHeaders refuses an ordinary request whose head already says that
+// its body is too large. An upload's size waits for receiveUpload, after the
+// route's permission check.
+func admitBodyHeaders(d Deps) fiber.Handler {
+	return func(c fiber.Ctx) error {
+		if _, ok := uploadLimit(c, d); ok {
+			return c.Next()
+		}
+		if c.Request().Header.ContentLength() > ordinaryBodyLimit(c) {
+			return errBodyTooLarge
+		}
+		return c.Next()
+	}
+}
+
+// admitBody reads the body of an ordinary request before its route runs, so no
+// later step waits on a slow client. An upload's body is left on the connection
+// for receiveUpload, which also applies the restore fence.
 func admitBody(d Deps) fiber.Handler {
 	fence := restoreFence(d.Backups)
 	return func(c fiber.Ctx) error {
 		if _, ok := uploadLimit(c, d); ok {
 			return c.Next()
 		}
-		limit := MaxRequestBody
-		if strings.HasPrefix(strings.ToLower(c.Path()), emailsettings.WebhookPath) { // routing ignores case
-			limit = maxMailReport
-		}
-		if err := bufferBody(c.Request(), limit); err != nil {
+		if err := bufferBody(c.Request(), ordinaryBodyLimit(c)); err != nil {
 			return err
 		}
 		return fence(c)
 	}
+}
+
+func ordinaryBodyLimit(c fiber.Ctx) int {
+	if strings.HasPrefix(strings.ToLower(c.Path()), emailsettings.WebhookPath) { // routing ignores case
+		return maxMailReport
+	}
+	return MaxRequestBody
 }
 
 // bufferBody reads a streamed body into req, up to limit bytes.

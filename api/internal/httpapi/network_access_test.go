@@ -396,6 +396,28 @@ func TestNetworkAccessWritesNeedSecondStepProof(t *testing.T) {
 	}
 }
 
+func TestNetworkAccessRefusalDoesNotWaitForSignInBody(t *testing.T) {
+	pool := testdb.Open(t)
+	store := netaccess.NewStore(pool, nil)
+	if _, err := store.Save(t.Context(), "on", []netaccess.NetworkInput{{ID: "office", Name: "Office", Range: "192.0.2.0/24", Use: "all"}}, uuid.Nil, uuid.Nil, "192.0.2.1", nil); err != nil {
+		t.Fatal(err)
+	}
+	follower := netaccess.NewFollower(store, nil)
+	if err := follower.Refresh(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	app, _ := newAppWithPool(t, pool, func(d *httpapi.Deps) {
+		d.NetworkAccess = follower
+	})
+	conn := dialApp(t, app)
+	conn.send(t, requestHead("POST", "/api/v1/admin/session", "", "Content-Type: application/json", "Transfer-Encoding: chunked")+
+		"a\\r\\n{\"email\":")
+	resp, body := conn.answer(t)
+	if resp.StatusCode != 403 || !strings.Contains(body, `"code":"network_not_allowed"`) {
+		t.Fatalf("blocked sign-in with an unfinished body = %d %s, want the network refusal", resp.StatusCode, body)
+	}
+}
+
 func TestNetworkAccessCountsAttemptsAndUse(t *testing.T) {
 	pool := testdb.Open(t)
 	store := netaccess.NewStore(pool, nil)
