@@ -218,7 +218,7 @@ test('no question opens under the page for people outside the allowed networks',
   await mount();
   await jump(minute);
   expect(dialog()?.textContent).toContain('Are you still there?');
-  await act(async () => networkBlock.set('192.0.2.44'));
+  await act(async () => networkBlock.note({ code: 'network_not_allowed', address: '192.0.2.44') });
   await second();
   expect(dialog()).toBeNull();
   await act(async () => networkBlock.clear());
