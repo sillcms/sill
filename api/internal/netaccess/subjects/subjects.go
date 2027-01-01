@@ -12,6 +12,9 @@ import (
 // Lookup names the person or token behind a refused request. The API and the
 // front door share one, so they share its limits.
 type Lookup struct {
+	// Now reads the clock; nil uses time.Now. Set it before calling Name.
+	Now func() time.Time
+
 	credentials *auth.Store
 	stopped     func() bool
 	perAddress  *auth.RateLimiter
@@ -21,7 +24,15 @@ type Lookup struct {
 // New looks names up in credentials, except while stopped reports true.
 // A nil stopped never stops it.
 func New(credentials *auth.Store, stopped func() bool) *Lookup {
-	return &Lookup{credentials: credentials, stopped: stopped, perAddress: auth.NewRateLimiter(2, time.Second), all: auth.NewRateLimiter(5, time.Second)}
+	s := &Lookup{credentials: credentials, stopped: stopped, perAddress: auth.NewRateLimiter(2, time.Second), all: auth.NewRateLimiter(5, time.Second)}
+	clock := func() time.Time {
+		if s.Now != nil {
+			return s.Now()
+		}
+		return time.Now()
+	}
+	s.perAddress.Now, s.all.Now = clock, clock
+	return s
 }
 
 // Name returns the name behind a valid credential without advancing its use

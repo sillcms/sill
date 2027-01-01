@@ -830,6 +830,8 @@ func TestNetworkAccessLooksUpAtMostFiveSubjectsASecond(t *testing.T) {
 		d.TrustedProxies = []*net.IPNet{testPeer}
 		d.NetworkAccess = follower
 		d.NetworkAccessCounter = counter
+		d.NetworkAccessSubjects = subjects.New(d.Auth, nil)
+		d.NetworkAccessSubjects.Now = func() time.Time { return time.Unix(0, 0) }
 	})
 	for i := range 6 {
 		req := httptest.NewRequest("GET", "/api/v1/admin/users", nil)
