@@ -172,7 +172,7 @@ func registerNetworkAccessRoutes(adm fiber.Router, d Deps) {
 		if err != nil {
 			return err
 		}
-		people, tokens := netaccess.Check(in.Address, false, state.Rule), netaccess.Check(in.Address, true, state.Rule)
+		people, tokens := sitecache.CheckNetwork(in.Address, d.TrustedProxies, false, state.Rule), sitecache.CheckNetwork(in.Address, d.TrustedProxies, true, state.Rule)
 		return sendData(c, fiber.StatusOK, fiber.Map{"allowed_for_people": people.Allowed, "allowed_for_tokens": tokens.Allowed, "network": tokens.NetworkID})
 	})
 }
