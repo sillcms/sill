@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -253,4 +254,218 @@ func mustECDSAKey(t *testing.T) *ecdsa.PrivateKey {
 		t.Fatal(err)
 	}
 	return key
+}
+
+type mutableClock struct {
+	unix atomic.Int64
+}
+
+func newMutableClock(now time.Time) *mutableClock {
+	clock := &mutableClock{}
+	clock.unix.Store(now.Unix())
+	return clock
+}
+
+func (c *mutableClock) now() time.Time {
+	return time.Unix(c.unix.Load(), 0).UTC()
+}
+
+func (c *mutableClock) add(d time.Duration) {
+	c.unix.Add(int64(d / time.Second))
+}
+
+func cloudflareTestSettings() gateway.Settings {
+	return gateway.Settings{Provider: "cloudflare_access", TeamDomain: "team.cloudflareaccess.com", Audience: cloudflareAudience}
+}
+
+func cloudflareClaims(now time.Time) testPassClaims {
+	return testPassClaims{
+		issuer: "https://team.cloudflareaccess.com", audience: cloudflareAudience,
+		email: "person@example.test", expiry: now.Add(48 * time.Hour), notBefore: now.Add(-time.Minute),
+	}
+}
+
+func TestVerifierReadsChangedKeysAndReplacesAllKeys(t *testing.T) {
+	start := time.Date(2027, 1, 1, 12, 0, 0, 0, time.UTC)
+	clock := newMutableClock(start)
+	keys := newPassKeys(t)
+	verifier := gateway.NewVerifier(func(gateway.Settings) string { return keys.server.URL }, keys.server.Client(), clock.now)
+	defer verifier.Close()
+	settings := cloudflareTestSettings()
+	oldPass := signPass(t, keys.rsa, "current", jose.RS256, cloudflareClaims(start))
+	result := verifier.Check(t.Context(), settings, []string{oldPass})
+	if !result.Passed {
+		t.Fatalf("initial pass = %+v", result)
+	}
+	if got := keys.fetches.Load(); got != 1 {
+		t.Fatalf("fetches after first pass = %d, want 1", got)
+	}
+
+	nextRSA := mustRSAKey(t)
+	nextEC := mustECDSAKey(t)
+	keys.setKeys(nextRSA, nextEC, "next")
+	clock.add(31 * time.Second)
+	newPass := signPass(t, nextRSA, "next", jose.RS256, cloudflareClaims(start))
+	result = verifier.Check(t.Context(), settings, []string{newPass})
+	if !result.Passed {
+		t.Fatalf("pass with a changed key = %+v", result)
+	}
+	if got := keys.fetches.Load(); got != 2 {
+		t.Fatalf("fetches after unknown key id = %d, want 2", got)
+	}
+	result = verifier.Check(t.Context(), settings, []string{oldPass})
+	if result.Passed || result.Reason != "bad_signature" {
+		t.Fatalf("old key after replacement = %+v, want bad_signature", result)
+	}
+}
+
+func TestVerifierLimitsFetchesForUnknownKeyIDs(t *testing.T) {
+	start := time.Date(2027, 1, 1, 12, 0, 0, 0, time.UTC)
+	clock := newMutableClock(start)
+	keys := newPassKeys(t)
+	verifier := gateway.NewVerifier(func(gateway.Settings) string { return keys.server.URL }, keys.server.Client(), clock.now)
+	defer verifier.Close()
+	settings := cloudflareTestSettings()
+	good := signPass(t, keys.rsa, "current", jose.RS256, cloudflareClaims(start))
+	if result := verifier.Check(t.Context(), settings, []string{good}); !result.Passed {
+		t.Fatalf("initial pass = %+v", result)
+	}
+	for i := 0; i < 5; i++ {
+		pass := signPass(t, keys.rsa, "unknown-first", jose.RS256, cloudflareClaims(start))
+		result := verifier.Check(t.Context(), settings, []string{pass})
+		if result.Passed || result.Reason != "bad_signature" {
+			t.Fatalf("unknown key pass %d = %+v, want bad_signature", i, result)
+		}
+	}
+	if got := keys.fetches.Load(); got != 1 {
+		t.Fatalf("fetches inside thirty seconds = %d, want 1", got)
+	}
+	clock.add(31 * time.Second)
+	pass := signPass(t, keys.rsa, "unknown-after-limit", jose.RS256, cloudflareClaims(start))
+	if result := verifier.Check(t.Context(), settings, []string{pass}); result.Reason != "bad_signature" {
+		t.Fatalf("unknown key after thirty seconds = %+v, want bad_signature", result)
+	}
+	if got := keys.fetches.Load(); got != 2 {
+		t.Fatalf("fetches after thirty seconds = %d, want 2", got)
+	}
+	pass = signPass(t, keys.rsa, "unknown-shared", jose.RS256, cloudflareClaims(start))
+	if result := verifier.Check(t.Context(), settings, []string{pass}); result.Reason != "bad_signature" {
+		t.Fatalf("second unknown key after fetch = %+v, want bad_signature", result)
+	}
+	if got := keys.fetches.Load(); got != 2 {
+		t.Fatalf("fetches for a second unknown key = %d, want 2", got)
+	}
+}
+
+func TestVerifierKeepsUsableKeysForFailedFetchButOnlyForTwentyFourHours(t *testing.T) {
+	start := time.Date(2027, 1, 1, 12, 0, 0, 0, time.UTC)
+	clock := newMutableClock(start)
+	keys := newPassKeys(t)
+	verifier := gateway.NewVerifier(func(gateway.Settings) string { return keys.server.URL }, keys.server.Client(), clock.now)
+	defer verifier.Close()
+	settings := cloudflareTestSettings()
+	good := signPass(t, keys.rsa, "current", jose.RS256, cloudflareClaims(start))
+	if result := verifier.Check(t.Context(), settings, []string{good}); !result.Passed {
+		t.Fatalf("initial pass = %+v", result)
+	}
+	keys.server.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		keys.fetches.Add(1)
+		w.WriteHeader(http.StatusBadGateway)
+	})
+	clock.add(31 * time.Second)
+	unknown := signPass(t, keys.rsa, "unknown", jose.RS256, cloudflareClaims(start))
+	if result := verifier.Check(t.Context(), settings, []string{unknown}); result.Reason != "bad_signature" {
+		t.Fatalf("unknown key while keys still usable = %+v, want bad_signature", result)
+	}
+	if result := verifier.Check(t.Context(), settings, []string{good}); !result.Passed {
+		t.Fatalf("known key before twenty-four hours = %+v", result)
+	}
+	clock.add(24*time.Hour + time.Second)
+	result := verifier.Check(t.Context(), settings, []string{good})
+	if result.Passed || result.Reason != "keys_unavailable" {
+		t.Fatalf("known key after twenty-four hours of failures = %+v, want keys_unavailable", result)
+	}
+}
+
+func TestVerifierRefusesRedirectsAndOversizedKeyAnswers(t *testing.T) {
+	for _, tt := range []struct {
+		name    string
+		handler http.HandlerFunc
+	}{
+		{"redirect", func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path == "/keys" {
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = w.Write([]byte(`{"keys":[]}`))
+				return
+			}
+			http.Redirect(w, r, "/keys", http.StatusFound)
+		}},
+		{"too large", func(w http.ResponseWriter, r *http.Request) {
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write(make([]byte, 1<<20+1))
+		}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			server := httptest.NewTLSServer(tt.handler)
+			defer server.Close()
+			now := time.Date(2027, 1, 1, 12, 0, 0, 0, time.UTC)
+			verifier := gateway.NewVerifier(func(gateway.Settings) string { return server.URL }, server.Client(), func() time.Time { return now })
+			defer verifier.Close()
+			pass := signPass(t, mustRSAKey(t), "current", jose.RS256, cloudflareClaims(now))
+			result := verifier.Check(t.Context(), cloudflareTestSettings(), []string{pass})
+			if result.Passed || result.Reason != "keys_unavailable" {
+				t.Fatalf("result = %+v, want keys_unavailable", result)
+			}
+		})
+	}
+}
+
+func TestParallelRequestsShareOneKeyFetch(t *testing.T) {
+	rsaKey := mustRSAKey(t)
+	set := jose.JSONWebKeySet{Keys: []jose.JSONWebKey{{Key: &rsaKey.PublicKey, KeyID: "current", Algorithm: string(jose.RS256), Use: "sig"}}}
+	raw, err := json.Marshal(set)
+	if err != nil {
+		t.Fatal(err)
+	}
+	allow := make(chan struct{})
+	var fetches atomic.Int64
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fetches.Add(1)
+		<-allow
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write(raw)
+	}))
+	defer server.Close()
+	now := time.Date(2027, 1, 1, 12, 0, 0, 0, time.UTC)
+	verifier := gateway.NewVerifier(func(gateway.Settings) string { return server.URL }, server.Client(), func() time.Time { return now })
+	defer verifier.Close()
+	pass := signPass(t, rsaKey, "current", jose.RS256, cloudflareClaims(now))
+	const requests = 6
+	results := make(chan gateway.Result, requests)
+	var wg sync.WaitGroup
+	for i := 0; i < requests; i++ {
+		wg.Go(func() {
+			results <- verifier.Check(t.Context(), cloudflareTestSettings(), []string{pass})
+		})
+	}
+	deadline := time.After(2 * time.Second)
+	for fetches.Load() == 0 {
+		select {
+		case <-deadline:
+			t.Fatal("key fetch did not start")
+		default:
+			time.Sleep(time.Millisecond)
+		}
+	}
+	close(allow)
+	wg.Wait()
+	close(results)
+	for result := range results {
+		if !result.Passed {
+			t.Fatalf("parallel result = %+v", result)
+		}
+	}
+	if got := fetches.Load(); got != 1 {
+		t.Fatalf("fetches = %d, want 1 shared fetch", got)
+	}
 }
