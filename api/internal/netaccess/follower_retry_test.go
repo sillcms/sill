@@ -3,13 +3,14 @@ package netaccess
 import (
 	"context"
 	"errors"
-	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgxpool"
-	"gocms/api/internal/testdb"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+	"gocms/api/internal/testdb"
 )
 
 func TestFollowerRetriesUntilFirstGoodRead(t *testing.T) {
