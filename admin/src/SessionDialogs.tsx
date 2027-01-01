@@ -11,6 +11,7 @@ import { announcement, CheckBackoff, countdown, noteEnded, noteStayed, noteWarni
 import { browserStorage, clearAllDrafts, pruneDrafts } from './editor/draft-store';
 import { typistOf } from './entry-save';
 import { formatTime } from './format';
+import { useNetworkBlock } from './network-block';
 import { closeToasts, showToast } from './toast';
 import { Button } from './ui/Button';
 import { Dialog } from './ui/Overlay';
@@ -61,6 +62,7 @@ export function SessionWatch() {
   const queryClient = useQueryClient();
   const router = useRouter();
   const { ended } = useSessionState();
+  const blocked = useNetworkBlock() !== undefined;
   const [remaining, setRemaining] = useState<number | null>(null);
   const page = useRef<PageSession>({ userId: undefined, impersonationId: '', endedAt: 0 });
   const checking = useRef(false);
@@ -152,6 +154,8 @@ export function SessionWatch() {
     return () => window.clearInterval(id);
   }, [queryClient, router]);
 
+  // The page for people outside covers the admin; a dialog under it would take the focus.
+  if (blocked) return null;
   if (ended) return <SignInDialog onSignedIn={() => followSession(queryClient, router, page)} />;
   if (remaining === null) return null;
   return <ExpiryWarning remainingMs={remaining} />;

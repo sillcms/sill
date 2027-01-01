@@ -1,6 +1,7 @@
 import { queryOptions } from '@tanstack/react-query';
 import type { components, operations } from '../../web/src/lib/api/admin-schema';
 import type { TwoFactorProof } from './account-security';
+import { isNetworkRefusal, networkBlock } from './network-block';
 import { secondStepProofHasListener, waitForSecondStepProof } from './second-step-proof-requests';
 import { noteActivity, type PageOwner, pageOwner, recordExpiry } from './session-expiry';
 
@@ -149,6 +150,7 @@ async function request<T>(path: string, init: RequestInit, fetcher: Fetcher, rea
       if (secs > 0) retryAfter = secs;
     }
     const failure = new ApiError(res.status, detail, errors[0]?.field, errors, problem, retryAfter);
+    if (res.status === 403 && isNetworkRefusal(problem)) networkBlock.set(String(problem.address ?? ''));
     if (!retried && !(path === '/session/proof' && init.method === 'POST') && failure.status === 403 && problem.code === 'second_step_required') {
       if (!secondStepProofHasListener()) throw failure;
       if (await waitForSecondStepProof(startedAt)) return request(path, init, fetcher, read, true);

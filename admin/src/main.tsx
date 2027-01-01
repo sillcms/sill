@@ -3,6 +3,7 @@ import { createRouter, RouterProvider } from '@tanstack/react-router';
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { endExpiredSession } from './auth';
+import { NetworkBlockedPage } from './NetworkBlockedPage';
 import { createQueryClient } from './query-client';
 import { RouteError } from './route-error';
 import { routeTree } from './routeTree.gen';
@@ -32,6 +33,7 @@ createRoot(document.getElementById('root')!).render(
   <StrictMode>
     <QueryClientProvider client={queryClient}>
       <RouterProvider router={router} />
+      <NetworkBlockedPage router={router} />
       <Toasts />
     </QueryClientProvider>
   </StrictMode>,

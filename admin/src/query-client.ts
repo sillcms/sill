@@ -1,5 +1,6 @@
 import { hashKey, type Mutation, MutationCache, type Query, QueryCache, QueryClient } from '@tanstack/react-query';
 import { ApiError, errorText, sessionQuery } from './api';
+import { isNetworkRefusal } from './network-block';
 import { showToast } from './toast';
 
 declare module '@tanstack/react-query' {
@@ -32,7 +33,8 @@ export function createQueryClient(onSignedOut: () => void = () => {}) {
       if (error instanceof ApiError && error.status === 401 && query.state.data !== undefined) onSignedOut();
       return;
     }
-    if (!(error instanceof ApiError)) return;
+    // The network was refused, whoever asked: it says nothing about the session.
+    if (!(error instanceof ApiError) || isNetworkRefusal(error.problem)) return;
     // user_changed: another tab signed someone else in, and the answer to the
     // session query is what tells this tab (see SessionWatch).
     if (error.status !== 401 && error.status !== 403 && error.problem.code !== 'user_changed') return;
@@ -53,14 +55,17 @@ export function createQueryClient(onSignedOut: () => void = () => {}) {
   function onQueryError(error: Error, query: Query<unknown, unknown, unknown>) {
     recheckSession(error, query);
     if (query.queryHash === hashKey(sessionQuery.queryKey) || query.state.data === undefined) return;
-    if (error instanceof ApiError && error.status === 403) query.setState({ data: undefined, dataUpdatedAt: 0 });
-    if (error instanceof ApiError && error.status === 401) query.setState({ status: 'success', error: null });
+    if (!(error instanceof ApiError)) return;
+    // A refused network covers the page and ends when the person reconnects.
+    const outside = isNetworkRefusal(error.problem);
+    if (error.status === 403 && !outside) query.setState({ data: undefined, dataUpdatedAt: 0 });
+    if (error.status === 401 || outside) query.setState({ status: 'success', error: null });
   }
 
   function onMutationError(error: Error, _variables: unknown, _result: unknown, mutation: Mutation<unknown, unknown, unknown>) {
     recheckSession(error);
     if (mutation.meta?.errorToast === false || error.name === 'AbortError') return;
-    if (error instanceof ApiError && (error.status === 401 || error.proofCancelled)) return;
+    if (error instanceof ApiError && (error.status === 401 || error.proofCancelled || isNetworkRefusal(error.problem))) return;
     const message = mutation.meta?.errorMessage;
     showToast(typeof message === 'function' ? message(error) : (message ?? writeErrorText(error)));
   }
