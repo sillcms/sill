@@ -303,6 +303,26 @@ func (s *Store) RevokeAllTokens(ctx context.Context, userID uuid.UUID) error {
 	})
 }
 
+// TokenNamePassive reads a valid cms_ token's name without advancing
+// last_used_at, for a security log on a request the token itself may not use.
+func (s *Store) TokenNamePassive(ctx context.Context, plaintext string) (string, error) {
+	if !validTokenFormat(plaintext) {
+		return "", ErrInvalidToken
+	}
+	hash := HashToken(plaintext)
+	var name string
+	err := s.pool.QueryRow(ctx, `SELECT t.name
+		FROM api_tokens t JOIN users u ON u.id = t.user_id
+		WHERE t.token_hash = $1 AND u.deactivated_at IS NULL
+			AND (t.expires_at IS NULL OR t.expires_at > now())
+			AND ($2::bigint = 0 OR t.created_at > now() - $2::bigint * interval '1 microsecond')`,
+		hash[:], s.MaxTokenLifetime.Microseconds()).Scan(&name)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", ErrInvalidToken
+	}
+	return name, err
+}
+
 // ResolveToken authenticates a plaintext cms_ token. The stored and computed
 // hashes are compared in constant time. The lookup and the last_used_at touch
 // share one statement; the touch writes at most once per minute per token.

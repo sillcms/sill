@@ -192,7 +192,7 @@ func networkAccess(d Deps) fiber.Handler {
 				d.NetworkAccessCounter.Used(decision.NetworkID, now)
 			} else {
 				d.NetworkAccessCounter.Record(netaccess.Attempt{
-					Address: address, Kind: networkAttemptKind(c), At: now, Blocked: rule.Mode == "on",
+					Address: address, Kind: networkAttemptKind(c), Subject: networkAttemptSubject(c, d), At: now, Blocked: rule.Mode == "on",
 				})
 			}
 		}
@@ -227,4 +227,37 @@ func networkAttemptKind(c fiber.Ctx) string {
 		return "token"
 	}
 	return "admin"
+}
+
+func networkAttemptSubject(c fiber.Ctx, d Deps) string {
+	bearer, hasBearer := strings.CutPrefix(c.Get(fiber.HeaderAuthorization), "Bearer ")
+	cookie := ""
+	if !hasBearer {
+		cookie = c.Cookies(auth.SessionCookieName)
+	}
+	if !hasBearer && cookie == "" {
+		return ""
+	}
+	if allowed, _ := d.NetworkAccessSubjectLookup.Allow("network-access"); !allowed {
+		return ""
+	}
+	if hasBearer {
+		if strings.HasPrefix(bearer, auth.TokenPrefix) {
+			name, err := d.Auth.TokenNamePassive(c.Context(), bearer)
+			if err == nil {
+				return name
+			}
+			return ""
+		}
+		u, err := d.Auth.ResolveOAuthToken(c.Context(), bearer)
+		if err == nil {
+			return u.Name
+		}
+		return ""
+	}
+	name, err := d.Auth.SessionUserNamePassive(c.Context(), cookie)
+	if err == nil {
+		return name
+	}
+	return ""
 }

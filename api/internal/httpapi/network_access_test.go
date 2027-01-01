@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"gocms/api/internal/auth"
@@ -286,5 +287,98 @@ func TestNetworkAccessCountsAttemptsAndUse(t *testing.T) {
 	}
 	if state.Networks[0].LastUsedAt == nil {
 		t.Fatal("allowed request did not update office last_used_at")
+	}
+}
+
+func TestNetworkAccessRecordsValidCredentialNamesPassively(t *testing.T) {
+	pool := testdb.Open(t)
+	store := netaccess.NewStore(pool, nil)
+	follower := netaccess.NewFollower(store, nil)
+	if err := follower.Refresh(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	counter := netaccess.NewCounter(pool)
+	app, _ := newAppWithPool(t, pool, func(d *httpapi.Deps) {
+		_, testPeer, _ := net.ParseCIDR("0.0.0.0/32")
+		d.TrustedProxies = []*net.IPNet{testPeer}
+		d.NetworkAccess = follower
+		d.NetworkAccessCounter = counter
+	})
+	personWithPassword(t, pool, "passive@example.test")
+	cookie := sessionCookie(t, login(t, app, "passive@example.test", sessionPassword))
+	var sessionID uuid.UUID
+	var seenBefore time.Time
+	if err := pool.QueryRow(t.Context(), `SELECT s.id, s.last_seen_at FROM admin_sessions s JOIN users u ON u.id = s.user_id WHERE u.email = 'passive@example.test'`).Scan(&sessionID, &seenBefore); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.Save(t.Context(), "on", []netaccess.NetworkInput{{ID: "office", Name: "Office", Range: "192.0.2.0/24", Use: "all"}}, uuid.Nil, uuid.Nil, "192.0.2.1", nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := follower.Refresh(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	send := func(address, token string, cookie *http.Cookie) {
+		t.Helper()
+		req := httptest.NewRequest("GET", "/api/v1/admin/me", nil)
+		req.Header.Set("X-Forwarded-For", address)
+		if token != "" {
+			req.Header.Set("Authorization", "Bearer "+token)
+		}
+		if cookie != nil {
+			req.AddCookie(cookie)
+		}
+		resp, err := app.Test(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		if resp.StatusCode != 403 {
+			t.Fatalf("%s status = %d, want 403", address, resp.StatusCode)
+		}
+	}
+	send("198.51.100.8", adminToken, nil)
+	send("198.51.100.9", "", cookie)
+	send("198.51.100.10", "cms_0000000000000000000000000000000000000000000000000000000000000000", nil)
+	if err := counter.Flush(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	rows, err := pool.Query(t.Context(), `SELECT address, kind, subject FROM network_access_attempts WHERE address LIKE '198.51.100.%' ORDER BY address`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	got := map[string][2]string{}
+	for rows.Next() {
+		var address, kind, subject string
+		if err := rows.Scan(&address, &kind, &subject); err != nil {
+			t.Fatal(err)
+		}
+		got[address] = [2]string{kind, subject}
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	for address, want := range map[string][2]string{
+		"198.51.100.8":  {"token", "test"},
+		"198.51.100.9":  {"admin", "Person"},
+		"198.51.100.10": {"token", ""},
+	} {
+		if got[address] != want {
+			t.Errorf("%s = %v, want %v", address, got[address], want)
+		}
+	}
+	var untouched bool
+	if err := pool.QueryRow(t.Context(), `SELECT last_seen_at = $2 FROM admin_sessions WHERE id = $1`, sessionID, seenBefore).Scan(&untouched); err != nil {
+		t.Fatal(err)
+	}
+	if !untouched {
+		t.Fatal("passive session subject lookup advanced last_seen_at")
+	}
+	var tokenUsed bool
+	if err := pool.QueryRow(t.Context(), `SELECT last_used_at IS NOT NULL FROM api_tokens WHERE name = 'test'`).Scan(&tokenUsed); err != nil {
+		t.Fatal(err)
+	}
+	if tokenUsed {
+		t.Fatal("passive token subject lookup advanced last_used_at")
 	}
 }

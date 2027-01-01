@@ -50,20 +50,21 @@ import (
 )
 
 type Deps struct {
-	NetworkAccess        *netaccess.Follower
-	NetworkAccessStore   *netaccess.Store
-	NetworkAccessCounter *netaccess.Counter
-	NetworkAccessOff     bool
-	Metrics              *metrics.Instruments
-	Pool                 *pgxpool.Pool
-	Store                *content.Store
-	Comments             *comments.Store
-	Releases             *releases.Store
-	Redirects            *redirects.Store
-	Auth                 *auth.Store
-	Deploys              *deploy.Notifier
-	DeployHooks          *deploy.HookStore
-	SiteURL              string
+	NetworkAccess              *netaccess.Follower
+	NetworkAccessStore         *netaccess.Store
+	NetworkAccessCounter       *netaccess.Counter
+	NetworkAccessSubjectLookup *auth.RateLimiter
+	NetworkAccessOff           bool
+	Metrics                    *metrics.Instruments
+	Pool                       *pgxpool.Pool
+	Store                      *content.Store
+	Comments                   *comments.Store
+	Releases                   *releases.Store
+	Redirects                  *redirects.Store
+	Auth                       *auth.Store
+	Deploys                    *deploy.Notifier
+	DeployHooks                *deploy.HookStore
+	SiteURL                    string
 	// RenderOrigin is the renderer's internal address (RENDER_ORIGIN_URL),
 	// where the admin's section styles are read.
 	RenderOrigin string
@@ -223,6 +224,9 @@ func New(d Deps) *fiber.App {
 		if tester, ok := d.Monitoring.(monitoringConnectionTester); ok {
 			d.MonitoringConnectionTester = tester
 		}
+	}
+	if d.NetworkAccessSubjectLookup == nil {
+		d.NetworkAccessSubjectLookup = auth.NewRateLimiter(5, time.Second)
 	}
 	d.entrySaves = newRateLimiter(d.EntrySaveRate)
 	app := fiber.New(fiber.Config{
