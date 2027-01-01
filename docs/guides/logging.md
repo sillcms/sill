@@ -23,10 +23,11 @@ collector parses stdout; text is for reading locally (`LOG_FORMAT=text` in
 With `LOG_REQUESTS=true` (the default) the API listener and the public front
 door each write one record per request, skipping `/healthz` and `/readyz`.
 `LOG_REQUESTS=false` writes no request records. `LOG_REQUESTS=problems` writes
-only a request whose status is 400 or above or that takes 1 second or
-longer; a successful event stream stays out even when it runs longer. The
-boolean spellings Go accepts keep their true or false meaning, `problems` must
-be lowercase, and anything else refuses startup. With `problems`, successful
+only a request whose status is 400 or above or that takes 1 second or longer.
+For an event stream, the time the response stays open after the handler returns
+is outside that measurement. The boolean spellings Go accepts keep their true
+or false meaning, `problems` must be lowercase, and anything else refuses
+startup. With `problems`, successful
 fast requests can no longer be counted from the logs; the metrics still count
 them. Fields:
 

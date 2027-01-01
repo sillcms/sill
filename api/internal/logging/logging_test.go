@@ -227,13 +227,13 @@ func TestRequestLogModes(t *testing.T) {
 	}
 }
 
-func TestRequestLogProblemsSkipsAnEventStream(t *testing.T) {
+func TestRequestLogProblemsCountsSlowEventStreamSetup(t *testing.T) {
 	for _, tc := range []struct {
 		name   string
 		status int
 		want   int
 	}{
-		{"slow success", fiber.StatusOK, 0},
+		{"slow setup success", fiber.StatusOK, 1},
 		{"client error", fiber.StatusBadRequest, 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -247,9 +247,12 @@ func TestRequestLogProblemsSkipsAnEventStream(t *testing.T) {
 			app := fiber.New(fiber.Config{ErrorHandler: fiber.DefaultErrorHandler})
 			app.Use(RequestLogger(RequestLogProblems))
 			app.Get("/events", func(c fiber.Ctx) error {
+				c.Status(tc.status)
 				c.Set(fiber.HeaderContentType, "text/event-stream; charset=utf-8")
 				now = now.Add(slowRequestDuration)
-				return c.SendStatus(tc.status)
+				return c.SendStreamWriter(func(w *bufio.Writer) {
+					_, _ = w.WriteString("data: event\n\n")
+				})
 			})
 			request(t, app, "/events", nil)
 
@@ -639,6 +642,10 @@ func TestRequestLogKeepsStreamedResponse(t *testing.T) {
 	}
 	if line != "first\n" {
 		t.Fatalf("first chunk = %q", line)
+	}
+
+	if !strings.Contains(buf.String(), `"path":"/stream"`) {
+		t.Fatal("no /stream request log line while the writer was still running")
 	}
 
 	releaseWriter()

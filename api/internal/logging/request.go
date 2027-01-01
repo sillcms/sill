@@ -108,7 +108,7 @@ func RequestLogger(mode RequestLog) fiber.Handler {
 
 func writeRequestRecord(c fiber.Ctx, mode RequestLog, requestID string, duration time.Duration) {
 	status := c.Response().StatusCode()
-	if mode == RequestLogNone || mode == RequestLogProblems && status < 400 && (duration < slowRequestDuration || eventStream(c)) {
+	if mode == RequestLogNone || mode == RequestLogProblems && status < 400 && duration < slowRequestDuration {
 		return
 	}
 	attrs := []any{
@@ -136,11 +136,6 @@ func writeRequestRecord(c fiber.Ctx, mode RequestLog, requestID string, duration
 
 // responseBytes is the buffered body length. Reading Body() on a response set
 // with SetBodyStream* drains and closes the stream, so streams report -1.
-func eventStream(c fiber.Ctx) bool {
-	mediaType, _, _ := strings.Cut(string(c.Response().Header.ContentType()), ";")
-	return strings.EqualFold(strings.TrimSpace(mediaType), "text/event-stream")
-}
-
 func responseBytes(c fiber.Ctx) int {
 	if c.Response().IsBodyStream() {
 		return -1
