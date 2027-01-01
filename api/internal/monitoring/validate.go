@@ -115,7 +115,7 @@ func NormalizeAddress(raw string, allowPrivate bool) (string, error) {
 		return "", ValidationError{Msg: "address must be at most 500 characters", Field: "address"}
 	}
 	u, err := url.Parse(raw)
-	if err != nil || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" || !u.IsAbs() {
+	if err != nil || u.Host == "" || u.User != nil || u.RawQuery != "" || u.ForceQuery || strings.Contains(raw, "#") || !u.IsAbs() {
 		return "", invalid
 	}
 	if u.Scheme != "https" && (!allowPrivate || u.Scheme != "http") {
