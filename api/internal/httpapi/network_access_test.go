@@ -223,7 +223,7 @@ func TestNetworkAccessSettings(t *testing.T) {
 		}
 		return r.StatusCode, b
 	}
-	status, body = put(`{"mode":"watch","networks":[]}`)
+	status, body = put(`{"mode":"watch","networks":[{"id":"office","name":"Office","range":"192.0.2.0/24","use":"all"},{"id":"automation","name":"Automation","range":"198.51.100.0/24","use":"tokens"}]}`)
 	if status != http.StatusOK || !strings.Contains(string(body), `"applied":false`) {
 		t.Fatalf("save = %d %s, want the stored rule marked unapplied", status, body)
 	}
@@ -241,9 +241,36 @@ func TestNetworkAccessSettings(t *testing.T) {
 	if status != 422 || !strings.Contains(string(body), `"code":"would_lock_out"`) {
 		t.Fatalf("lockout = %d %s", status, body)
 	}
-	status, body = request(t, app, "POST", base+"/check", adminToken, `{"address":"192.0.2.1"}`)
-	if status != 200 || !strings.Contains(string(body), `"allowed_for_people":false`) {
-		t.Fatalf("check = %d %s", status, body)
+	status, body = request(t, app, "POST", base+"/confirm", adminToken, `{"version":"`+saved.Data.Version.String()+`"}`)
+	if status != 403 || !strings.Contains(string(body), "browser session") {
+		t.Fatalf("token confirm = %d %s, want a browser-session refusal", status, body)
+	}
+	for _, tt := range []struct {
+		address        string
+		people, tokens bool
+		network        string
+	}{
+		{"192.0.2.1", true, true, "office"},
+		{"198.51.100.1", false, true, "automation"},
+		{"203.0.113.1", false, false, ""},
+	} {
+		status, body = request(t, app, "POST", base+"/check", adminToken, `{"address":"`+tt.address+`"}`)
+		if status != 200 {
+			t.Fatalf("check %s = %d %s, want 200", tt.address, status, body)
+		}
+		var check struct {
+			Data struct {
+				People  bool   `json:"allowed_for_people"`
+				Tokens  bool   `json:"allowed_for_tokens"`
+				Network string `json:"network"`
+			} `json:"data"`
+		}
+		if err := json.Unmarshal(body, &check); err != nil {
+			t.Fatal(err)
+		}
+		if check.Data.People != tt.people || check.Data.Tokens != tt.tokens || check.Data.Network != tt.network {
+			t.Errorf("check %s = %+v, want people %v tokens %v network %q", tt.address, check.Data, tt.people, tt.tokens, tt.network)
+		}
 	}
 }
 
