@@ -15,6 +15,7 @@ import (
 
 	"gocms/api/internal/auth"
 	"gocms/api/internal/httpapi"
+	"gocms/api/internal/logging"
 	"gocms/api/internal/model"
 	"gocms/api/internal/testdb"
 )
@@ -330,7 +331,7 @@ func TestCommentEmailFilterStaysOutOfTheRequestLog(t *testing.T) {
 	previous := slog.Default()
 	slog.SetDefault(slog.New(slog.NewJSONHandler(&logs, nil)))
 	t.Cleanup(func() { slog.SetDefault(previous) })
-	app, pool := newApp(t, func(d *httpapi.Deps) { d.LogRequests = true })
+	app, pool := newApp(t, func(d *httpapi.Deps) { d.LogRequests = logging.RequestLogAll })
 	entryID := insertCommentEntry(t, pool, "en", "comment-log-privacy")
 	secret := "query-secret@example.com"
 	insertComment(t, pool, entryID, "pending", secret)

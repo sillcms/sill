@@ -145,7 +145,7 @@ type Config struct {
 	PublicAPIRate  int
 	PublicAPIOff   bool
 	TrustedProxies []string
-	LogRequests    bool
+	LogRequests    logging.RequestLog
 	ReadyCheck     health.Check
 	BotAuthKey     *botauth.Key
 	BotVerifier    *botauth.Verifier
@@ -372,9 +372,7 @@ func NewApp(cfg Config) (*fiber.App, error) {
 	app.Use(recoverMiddleware())
 	app.Use(door.usePagePath)
 	app.Use(markPreview)
-	if cfg.LogRequests {
-		app.Use(logging.RequestLogger())
-	}
+	app.Use(logging.RequestLogger(cfg.LogRequests))
 	if metrics != nil {
 		app.Use(metrics.middleware())
 	}

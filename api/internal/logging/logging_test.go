@@ -118,7 +118,7 @@ func TestStdlibLogStructuredAfterSetup(t *testing.T) {
 
 func testApp() *fiber.App {
 	app := fiber.New(fiber.Config{ErrorHandler: fiber.DefaultErrorHandler})
-	app.Use(RequestLogger())
+	app.Use(RequestLogger(RequestLogAll))
 	app.Get("/healthz", func(c fiber.Ctx) error { return c.SendString("ok") })
 	app.Get("/ok/:id", func(c fiber.Ctx) error { return c.SendString("ok") })
 	app.Get("/bad", func(c fiber.Ctx) error { return c.SendStatus(fiber.StatusBadRequest) })
@@ -173,6 +173,94 @@ func TestRequestLogNoSecrets(t *testing.T) {
 	}
 	if strings.Contains(buf.String(), "supersecret") {
 		t.Error("log line leaks a secret")
+	}
+}
+
+func TestRequestLogModes(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		mode  RequestLog
+		want  map[string]bool
+		count int
+	}{
+		{"all", RequestLogAll, map[string]bool{"/ok": true, "/missing": true, "/broken": true, "/slow": true}, 4},
+		{"problems", RequestLogProblems, map[string]bool{"/missing": true, "/broken": true, "/slow": true}, 3},
+		{"none", RequestLogNone, map[string]bool{}, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var buf bytes.Buffer
+			setupTestLogger(t, &buf, "json")
+			now := time.Now()
+			previousNow := requestNow
+			requestNow = func() time.Time { return now }
+			t.Cleanup(func() { requestNow = previousNow })
+
+			app := fiber.New(fiber.Config{ErrorHandler: fiber.DefaultErrorHandler})
+			app.Use(RequestLogger(tc.mode))
+			app.Get("/ok", func(c fiber.Ctx) error { return c.SendString("ok") })
+			app.Get("/slow", func(c fiber.Ctx) error {
+				now = now.Add(slowRequestDuration)
+				return c.SendString("slow")
+			})
+			app.Get("/broken", func(c fiber.Ctx) error { return fiber.NewError(fiber.StatusInternalServerError, "boom") })
+			for _, path := range []string{"/ok", "/missing", "/broken", "/slow"} {
+				request(t, app, path, nil)
+			}
+
+			lines := jsonLines(t, &buf)
+			if len(lines) != tc.count {
+				t.Fatalf("got %d request lines, want %d: %q", len(lines), tc.count, buf.String())
+			}
+			for _, line := range lines {
+				path, _ := line["path"].(string)
+				if !tc.want[path] {
+					t.Errorf("unexpected request line for %s", path)
+				}
+				if line["msg"] != "request" {
+					t.Errorf("line msg = %v, want request", line["msg"])
+				}
+				if path == "/slow" && line["duration_ms"].(float64) != 1000 {
+					t.Errorf("slow duration_ms = %v, want 1000", line["duration_ms"])
+				}
+			}
+		})
+	}
+}
+
+func TestRequestLogProblemsCountsSlowEventStreamSetup(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		status int
+		want   int
+	}{
+		{"slow setup success", fiber.StatusOK, 1},
+		{"client error", fiber.StatusBadRequest, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var buf bytes.Buffer
+			setupTestLogger(t, &buf, "json")
+			now := time.Now()
+			previousNow := requestNow
+			requestNow = func() time.Time { return now }
+			t.Cleanup(func() { requestNow = previousNow })
+
+			app := fiber.New(fiber.Config{ErrorHandler: fiber.DefaultErrorHandler})
+			app.Use(RequestLogger(RequestLogProblems))
+			app.Get("/events", func(c fiber.Ctx) error {
+				c.Status(tc.status)
+				c.Set(fiber.HeaderContentType, "text/event-stream; charset=utf-8")
+				now = now.Add(slowRequestDuration)
+				return c.SendStreamWriter(func(w *bufio.Writer) {
+					_, _ = w.WriteString("data: event\n\n")
+				})
+			})
+			request(t, app, "/events", nil)
+
+			lines := jsonLines(t, &buf)
+			if len(lines) != tc.want {
+				t.Fatalf("got %d request lines, want %d: %q", len(lines), tc.want, buf.String())
+			}
+		})
 	}
 }
 
@@ -331,6 +419,118 @@ func TestSetupInvalidValues(t *testing.T) {
 	}
 }
 
+func TestSetupWarnsAboutUnknownCompression(t *testing.T) {
+	endpointKeys := []string{"OTEL_EXPORTER_OTLP_ENDPOINT", "OTEL_EXPORTER_OTLP_LOGS_ENDPOINT", "OTEL_EXPORTER_OTLP_METRICS_ENDPOINT"}
+	compressionKeys := []string{"OTEL_EXPORTER_OTLP_COMPRESSION", "OTEL_EXPORTER_OTLP_LOGS_COMPRESSION", "OTEL_EXPORTER_OTLP_METRICS_COMPRESSION"}
+	for _, tc := range []struct {
+		name        string
+		endpoints   map[string]string
+		compression map[string]string
+		want        []string
+	}{
+		{
+			"one general warning for both signals",
+			map[string]string{"OTEL_EXPORTER_OTLP_ENDPOINT": "general"},
+			map[string]string{"OTEL_EXPORTER_OTLP_COMPRESSION": "zstd"},
+			[]string{"OTEL_EXPORTER_OTLP_COMPRESSION"},
+		},
+		{
+			"one warning for each signal variable",
+			map[string]string{"OTEL_EXPORTER_OTLP_ENDPOINT": "general"},
+			map[string]string{"OTEL_EXPORTER_OTLP_LOGS_COMPRESSION": "zstd", "OTEL_EXPORTER_OTLP_METRICS_COMPRESSION": "zstd"},
+			[]string{"OTEL_EXPORTER_OTLP_LOGS_COMPRESSION", "OTEL_EXPORTER_OTLP_METRICS_COMPRESSION"},
+		},
+		{
+			"a signal value leaves the general setting out for that signal",
+			map[string]string{"OTEL_EXPORTER_OTLP_LOGS_ENDPOINT": "logs"},
+			map[string]string{"OTEL_EXPORTER_OTLP_COMPRESSION": "zstd", "OTEL_EXPORTER_OTLP_LOGS_COMPRESSION": "none"},
+			nil,
+		},
+		{
+			"spaced none warns through the logs exporter",
+			map[string]string{"OTEL_EXPORTER_OTLP_ENDPOINT": "general"},
+			map[string]string{"OTEL_EXPORTER_OTLP_COMPRESSION": " none"},
+			[]string{"OTEL_EXPORTER_OTLP_COMPRESSION"},
+		},
+		{
+			"spaced none is none for metrics only",
+			map[string]string{"OTEL_EXPORTER_OTLP_METRICS_ENDPOINT": "metrics"},
+			map[string]string{"OTEL_EXPORTER_OTLP_COMPRESSION": " none"},
+			nil,
+		},
+		{
+			"no endpoint no warning",
+			nil,
+			map[string]string{"OTEL_EXPORTER_OTLP_COMPRESSION": "zstd"},
+			nil,
+		},
+		{
+			"gzip and none need no warning",
+			map[string]string{"OTEL_EXPORTER_OTLP_ENDPOINT": "general"},
+			map[string]string{"OTEL_EXPORTER_OTLP_COMPRESSION": "gzip", "OTEL_EXPORTER_OTLP_LOGS_COMPRESSION": "none"},
+			nil,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			recorder := &otlRecorder{}
+			collector := httptest.NewServer(http.HandlerFunc(recorder.serve))
+			defer collector.Close()
+			for _, key := range endpointKeys {
+				t.Setenv(key, "")
+			}
+			for _, key := range compressionKeys {
+				t.Setenv(key, "")
+			}
+			for key, kind := range tc.endpoints {
+				value := collector.URL
+				switch kind {
+				case "logs":
+					value += "/v1/logs"
+				case "metrics":
+					value += "/v1/metrics"
+				}
+				t.Setenv(key, value)
+			}
+			for key, value := range tc.compression {
+				t.Setenv(key, value)
+			}
+			t.Setenv("LOG_FORMAT", "json")
+			t.Setenv("LOG_LEVEL", "")
+			t.Setenv("OTEL_SERVICE_NAME", "")
+
+			var buf bytes.Buffer
+			shutdown, _, err := setup(Config{}, &buf)
+			if err != nil {
+				t.Fatalf("setup: %v", err)
+			}
+			if err := shutdown(context.Background()); err != nil {
+				t.Fatalf("shutdown: %v", err)
+			}
+
+			var warnings []map[string]any
+			for _, line := range jsonLines(t, &buf) {
+				if line["event"] == "monitoring.unknown_compression" {
+					warnings = append(warnings, line)
+				}
+			}
+			if len(warnings) != len(tc.want) {
+				t.Fatalf("got %d compression warnings, want %d: %q", len(warnings), len(tc.want), buf.String())
+			}
+			for i, variable := range tc.want {
+				if warnings[i]["msg"] != "unknown OTLP compression value; gzip is used" {
+					t.Errorf("warning %d msg = %v", i, warnings[i]["msg"])
+				}
+				if warnings[i]["variable"] != variable {
+					t.Errorf("warning %d variable = %v, want %s", i, warnings[i]["variable"], variable)
+				}
+			}
+			if strings.Contains(buf.String(), "zstd") || strings.Contains(buf.String(), `" none"`) {
+				t.Errorf("output repeats the compression value: %q", buf.String())
+			}
+		})
+	}
+}
+
 func TestSecretIsRedacted(t *testing.T) {
 	var buf bytes.Buffer
 	setupTestLogger(t, &buf, "json")
@@ -344,7 +544,7 @@ func TestFromContextCarriesRequestID(t *testing.T) {
 	var buf bytes.Buffer
 	setupTestLogger(t, &buf, "json")
 	app := fiber.New()
-	app.Use(RequestLogger())
+	app.Use(RequestLogger(RequestLogAll))
 	app.Get("/work", func(c fiber.Ctx) error {
 		FromContext(c.Context()).Info("inside handler")
 		return c.SendStatus(fiber.StatusNoContent)
@@ -403,7 +603,7 @@ func TestRequestLogKeepsStreamedResponse(t *testing.T) {
 	var releaseOnce sync.Once
 	releaseWriter := func() { releaseOnce.Do(func() { close(release) }) }
 	app := fiber.New(fiber.Config{ErrorHandler: fiber.DefaultErrorHandler})
-	app.Use(RequestLogger())
+	app.Use(RequestLogger(RequestLogAll))
 	app.Get("/stream", func(c fiber.Ctx) error {
 		return c.SendStreamWriter(func(w *bufio.Writer) {
 			if _, err := w.WriteString("first\n"); err != nil {
@@ -442,6 +642,10 @@ func TestRequestLogKeepsStreamedResponse(t *testing.T) {
 	}
 	if line != "first\n" {
 		t.Fatalf("first chunk = %q", line)
+	}
+
+	if !strings.Contains(buf.String(), `"path":"/stream"`) {
+		t.Fatal("no /stream request log line while the writer was still running")
 	}
 
 	releaseWriter()

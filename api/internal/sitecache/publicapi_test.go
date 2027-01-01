@@ -19,6 +19,7 @@ import (
 	"github.com/gofiber/fiber/v3"
 	"github.com/valyala/fasthttp"
 
+	"gocms/api/internal/logging"
 	"gocms/api/openapi"
 )
 
@@ -575,7 +576,7 @@ func TestPublicAPIRequestLogsReportCacheState(t *testing.T) {
 	t.Cleanup(func() { slog.SetDefault(prev) })
 	var hits atomic.Int64
 	var sawCredentials atomic.Bool
-	app, _ := newPublicAPITestDoor(t, publicAPIUpstream(&hits, &sawCredentials), func(cfg *Config) { cfg.LogRequests = true })
+	app, _ := newPublicAPITestDoor(t, publicAPIUpstream(&hits, &sawCredentials), func(cfg *Config) { cfg.LogRequests = logging.RequestLogAll })
 	for range 2 {
 		request(t, app, http.MethodGet, "/api/public/v1/languages", nil)
 	}

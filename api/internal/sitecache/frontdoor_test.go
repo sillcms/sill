@@ -21,6 +21,7 @@ import (
 
 	"gocms/api/internal/cachelifetime"
 	"gocms/api/internal/deploy"
+	"gocms/api/internal/logging"
 	"gocms/api/internal/redirects"
 )
 
@@ -781,7 +782,7 @@ func TestRequestLogsReportCacheStateOnEveryPath(t *testing.T) {
 		_, _ = w.Write([]byte("<h1>ok</h1>"))
 	}))
 	t.Cleanup(server.Close)
-	app, err := NewApp(Config{Origin: server.URL, Cache: NewMemoryStore(1 << 20), Redirects: fakeRedirects{}, NotFound: &fakeNotFound{}, Timeout: time.Second, LogRequests: true})
+	app, err := NewApp(Config{Origin: server.URL, Cache: NewMemoryStore(1 << 20), Redirects: fakeRedirects{}, NotFound: &fakeNotFound{}, Timeout: time.Second, LogRequests: logging.RequestLogAll})
 	if err != nil {
 		t.Fatalf("NewApp: %v", err)
 	}

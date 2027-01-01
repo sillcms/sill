@@ -3,6 +3,7 @@ package sitecache
 import (
 	"bytes"
 	"context"
+	"gocms/api/internal/logging"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -163,7 +164,7 @@ func TestPreviewTokenStaysOutOfRequestLogs(t *testing.T) {
 	outputDir, _ := staticSite(t, staticFixtureFiles())
 	for _, static := range []bool{false, true} {
 		app, err := NewApp(Config{
-			Origin: server.URL, Timeout: time.Second, LogRequests: true, StaticDir: outputDir,
+			Origin: server.URL, Timeout: time.Second, LogRequests: logging.RequestLogAll, StaticDir: outputDir,
 			SiteBehavior: func(context.Context) (SiteBehavior, error) { return SiteBehavior{Static: static}, nil },
 		})
 		if err != nil {

@@ -21,7 +21,15 @@ collector parses stdout; text is for reading locally (`LOG_FORMAT=text` in
 ## Request logs
 
 With `LOG_REQUESTS=true` (the default) the API listener and the public front
-door each write one record per request, skipping `/healthz` and `/readyz`. Fields:
+door each write one record per request, skipping `/healthz` and `/readyz`.
+`LOG_REQUESTS=false` writes no request records. `LOG_REQUESTS=problems` writes
+only a request whose status is 400 or above or that takes 1 second or longer.
+For an event stream, the time the response stays open after the handler returns
+is outside that measurement. The boolean spellings Go accepts keep their true
+or false meaning, `problems` must be lowercase, and anything else refuses
+startup. With `problems`, successful
+fast requests can no longer be counted from the logs; the metrics still count
+them. Fields:
 
 | Field | Meaning |
 |---|---|
@@ -62,6 +70,7 @@ Records that dashboards and alerts should key on carry a stable `event` field. M
 | `db.migration_deadlock` | warn | A migration and another session, such as a save on a server that still runs, waited for each other at startup. PostgreSQL ended the migration, which will be tried again |
 | `metrics.job_count_failed` | warn | The number of waiting and failed jobs could not be read for one metrics export |
 | `monitoring.switch_failed` | warn | This server could not apply a monitoring connection; one warning per version until a switch succeeds, without the error text or connection details |
+| `monitoring.unknown_compression` | warn | An endpoint-configured OTLP compression variable holds a value the exporter does not recognize; `variable` names it, gzip is used and the value is not repeated |
 | `server.stopped` | error | An HTTP server stopped unexpectedly |
 
 Every record made during a request carries its `request_id` when the code logs through `logging.FromContext(ctx)`, the same id the client sees in `X-Request-Id`. When the request runs under an OpenTelemetry span, records also carry `trace_id` and `span_id`, so a log line opens its trace.
@@ -84,9 +93,14 @@ metrics address: when the two are different services, use
 with gzip by default. `OTEL_EXPORTER_OTLP_COMPRESSION=none` turns compression
 off; `OTEL_EXPORTER_OTLP_LOGS_COMPRESSION` and
 `OTEL_EXPORTER_OTLP_METRICS_COMPRESSION` apply to one signal and win over the
-general variable. A connection stored in the admin always uses gzip. On shutdown
-the exporters flush within 5 seconds. Without an endpoint or stored connection,
-nothing is exported.
+general variable. The values are case-insensitive. Following the upstream
+exporters, the logs exporter reads whitespace exactly while the metrics
+exporter trims it. When an endpoint is set and the variable that applies to a
+signal holds a value its exporter does not recognize, startup writes one
+warning per variable with event `monitoring.unknown_compression`. It names the
+variable, says that gzip is used and never repeats the value. A connection
+stored in the admin always uses gzip. On shutdown the exporters flush within 5
+seconds. Without an endpoint or stored connection, nothing is exported.
 
 A monitoring service can also be connected in the admin; see
 [Connect a service in the admin](#connect-a-service-in-the-admin). Any

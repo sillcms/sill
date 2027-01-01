@@ -696,6 +696,32 @@ func otlGzip(signal string) bool {
 	return true
 }
 
+// unknownCompressionVariables names each compression variable whose value an
+// endpoint-configured signal will not recognize. A general variable that counts
+// for both signals is returned once.
+func unknownCompressionVariables() []string {
+	seen := map[string]bool{}
+	var out []string
+	for _, signal := range []string{"LOGS", "METRICS"} {
+		if (signal == "LOGS" && !otlpLogsEndpointConfigured()) || (signal == "METRICS" && !otlpMetricsEndpointConfigured()) {
+			continue
+		}
+		key := "OTEL_EXPORTER_OTLP_" + signal + "_COMPRESSION"
+		if os.Getenv(key) == "" {
+			key = "OTEL_EXPORTER_OTLP_COMPRESSION"
+		}
+		switch strings.ToLower(otlEnv(signal, key)) {
+		case "", "gzip", "none":
+			continue
+		}
+		if !seen[key] {
+			seen[key] = true
+			out = append(out, key)
+		}
+	}
+	return out
+}
+
 func newMonitoringLogExporter(ctx context.Context, retry bool) (otellog.Exporter, *observedTransport, error) {
 	client, watcher := newOTLPHTTPClient("LOGS", logsPartialSuccess)
 	compression := otlploghttp.NoCompression
