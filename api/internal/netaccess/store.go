@@ -79,8 +79,8 @@ func (s *Store) Save(ctx context.Context, mode string, inputs []NetworkInput, ve
 	return s.save(ctx, mode, inputs, version, actor, address, trusted, true)
 }
 
-// SaveUnapplied stores a rule on a server that applies none. Nobody can be
-// locked out there, so the rule stays without a confirmation.
+// SaveUnapplied stores a rule on a server that applies none. Nobody tries the
+// rule out there, so it stays without a confirmation.
 func (s *Store) SaveUnapplied(ctx context.Context, mode string, inputs []NetworkInput, version, actor uuid.UUID, address string, trusted []netip.Prefix) (State, error) {
 	return s.save(ctx, mode, inputs, version, actor, address, trusted, false)
 }

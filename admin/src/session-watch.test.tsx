@@ -3,6 +3,7 @@ import './test-dom';
 import { afterEach, beforeEach, expect, setSystemTime, test } from 'bun:test';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { createMemoryHistory, createRootRoute, createRouter, RouterProvider } from '@tanstack/react-router';
+import { networkBlock } from './network-block';
 import { act, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { noteActivity, pageOwner, recordExpiry, resetOwnSession, sessionState } from './session-expiry';
@@ -67,6 +68,7 @@ beforeEach(() => {
 afterEach(async () => {
   for (const c of cleanups.splice(0)) await c();
   sessionState.signedIn();
+  networkBlock.clear();
   pageOwner.leave();
   globalThis.fetch = realFetch;
   Object.assign(window, { setInterval: realSetInterval, clearInterval: realClearInterval });
@@ -209,6 +211,19 @@ test('Stay in one tab closes the warning in another, and a sign-out opens the si
   await second();
   expect(dialog()?.textContent).toContain('Your session ended');
   expect(sessionState.get()).toMatchObject({ ended: true, signedOut: true });
+});
+
+test('no question opens under the page for people outside the allowed networks', async () => {
+  recordExpiry(iso(t0 + 6 * minute));
+  await mount();
+  await jump(minute);
+  expect(dialog()?.textContent).toContain('Are you still there?');
+  await act(async () => networkBlock.set('192.0.2.44'));
+  await second();
+  expect(dialog()).toBeNull();
+  await act(async () => networkBlock.clear());
+  await second();
+  expect(dialog()?.textContent).toContain('Are you still there?');
 });
 
 test('a 401 on the check at the expiry time opens the sign-in dialog', async () => {

@@ -432,19 +432,23 @@ function outcome(mode: NetworkMode, { count, blocked_count }: NetworkAccessAttem
 }
 
 function Attempts({ mode }: { mode: NetworkMode }) {
-  // The servers write their counts once a minute.
-  const { data, isPending, refetch } = useQuery({ ...networkAttemptsQuery, refetchInterval: 60_000 });
+  // Not refreshed on a timer: a read of this list counts as activity, and the
+  // page would keep an unattended session signed in.
+  const { data, isPending, isFetching, refetch } = useQuery(networkAttemptsQuery);
   const [all, setAll] = useState(false);
   const rows = all ? data : data?.slice(0, FIRST_ROWS);
   return (
     <section className="net-part" aria-labelledby="net-attempts">
-      <h3 id="net-attempts">{mode === 'watch' ? 'Would have been blocked, last 7 days' : 'Blocked, last 7 days'}</h3>
+      <div className="net-head">
+        <h3 id="net-attempts">{mode === 'watch' ? 'Would have been blocked, last 7 days' : 'Blocked, last 7 days'}</h3>
+        {data && <Button busy={isFetching} onClick={() => void refetch()}>Refresh</Button>}
+      </div>
       {isPending ? (
         <span className="pg-skel" aria-hidden />
       ) : !data || !rows ? (
         <LoadError what="the list" onRetry={() => void refetch()} />
       ) : data.length === 0 ? (
-        <p className="pg-note">Nobody so far. New attempts show up within a minute.</p>
+        <p className="pg-note">Nobody so far. New attempts are counted once a minute.</p>
       ) : (
         <>
           <ul className="net-list">

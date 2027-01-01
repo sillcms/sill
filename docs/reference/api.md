@@ -205,7 +205,7 @@ In `watch`, a request that the rule would refuse is allowed and counted. In `on`
 
 The client address is the connecting peer unless that peer is in `TRUSTED_PROXIES`, in which case the rightmost untrusted `X-Forwarded-For` hop is used. A write that turns the rule `on`, or changes it while it is `on`, starts a ten-minute confirmation wait and keeps the former rule. `POST .../confirm` must pass the new rule through an `all` network. Without confirmation, every server follows the former rule after the deadline, and one server writes that back. A second change during the wait keeps the first former rule and starts a new ten minutes. Turning `off` or `watch` needs no confirmation.
 
-Turning `on` answers `422` with code `would_lock_out` when the caller's address belongs to no `all` network in the new list. Saving `on` or `watch` with `X-Forwarded-For` or `Forwarded` from a peer outside `TRUSTED_PROXIES` answers `422` with code `proxy_not_trusted` and the peer in `proxy`. `ADMIN_NETWORK_ACCESS=off` leaves the stored rule editable but unapplied, and a rule saved then needs no confirmation; the read answers `source: "environment"` and `applied: false`.
+Turning `on` answers `422` with code `would_lock_out` when the caller's address belongs to no `all` network in the new list. Saving `on` or `watch` with `X-Forwarded-For` or `Forwarded` from a peer outside `TRUSTED_PROXIES` answers `422` with code `proxy_not_trusted` and the peer in `proxy`. `ADMIN_NETWORK_ACCESS=off` leaves the stored rule editable but unapplied, and a rule saved then needs no confirmation, so set it on every server; the read answers `source: "environment"` and `applied: false`.
 
 | Route | Access | Behavior |
 | --- | --- | --- |

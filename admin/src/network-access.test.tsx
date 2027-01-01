@@ -375,7 +375,7 @@ test('watching says who would have been blocked, and off shows no list', async (
   await shows('Would have been blocked, last 7 days');
   await shows('Nobody so far.');
   state.attempts = [{ day: '2027-01-01', last_at: '2027-01-01T09:12:00Z', address: '192.0.2.44', kind: 'sign_in', subject: '', count: 3, blocked_count: 3 }];
-  await page.refresh();
+  await press('Refresh');
   await shows('Blocked: the rule was on then');
   state.current = withNetworks();
   await page.refresh();
