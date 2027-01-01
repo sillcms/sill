@@ -119,7 +119,7 @@ test('the host chooser offers Netlify with its account-wide key warning', async 
   });
   const { host } = await mount('administrator', '/publishing');
   expect(button(host, 'Connect Netlify')).toBeDefined();
-  expect(host.textContent).toContain("Serves the site from Netlify's network. The key reaches every Netlify team you belong to.");
+  expect(host.textContent).toContain("Serves the site from Netlify's network. The key reaches every Netlify team you belong to, except teams with SSO that you did not allow.");
 });
 
 type Handler = (url: URL, init: RequestInit | undefined) => Response | Promise<Response> | undefined;
@@ -651,7 +651,7 @@ test('an accepted key lists the projects and moves focus to the project choice',
   await act(async () => projectOptions()[1]?.click());
   await settle();
   expect(dialog().textContent).toContain('Cloudflare accepted the key. Choose the project.');
-  expect(dialog().textContent).toContain('Publishing replaces what is online at site-two.pages.dev now.');
+  expect(dialog().textContent).toContain("Publishing replaces what is online at site-two.pages.dev now, and at the project's other addresses.");
   expect(dialog().textContent).not.toContain('New project');
   expect(dialog().textContent).not.toContain('Create a new project');
   expect(dialog().querySelector('[role="status"]')?.textContent).toContain('Cloudflare accepted the key.');
@@ -2515,9 +2515,19 @@ test('no site is chosen for the person, and the list and the warning show addres
   expect(projectOptions().map((option) => option.textContent)).toEqual(['site-oneone.example', 'site-twotwo.example']);
   await act(async () => projectOptions()[1]?.click());
   await settle();
-  expect(dialog().textContent).toContain('Publishing replaces what is online at two.example now.');
+  expect(dialog().textContent).toContain("Publishing replaces what is online at two.example now, and at the site's other addresses.");
   expect(button(dialog(), 'Connect')?.disabled).toBe(false);
+
+  // Another key may reach other sites, so the choice goes with the old one.
+  await fill(key, 'second-secret');
+  await act(async () => pressCheckKey());
+  await waitFor(projectPickerOpen, 'the site picker for the second key');
+  expect(dialog().querySelector('[role="combobox"]')?.textContent).toContain('Choose a site');
+  expect(dialog().textContent).toContain('Publishing replaces what is online there now.');
+  expect(button(dialog(), 'Connect')?.disabled).toBe(true);
+
+  await chooseProject('site-two');
   await act(async () => button(dialog(), 'Connect')?.click());
   await waitFor(() => document.querySelector('[role="dialog"]') === null, 'the closed dialog');
-  expect(puts).toEqual([{ kind: 'netlify', key: 'test-secret', project: 'p2' }]);
+  expect(puts).toEqual([{ kind: 'netlify', key: 'second-secret', project: 'p2' }]);
 });

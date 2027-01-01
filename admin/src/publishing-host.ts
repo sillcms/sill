@@ -76,7 +76,7 @@ export const publishingHosts: HostDescription[] = [
   },
   {
     kind: 'netlify', name: 'Netlify', keyHost: 'Netlify',
-    line: "Serves the site from Netlify's network. The key reaches every Netlify team you belong to.",
+    line: "Serves the site from Netlify's network. The key reaches every Netlify team you belong to, except teams with SSO that you did not allow.",
     accountId: false, project: 'site', projectLabel: 'Site', projectValue: 'id',
     accountHelp: '',
     keyPage: 'https://app.netlify.com/user/applications',
@@ -87,7 +87,7 @@ export const publishingHosts: HostDescription[] = [
       'When your team signs in through SSO, allow the token for that team.',
     ],
     keyNote: 'The key acts as you: it reaches everything in every team you belong to, except teams with SSO that you did not allow. Netlify offers no narrower one.',
-    replaceNote: 'Create a new key from the same Netlify account. It reaches everything in every team you belong to.',
+    replaceNote: 'Create a new key from the same Netlify account. It reaches everything in every team you belong to, except teams with SSO that you did not allow.',
     guide: 'https://github.com/sillcms/sill/blob/main/docs/guides/publish-to-netlify.md',
     guideLabel: 'Publish to Netlify guide',
     accepted: 'Netlify accepted the key. Choose the site.',

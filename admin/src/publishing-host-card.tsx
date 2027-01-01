@@ -661,7 +661,9 @@ function ConnectHostForm({ host, open, onClose, onConflict }: { host: Publishing
                     value={field.value}
                     onValueChange={field.onChange}
                     name={field.name}
-                    description={`Publishing replaces what is online ${chosenAddress ? `at ${bareAddress(chosenAddress)}` : 'there'} now.`}
+                    description={chosenAddress
+                      ? `Publishing replaces what is online at ${bareAddress(chosenAddress)} now, and at the ${host.project}'s other addresses.`
+                      : 'Publishing replaces what is online there now.'}
                   />
                   {errors.project?.message && (
                     <p role="alert" className="ui-error">
