@@ -200,6 +200,7 @@ func TestFollowerListensAtTheSecondHostWhenTheFirstIsSilent(t *testing.T) {
 		return client, nil
 	}
 	first := cfg.ConnConfig.Fallbacks[0].Host
+	cfg.ConnConfig.RuntimeParams["application_name"] = "second-host"
 	cfg.BeforeConnect = func(_ context.Context, c *pgx.ConnConfig) error {
 		c.Host = first
 		return nil
@@ -223,7 +224,7 @@ func TestFollowerListensAtTheSecondHostWhenTheFirstIsSilent(t *testing.T) {
 		if time.Now().After(deadline) {
 			t.Fatal("the follower never listened at the second host")
 		}
-		if err := seed.QueryRow(t.Context(), `SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND query = 'LISTEN network_access'`).Scan(&listening); err != nil {
+		if err := seed.QueryRow(t.Context(), `SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND application_name = 'second-host' AND query = 'LISTEN network_access'`).Scan(&listening); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -251,5 +252,49 @@ func TestFollowerReportsTheStopNotTheBrokenConnection(t *testing.T) {
 	defer pool.Close()
 	if err := NewFollower(NewStore(pool, nil), nil).Run(ctx); !errors.Is(err, context.Canceled) {
 		t.Fatalf("Run = %v, want context.Canceled", err)
+	}
+}
+
+// sslmode=prefer gives one host two configurations. It is still one host, and
+// may use the whole time.
+func TestFollowerGivesASingleHostTheWholeTime(t *testing.T) {
+	seed := testdb.Open(t)
+	cfg := seed.Config()
+	dial := cfg.ConnConfig.DialFunc
+	cfg.ConnConfig.Fallbacks = []*pgconn.FallbackConfig{{Host: cfg.ConnConfig.Host, Port: cfg.ConnConfig.Port, TLSConfig: cfg.ConnConfig.TLSConfig}}
+	cfg.ConnConfig.RuntimeParams["application_name"] = "slow-host"
+	cfg.ConnConfig.DialFunc = func(ctx context.Context, network, address string) (net.Conn, error) {
+		conn, err := dial(ctx, network, address)
+		if err == nil {
+			time.Sleep(700 * time.Millisecond)
+		}
+		return conn, err
+	}
+	cfg.BeforeConnect = func(_ context.Context, c *pgx.ConnConfig) error {
+		c.DialFunc = dial
+		return nil
+	}
+	pool, err := pgxpool.NewWithConfig(t.Context(), cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+	follower := NewFollower(NewStore(pool, nil), nil)
+	follower.listenWithin = time.Second
+	ctx, cancel := context.WithCancel(t.Context())
+	var wg sync.WaitGroup
+	wg.Go(func() { _ = follower.Run(ctx) })
+	defer func() {
+		cancel()
+		wg.Wait()
+	}()
+	deadline := time.Now().Add(5 * time.Second)
+	for listening := 0; listening == 0; time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("a single slow host got only part of the time")
+		}
+		if err := seed.QueryRow(t.Context(), `SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND application_name = 'slow-host' AND query = 'LISTEN network_access'`).Scan(&listening); err != nil {
+			t.Fatal(err)
+		}
 	}
 }
