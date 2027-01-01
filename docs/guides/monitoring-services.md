@@ -143,23 +143,50 @@ service:
       exporters: [splunk_hec/metrics]
 ```
 
-For Splunk Observability Cloud, send metrics only, with this exporter:
+Splunk Observability Cloud, for metrics only:
 
 ```yaml
+receivers:
+  otlp:
+    protocols:
+      http:
+        endpoint: 0.0.0.0:4318
+
 exporters:
   signalfx:
     access_token: ${env:SPLUNK_ACCESS_TOKEN}
     realm: ${env:SPLUNK_REALM}
+
+service:
+  pipelines:
+    metrics:
+      receivers: [otlp]
+      exporters: [signalfx]
 ```
 
-For a service that takes OTLP, use `otlp_http` with its base address and headers:
+A service that takes OTLP, for logs and metrics, with its base address and headers:
 
 ```yaml
+receivers:
+  otlp:
+    protocols:
+      http:
+        endpoint: 0.0.0.0:4318
+
 exporters:
   otlp_http:
     endpoint: https://otlp.example.com
     headers:
       x-api-key: ${env:SERVICE_KEY}
+
+service:
+  pipelines:
+    logs:
+      receivers: [otlp]
+      exporters: [otlp_http]
+    metrics:
+      receivers: [otlp]
+      exporters: [otlp_http]
 ```
 
 Add the collector in a `docker-compose.override.yml`, which Docker Compose reads by itself. This one passes the keys for Datadog; name your service's variables instead, and keep their values in `.env`:
@@ -181,9 +208,11 @@ services:
       OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4318
 ```
 
+With a collector for metrics only, replace `OTEL_EXPORTER_OTLP_ENDPOINT` with `OTEL_EXPORTER_OTLP_METRICS_ENDPOINT: http://otel-collector:4318/v1/metrics`, so that Sill sends it no logs. This variable takes the full address.
+
 The collector publishes no port, so only the other containers reach it. Keep it that way: its receiver asks for no key.
 
-Start both with `docker compose --profile app up -d`. **Integrations → Monitoring** then shows `otel-collector:4318` as set by the server's environment, and **Send a test log** works from there. "Accepted" on that page means that the **collector** took the data. Whether the service took it is in the collector's own log: `docker compose logs otel-collector`.
+Start both with `docker compose --profile app up -d`. **Integrations → Monitoring** then shows `otel-collector:4318` as set by the server's environment, and **Send a test log** works from there. With metrics only there is no test log: wait until the page shows when the metrics were last accepted, then look for `cms.jobs.count` in the service. "Accepted" on that page means that the **collector** took the data. Whether the service took it is in the collector's own log: `docker compose logs otel-collector`.
 
 To connect the collector in the admin instead, leave `OTEL_EXPORTER_OTLP_ENDPOINT` out and set `MONITORING_ALLOW_PRIVATE_ADDRESSES: "true"` on the `api` service; Sill otherwise refuses private addresses and plain `http`.
 
