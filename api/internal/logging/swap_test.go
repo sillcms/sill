@@ -552,3 +552,38 @@ func TestConnectionCheckRefusalKeepsTheFailureCodeAndSendsNoRetry(t *testing.T) 
 		t.Fatalf("candidate refusal changed the running status: %+v", status)
 	}
 }
+
+func TestStoredConnectionCheckDoesNotFollowARedirect(t *testing.T) {
+	var targetCalls atomic.Int32
+	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		targetCalls.Add(1)
+		w.Header().Set("Content-Type", "application/x-protobuf")
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer target.Close()
+	var redirectCalls atomic.Int32
+	redirector := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		redirectCalls.Add(1)
+		http.Redirect(w, r, target.URL+"/v1/logs", http.StatusFound)
+	}))
+	defer redirector.Close()
+	shutdown, monitor := swapTestSetup(t)
+	defer func() { _ = shutdown(context.Background()) }()
+
+	result, err := monitor.TestConnection(context.Background(), &ExporterConfig{
+		Address: redirector.URL, HeaderName: "x-api-key", Key: Secret("redirect-key-marker"),
+		Logs: true, Metrics: false, Transport: redirector.Client().Transport,
+	})
+	if err != nil {
+		t.Fatalf("test connection: %v", err)
+	}
+	if result.Accepted || result.Failure != "not_found" {
+		t.Fatalf("result = %+v, want refused as not_found", result)
+	}
+	if got := redirectCalls.Load(); got != 1 {
+		t.Fatalf("redirector calls = %d, want one", got)
+	}
+	if got := targetCalls.Load(); got != 0 {
+		t.Fatalf("redirect target calls = %d, want none", got)
+	}
+}
