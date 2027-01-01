@@ -119,7 +119,7 @@ test('the host chooser offers Netlify with its account-wide key warning', async 
   });
   const { host } = await mount('administrator', '/publishing');
   expect(button(host, 'Connect Netlify')).toBeDefined();
-  expect(host.textContent).toContain("Serves the site from Netlify's network. The key reaches every Netlify team you belong to, except teams with SSO that you did not allow.");
+  expect(host.textContent).toContain("Serves the site from Netlify's network. The key reaches every Netlify team you belong to, except teams that require single sign-on and that you did not allow.");
 });
 
 type Handler = (url: URL, init: RequestInit | undefined) => Response | Promise<Response> | undefined;
@@ -1123,7 +1123,7 @@ test('disconnect asks first, cancel keeps the connection and confirm removes it'
   await act(async () => button(host, 'Disconnect')?.click());
   await waitFor(() => document.querySelector('[role="dialog"], [role="alertdialog"]') !== null, 'the disconnect question');
 
-  expect(dialog().textContent).toContain('Sill deletes the key and stops publishing there. The site stays online at https://site-two.pages.dev until you remove it at Cloudflare Pages. The key itself keeps working until you delete it at Cloudflare.');
+  expect(dialog().textContent).toContain('Sill deletes the key and stops publishing there. The site stays online at https://site-two.pages.dev until you remove it at Cloudflare Pages. Disconnecting does not end the key itself. If it is still active, delete it at Cloudflare.');
   expect([...dialog().querySelectorAll('button')].some((b) => b.textContent === 'Keep connected')).toBe(true);
   await act(async () => [...dialog().querySelectorAll('button')].find((b) => b.textContent === 'Keep connected')?.click());
   await waitFor(() => document.querySelector('[role="dialog"], [role="alertdialog"]') === null, 'the disconnect question to close');
@@ -2182,7 +2182,7 @@ test.each([
   } else {
     expect(account).toBeNull();
     expect(dialog().textContent).not.toContain('Cloudflare');
-    for (const text of ['User settings', 'Applications', 'Personal access tokens', 'New access token', 'expiry date', 'SSO', 'every team you belong to', 'no narrower']) {
+    for (const text of ['User settings', 'Applications', 'Personal access tokens', 'New access token', 'expiry date', 'If a team requires single sign-on, allow the token for that team.', 'teams that require single sign-on and that you did not allow', 'no narrower']) {
       expect(dialog().textContent).toContain(text);
     }
     expect(dialog().querySelector('a[href="https://app.netlify.com/user/applications"]')).not.toBeNull();
@@ -2461,7 +2461,7 @@ for (const host of [
   { kind: 'cloudflare', label: 'Cloudflare Pages', keyHost: 'Cloudflare' },
   { kind: 'netlify', label: 'Netlify', keyHost: 'Netlify' },
 ]) {
-  test(`both ${host.label} dialogs say that the old key still works there`, async () => {
+  test(`both ${host.label} dialogs say to end the old key there`, async () => {
     fakeApi((url) => {
       if (url.pathname.endsWith('/integrations/publishing')) {
         return json({ upload_available: true, upload_unavailable_reason: '', connected: true, environment: null, connection: hostConnection({ kind: host.kind, label: host.label }) });
@@ -2474,12 +2474,12 @@ for (const host of [
     await waitFor(() => button(page, 'Replace key') !== undefined, 'the replace key button');
     await act(async () => button(page, 'Replace key')?.click());
     await waitFor(() => document.querySelector('[role="dialog"]') !== null, 'the replace key dialog');
-    expect(dialog().textContent).toContain(`The old key keeps working until you delete it at ${host.keyHost}.`);
+    expect(dialog().textContent).toContain(`Sill does not end the old key. If it is still active, delete it at ${host.keyHost}.`);
     await act(async () => button(dialog(), 'Cancel')?.click());
     await waitFor(() => document.querySelector('[role="dialog"]') === null, 'the closed dialog');
     await act(async () => button(page, 'Disconnect')?.click());
     await waitFor(() => document.querySelector('[role="alertdialog"]') !== null, 'the disconnect question');
-    expect(dialog().textContent).toContain(`The key itself keeps working until you delete it at ${host.keyHost}.`);
+    expect(dialog().textContent).toContain(`Disconnecting does not end the key itself. If it is still active, delete it at ${host.keyHost}.`);
   });
 }
 

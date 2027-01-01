@@ -391,7 +391,7 @@ function ConnectedHostCard({
             trigger={<Button variant="danger">Disconnect</Button>}
             role="alertdialog"
             title={`Disconnect ${host.name}?`}
-            description={`Sill deletes the key and stops publishing there.${siteGone ? '' : ` The site stays online at ${connection.address} until you remove it at ${host.name}.`} The key itself keeps working until you delete it at ${host.keyHost}.`}
+            description={`Sill deletes the key and stops publishing there.${siteGone ? '' : ` The site stays online at ${connection.address} until you remove it at ${host.name}.`} Disconnecting does not end the key itself. If it is still active, delete it at ${host.keyHost}.`}
           >
             <div className="pg-row pg-end">
               <Button onClick={() => setDisconnectOpen(false)}>Keep connected</Button>
@@ -465,7 +465,7 @@ function ReplaceKeyForm({ host, open, version, onClose, onConflict }: { host: Re
         {host.replaceNote}{' '}
         {host.keyPage && <a href={host.keyPage} target="_blank" rel="noreferrer">Open API tokens at {host.keyHost}</a>}
       </p>
-      <p className="pg-note">The old key keeps working until you delete it at {host.keyHost}. Do that after Sill has saved the new one.</p>
+      <p className="pg-note">Sill does not end the old key. If it is still active, delete it at {host.keyHost}. Do that after Sill has saved the new one.</p>
       <Field label="New API token" error={errors.key?.message} description="Stored encrypted and never shown again.">
         <Input type="password" autoComplete="new-password" spellCheck={false} {...register('key')} />
       </Field>
