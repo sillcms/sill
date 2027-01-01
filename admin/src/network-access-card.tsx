@@ -1,7 +1,7 @@
 import { zodResolver } from '@hookform/resolvers/zod';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ExternalLink } from 'lucide-react';
-import { type FormEvent, useEffect, useState } from 'react';
+import { type FormEvent, useEffect, useRef, useState } from 'react';
 import { Controller, useForm } from 'react-hook-form';
 import { z } from 'zod';
 import { ApiError, errorText } from './api';
@@ -55,8 +55,15 @@ export function NetworkAccessCard({ access }: { access: NetworkAccess }) {
   const [adding, setAdding] = useState<{ range: string }>();
   const [lockOut, setLockOut] = useState(false);
   const [problem, setProblem] = useState('');
+  const now = useRef<HTMLDivElement>(null);
   const mode = choice ?? access.mode;
 
+  // The footer's buttons are disabled once nothing is left to save, and a
+  // disabled button loses the focus. What changed stands at the top.
+  const settle = () => {
+    setChoice(undefined);
+    now.current?.focus();
+  };
   const follow = (saved: NetworkAccess) => {
     queryClient.setQueryData(networkAccessKeys.rule(), saved);
     void queryClient.invalidateQueries({ queryKey: networkAccessKeys.attempts() });
@@ -114,12 +121,12 @@ export function NetworkAccessCard({ access }: { access: NetworkAccess }) {
     });
   const saveMode = (next: NetworkMode) =>
     change({ mode: next }, (saved) => {
-      setChoice(undefined);
+      settle();
       if (!saved.confirm_by) showToast('Network access saved.');
     });
   const turnOff = () =>
     change({ mode: 'off' }, () => {
-      setChoice(undefined);
+      settle();
       showToast('Network access is off.');
     });
   const remove = (network: NetworkAccessNetwork) =>
@@ -134,25 +141,27 @@ export function NetworkAccessCard({ access }: { access: NetworkAccess }) {
       actions={<ModeBadge access={access} />}
       footer={
         <>
-          <Button busy={busy} disabled={mode === access.mode} onClick={() => setChoice(undefined)}>Discard</Button>
+          <Button busy={busy} disabled={mode === access.mode} onClick={settle}>Discard</Button>
           <Button variant="primary" busy={busy} disabled={mode === access.mode} onClick={() => saveMode(mode)}>Save</Button>
         </>
       }
     >
-      {problem && <p role="alert" className="pg-alert">{problem}</p>}
-      {access.source === 'environment' && (
-        <p role="note" className="net-notice">
-          Turned off on the server with <code>ADMIN_NETWORK_ACCESS=off</code>. The rule below is not applied. To use it again, remove that setting and restart Sill.
-        </p>
-      )}
-      {proxy && <ProxyNotice proxy={proxy} />}
-      {access.applied && access.confirm_by && (
-        <Trial key={`trial ${access.version}`} confirmBy={access.confirm_by} busy={busy} onKeep={() => confirm.mutate(access.version)} onTurnOff={turnOff} />
-      )}
-      <div className="net-you">
-        <span>You are at</span>
-        <span className="net-range">{access.address}</span>
-        {proxy ? <Badge tone="err">Your proxy, not you</Badge> : own ? <Badge tone="ok">In {own.name}</Badge> : access.networks.length > 0 && <Badge>Not in the list</Badge>}
+      <div ref={now} role="group" aria-label="Network access now" tabIndex={-1} className="net-part">
+        {problem && <p role="alert" className="pg-alert">{problem}</p>}
+        {access.source === 'environment' && (
+          <p role="note" className="net-notice">
+            Turned off on the server with <code>ADMIN_NETWORK_ACCESS=off</code>. The rule below is not applied. To use it again, remove that setting and restart Sill.
+          </p>
+        )}
+        {proxy && <ProxyNotice proxy={proxy} />}
+        {access.applied && access.confirm_by && (
+          <Trial key={`trial ${access.version}`} confirmBy={access.confirm_by} busy={busy} onKeep={() => confirm.mutate(access.version)} onTurnOff={turnOff} />
+        )}
+        <div className="net-you">
+          <span>You are at</span>
+          <span className="net-range">{access.address}</span>
+          {proxy ? <Badge tone="err">Your proxy, not you</Badge> : own ? <Badge tone="ok">In {own.name}</Badge> : access.networks.length > 0 && <Badge>Not in the list</Badge>}
+        </div>
       </div>
       <div className="ui-field">
         <span className="ui-label">Who can open the admin</span>
@@ -341,7 +350,7 @@ function AddNetworkForm({ open, address, busy, existing, onClose, onAdd, onRefus
       return;
     }
     onClose();
-    showToast(`${values.name} added.`);
+    showToast('Network added.');
   });
   return (
     <form className="net-form" aria-label="Add a network" noValidate onSubmit={(event) => void submit(event)}>

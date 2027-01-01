@@ -116,6 +116,14 @@
 .net-name {
   flex: 1 1 180px;
   min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.net-you > .ui-badge {
+  display: block;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .net-what,
@@ -166,6 +174,10 @@
 }
 
 /* Stays on the page for screen readers, without the gap of an empty row. */
+.net-answers {
+  overflow-wrap: anywhere;
+}
+
 .net-answers:empty {
   position: absolute;
 }

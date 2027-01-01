@@ -178,6 +178,8 @@ test('turning it on asks to keep it, and keeping it ends the wait', async () => 
   await shows('It works for you. Keep it on?');
   expect(card().textContent).toMatch(/goes back to the rule from before in (10:00|9:5\d)/);
   // The seconds tick in sight only; the spoken text changes once a minute.
+  expect(document.activeElement?.getAttribute('aria-label')).toBe('Network access now');
+  expect(document.activeElement?.textContent).toContain('It works for you.');
   const spoken = [...card().querySelectorAll('[role="status"], [aria-live]')].map((e) => e.textContent ?? '').join(' ');
   expect(spoken).toContain('10 minutes');
   expect(spoken).not.toMatch(/\d:\d\d/);
@@ -188,6 +190,16 @@ test('turning it on asks to keep it, and keeping it ends the wait', async () => 
   expect(sent[1]?.body).toEqual({ version: '7f1f6f18-7d6a-4f7d-a8fb-c89f1d9a1001' });
   // The button that had the focus is gone.
   await until(() => card().contains(document.activeElement), 'the focus');
+});
+
+for (const label of ['Discard', 'Save']) test(`the focus stays at the top of the card after ${label}`, async () => {
+  fakeApi(withNetworks({ mode: 'on' }));
+  await mount();
+  await choose('Anyone who can sign in');
+  button(label, card()).focus();
+  await press(label);
+  await until(() => button(label, card()).hasAttribute('disabled'), 'the end of the change');
+  await until(() => document.activeElement?.getAttribute('aria-label') === 'Network access now', 'the focus');
 });
 
 test('a rule that would lock you out is not saved and offers to add your address', async () => {
