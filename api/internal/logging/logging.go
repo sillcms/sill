@@ -82,7 +82,7 @@ func setup(cfg Config, stdout io.Writer) (func(context.Context) error, *Monitor,
 	}))
 
 	monitor := newMonitor()
-	resourceAttrs := []attribute.KeyValue{semconv.ServiceName(service)}
+	resourceAttrs := []attribute.KeyValue{semconv.ServiceName(service), semconv.ServiceInstanceID("123e4567-e89b-42d3-a456-426614174000")}
 	if version != "" {
 		resourceAttrs = append(resourceAttrs, semconv.ServiceVersion(version))
 	}
