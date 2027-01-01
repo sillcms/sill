@@ -374,7 +374,7 @@ func main() {
 	})
 
 	networkAccessStore := netaccess.NewStore(pool, nil)
-	networkAccess := netaccess.NewFollower(networkAccessStore, nil)
+	networkAccess := newNetworkAccessFollower(networkAccessStore, cfg)
 	go func() {
 		if err := networkAccess.Run(ctx); err != nil && ctx.Err() == nil {
 			slog.Error("network access follower stopped", "event", "netaccess.follower_stopped", "err", err)
@@ -722,6 +722,18 @@ func main() {
 	if err := app.Listen(cfg.ListenAddr); err != nil {
 		slog.Error("server stopped", "event", "server.stopped", "err", err)
 	}
+}
+
+func newNetworkAccessFollower(store *netaccess.Store, cfg config.Config) *netaccess.Follower {
+	if cfg.AdminNetworkAccessRule == nil {
+		return netaccess.NewFollower(store, nil)
+	}
+	rule := *cfg.AdminNetworkAccessRule
+	slog.Info("network access rule loaded", "event", "netaccess.configuration_loaded", "source", cfg.AdminNetworkAccessSource, "mode", rule.Mode, "networks", len(rule.Networks))
+	if rule.Mode == "on" && !slices.ContainsFunc(rule.Networks, func(network netaccess.Network) bool { return network.Use == "all" }) {
+		slog.Warn("network access rule has no network for people", "event", "netaccess.configuration_without_people", "source", cfg.AdminNetworkAccessSource)
+	}
+	return netaccess.NewConfiguredFollower(store, nil, rule)
 }
 
 // mustContentModel stops the server when a declared type, field or taxonomy is
