@@ -45,11 +45,13 @@ export function EnvironmentNote({ handOver }: { handOver: HandOver }) {
 
 export function ConnectMonitoring({ handOver, onOpen, onConflict }: { handOver: HandOver; onOpen: () => void; onConflict: () => void }) {
   const [open, setOpen] = useState(false);
+  const saving = useRef(false);
   const button = useHandedFocus(handOver);
   return (
     <Dialog
       open={open}
       onOpenChange={(next) => {
+        if (!next && saving.current) return;
         if (next) onOpen();
         setOpen(next);
       }}
@@ -57,7 +59,7 @@ export function ConnectMonitoring({ handOver, onOpen, onConflict }: { handOver: 
       title="Connect a monitoring service"
       description="Sill tries the connection before it saves it. The service has to accept OpenTelemetry data over HTTP (OTLP)."
     >
-      <ConnectionForm onSaved={() => { handOver.current = true; }} onClose={() => setOpen(false)} onConflict={onConflict} />
+      <ConnectionForm saving={saving} onSaved={() => { handOver.current = true; }} onClose={() => setOpen(false)} onConflict={onConflict} />
     </Dialog>
   );
 }
@@ -80,6 +82,7 @@ export function MonitoringConnectionCard({
   const queryClient = useQueryClient();
   const firstButton = useHandedFocus(handOver);
   const [changeOpen, setChangeOpen] = useState(false);
+  const saving = useRef(false);
   const [removing, setRemoving] = useState<MonitoringConnection | null>(null);
   const refresh = () => queryClient.invalidateQueries({ queryKey: monitoringKeys.status() });
   const sending = useMutation({
@@ -160,6 +163,7 @@ export function MonitoringConnectionCard({
             <Dialog
               open={changeOpen}
               onOpenChange={(next) => {
+                if (!next && saving.current) return;
                 if (next) onChangedElsewhere(false);
                 setChangeOpen(next);
               }}
@@ -167,7 +171,7 @@ export function MonitoringConnectionCard({
               title={`Change ${connection.label}`}
               description={connection.enabled ? 'Sill tries the connection before it saves it.' : 'Sill tries the connection before it saves it. Saving turns sending on.'}
             >
-              <ConnectionForm connection={connection} onClose={() => setChangeOpen(false)} onConflict={() => onChangedElsewhere(true)} />
+              <ConnectionForm saving={saving} connection={connection} onClose={() => setChangeOpen(false)} onConflict={() => onChangedElsewhere(true)} />
             </Dialog>
           </>
         )}
@@ -239,12 +243,12 @@ const FAILURE_FIELD: Partial<Record<MonitoringFailure, 'address' | 'key'>> = {
 };
 
 // The dialog unmounts this form when it closes, so a typed key lives no longer than that.
-function ConnectionForm({ connection, onSaved, onClose, onConflict }: { connection?: MonitoringConnection; onSaved?: () => void; onClose: () => void; onConflict: () => void }) {
+function ConnectionForm({ saving, connection, onSaved, onClose, onConflict }: { saving: RefObject<boolean>; connection?: MonitoringConnection; onSaved?: () => void; onClose: () => void; onConflict: () => void }) {
   const queryClient = useQueryClient();
   // The form belongs to the version it was opened with, also after the status refreshed behind it.
   const [saved] = useState(connection);
   const [schema] = useState(() => connectionSchema(saved));
-  // A save can end after Escape closed the form, when the dialog may already show another form.
+  // Navigation can unmount the form before its save finishes.
   const open = useRef(false);
   useEffect(() => {
     open.current = true;
@@ -273,29 +277,34 @@ function ConnectionForm({ connection, onSaved, onClose, onConflict }: { connecti
   const mayKeepKey = sameTarget(saved, address, header);
 
   const submit = handleSubmit(async ({ key, ...details }) => {
+    saving.current = true;
     try {
-      await saveMonitoringConnection({ ...details, ...(key && { key }), ...(saved && { version: saved.version }) });
-    } catch (error) {
-      if (isConflict(error)) {
-        onConflict();
-        if (open.current) onClose();
-        await queryClient.invalidateQueries({ queryKey: monitoringKeys.status() });
+      try {
+        await saveMonitoringConnection({ ...details, ...(key && { key }), ...(saved && { version: saved.version }) });
+      } catch (error) {
+        if (isConflict(error)) {
+          onConflict();
+          if (open.current) onClose();
+          await queryClient.invalidateQueries({ queryKey: monitoringKeys.status() });
+          return;
+        }
+        const failure = refusedTry(error);
+        if (!failure) {
+          applyServerErrors(error, setError, connectionFields);
+          return;
+        }
+        const field = FAILURE_FIELD[failure];
+        const message = monitoringFailureText(failure, 'admin');
+        if (field) setError(field, { type: 'server', message }, { shouldFocus: true });
+        else setError('root.server', { type: 'server', message: `${message} Nothing was saved.` });
         return;
       }
-      const failure = refusedTry(error);
-      if (!failure) {
-        applyServerErrors(error, setError, connectionFields);
-        return;
-      }
-      const field = FAILURE_FIELD[failure];
-      const message = monitoringFailureText(failure, 'admin');
-      if (field) setError(field, { type: 'server', message }, { shouldFocus: true });
-      else setError('root.server', { type: 'server', message: `${message} Nothing was saved.` });
-      return;
+      if (open.current) onSaved?.();
+      await queryClient.invalidateQueries({ queryKey: monitoringKeys.status() });
+      if (open.current) onClose();
+    } finally {
+      saving.current = false;
     }
-    if (open.current) onSaved?.();
-    await queryClient.invalidateQueries({ queryKey: monitoringKeys.status() });
-    if (open.current) onClose();
   });
 
   return (
