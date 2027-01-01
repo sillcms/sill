@@ -18,6 +18,15 @@ const requestIDKey = "gocms.logging.request_id"
 
 type cacheStateKey struct{}
 
+// RequestLog chooses which requests write a log record.
+type RequestLog int
+
+const (
+	RequestLogNone RequestLog = iota
+	RequestLogAll
+	RequestLogProblems
+)
+
 // Path returns a request path fit for a log record. A preview share link's
 // token is replaced, however the path is spelled: anyone who reads the logs could
 // otherwise open the preview.

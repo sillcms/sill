@@ -18,6 +18,7 @@ import (
 	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
 	"go.opentelemetry.io/otel/sdk/metric/metricdata"
 
+	"gocms/api/internal/logging"
 	"gocms/api/internal/metrics"
 )
 
@@ -135,7 +136,7 @@ func TestMetricsPreserveRequestLogs(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		app := New(Deps{Metrics: instruments, LogRequests: true})
+		app := New(Deps{Metrics: instruments, LogRequests: logging.RequestLogAll})
 		app.Get("/metric-items/:id", func(c fiber.Ctx) error { return c.SendString("ok") })
 		app.Get("/metric-client", func(c fiber.Ctx) error { return fiber.NewError(422) })
 		app.Get("/metric-server", func(c fiber.Ctx) error { return errors.New("secret cause") })

@@ -79,7 +79,7 @@ type Deps struct {
 	SiteName      string
 	Media         *media.Store
 	MediaMaxBytes int64
-	LogRequests   bool
+	LogRequests   logging.RequestLog
 	Menus         *menus.Store
 	Globals       *globals.Store
 	Terms         *terms.Store
@@ -255,7 +255,7 @@ func New(d Deps) *fiber.App {
 	app.Use(requestIDMiddleware)
 	app.Use(admitBodyHeaders(d))
 
-	if d.LogRequests {
+	if d.LogRequests != logging.RequestLogNone {
 		app.Use(logging.RequestLogger())
 	}
 	app.Use(networkAccess(d))

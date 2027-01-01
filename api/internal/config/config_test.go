@@ -10,6 +10,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"gocms/api/internal/logging"
 )
 
 func checkPrivateDirsFromEnv(t *testing.T) error {
@@ -108,6 +110,64 @@ func TestLoadDefaults(t *testing.T) {
 	}
 	if cfg.SiteURL != "http://localhost:8080" || cfg.PublicAPIRate != 120 || len(cfg.TrustedProxies) != 0 {
 		t.Fatalf("public API defaults = %q %d %#v", cfg.SiteURL, cfg.PublicAPIRate, cfg.TrustedProxies)
+	}
+}
+
+func TestLoadReadsLogRequests(t *testing.T) {
+	t.Setenv("DATABASE_URL", "postgres://example")
+	t.Setenv("LOG_REQUESTS", "")
+	cfg, err := Load()
+	if err != nil {
+		t.Fatalf("Load default: %v", err)
+	}
+	if cfg.LogRequests != logging.RequestLogAll {
+		t.Fatalf("default LogRequests = %v, want all", cfg.LogRequests)
+	}
+
+	for _, tc := range []struct {
+		value string
+		want  logging.RequestLog
+	}{
+		{"1", logging.RequestLogAll},
+		{"t", logging.RequestLogAll},
+		{"T", logging.RequestLogAll},
+		{"TRUE", logging.RequestLogAll},
+		{"true", logging.RequestLogAll},
+		{"True", logging.RequestLogAll},
+		{"0", logging.RequestLogNone},
+		{"f", logging.RequestLogNone},
+		{"F", logging.RequestLogNone},
+		{"FALSE", logging.RequestLogNone},
+		{"false", logging.RequestLogNone},
+		{"False", logging.RequestLogNone},
+		{"problems", logging.RequestLogProblems},
+	} {
+		t.Run(tc.value, func(t *testing.T) {
+			t.Setenv("LOG_REQUESTS", tc.value)
+			cfg, err := Load()
+			if err != nil {
+				t.Fatalf("Load: %v", err)
+			}
+			if cfg.LogRequests != tc.want {
+				t.Fatalf("LogRequests = %v, want %v", cfg.LogRequests, tc.want)
+			}
+		})
+	}
+
+	for _, bad := range []string{"PROBLEMS", "yes", "bogus-value"} {
+		t.Run("refuses "+bad, func(t *testing.T) {
+			t.Setenv("LOG_REQUESTS", bad)
+			_, err := Load()
+			if err == nil {
+				t.Fatal("Load accepted the value")
+			}
+			if err.Error() != "LOG_REQUESTS must be true, false or problems" {
+				t.Fatalf("error = %q", err)
+			}
+			if strings.Contains(err.Error(), bad) {
+				t.Fatalf("error repeats the value: %q", err)
+			}
+		})
 	}
 }
 

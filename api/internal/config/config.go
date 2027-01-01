@@ -83,7 +83,7 @@ type Config struct {
 	ExportDir                string
 	LogArchiveDir            string
 	LogArchiveDays           int
-	LogRequests              bool
+	LogRequests              logging.RequestLog
 	WebhookAllowPrivate      bool
 	MonitoringAllowPrivate   bool
 	MediaS3Endpoint          string
@@ -223,7 +223,7 @@ func Load() (Config, error) {
 		BackupRetention:        30 * 24 * time.Hour,
 		ExportDir:              getenv("EXPORT_DIR", "./data/exports"),
 		LogArchiveDir:          os.Getenv("LOG_ARCHIVE_DIR"),
-		LogRequests:            true,
+		LogRequests:            logging.RequestLogAll,
 		MediaS3Endpoint:        os.Getenv("MEDIA_S3_ENDPOINT"),
 		MediaS3Region:          os.Getenv("MEDIA_S3_REGION"),
 		MediaS3Bucket:          os.Getenv("MEDIA_S3_BUCKET"),
@@ -389,11 +389,19 @@ func Load() (Config, error) {
 		c.MediaMaxMB = n
 	}
 	if v := os.Getenv("LOG_REQUESTS"); v != "" {
-		enabled, err := strconv.ParseBool(v)
-		if err != nil {
-			return c, errors.New("LOG_REQUESTS must be a boolean")
+		if v == "problems" {
+			c.LogRequests = logging.RequestLogProblems
+		} else {
+			enabled, err := strconv.ParseBool(v)
+			if err != nil {
+				return c, errors.New("LOG_REQUESTS must be true, false or problems")
+			}
+			if enabled {
+				c.LogRequests = logging.RequestLogAll
+			} else {
+				c.LogRequests = logging.RequestLogNone
+			}
 		}
-		c.LogRequests = enabled
 	}
 	if v := os.Getenv("WEBHOOK_ALLOW_PRIVATE_ADDRESSES"); v != "" {
 		enabled, err := strconv.ParseBool(v)

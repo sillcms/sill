@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"gocms/api/internal/deploy"
+	"gocms/api/internal/logging"
 	"gocms/api/internal/redirects"
 )
 
@@ -35,7 +36,7 @@ func TestAnAddressEscapedTwiceIsNotFound(t *testing.T) {
 		site := httptest.NewServer(origin)
 		t.Cleanup(site.Close)
 		app, err := NewApp(Config{
-			Origin: site.URL, Cache: cache, Redirects: rules, NotFound: notFound, Timeout: time.Second, LogRequests: true, StaticDir: outputDir, Hits: hits,
+			Origin: site.URL, Cache: cache, Redirects: rules, NotFound: notFound, Timeout: time.Second, LogRequests: logging.RequestLogAll, StaticDir: outputDir, Hits: hits,
 			SiteBehavior: func(context.Context) (SiteBehavior, error) { return SiteBehavior{Static: static}, nil },
 		})
 		if err != nil {
