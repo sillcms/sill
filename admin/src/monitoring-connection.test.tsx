@@ -47,13 +47,17 @@ function fakeApi(start: MonitoringOverview) {
   let current = start;
   let refusal: Refusal | undefined;
   let held: Promise<void> | undefined;
+  let heldStatus: Promise<void> | undefined;
   const tests: (string | null)[] = [];
   let testRefused = false;
   const writes: Write[] = [];
   const fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = new URL(String(input), 'http://localhost');
     const method = init?.method ?? 'GET';
-    if (url.pathname === '/api/v1/admin/monitoring') return Response.json({ data: current });
+    if (url.pathname === '/api/v1/admin/monitoring') {
+      await heldStatus;
+      return Response.json({ data: current });
+    }
     if (url.pathname === '/api/v1/admin/monitoring/connection') {
       const body = typeof init?.body === 'string' ? JSON.parse(init.body) : undefined;
       writes.push({ method, body, ifMatch: new Headers(init?.headers).get('If-Match') });
@@ -87,6 +91,11 @@ function fakeApi(start: MonitoringOverview) {
     hold: () => {
       const { promise, resolve } = Promise.withResolvers<void>();
       held = promise;
+      return resolve;
+    },
+    holdStatus: () => {
+      const { promise, resolve } = Promise.withResolvers<void>();
+      heldStatus = promise;
       return resolve;
     },
     become: (next: MonitoringOverview) => { current = next; },
@@ -450,25 +459,50 @@ test('the key field asks the browser for no saved password', async () => {
   expect(input('key').autocomplete).toBe('new-password');
 });
 
-test('a save that ends after its form was closed leaves a newly opened form alone', async () => {
+test.each([['Connect', 'Escape'], ['Connect', 'outside'], ['Save', 'Escape'], ['Save', 'outside']])('%s keeps the form open during a save on %s and allows Escape after refusal', async (action, dismiss) => {
+  const api = fakeApi(action === 'Connect' ? overview() : connected());
+  await using _page = await mount();
+  await shows(action === 'Connect' ? 'Nothing is sent.' : 'KeySaved and hidden');
+  await press(action === 'Connect' ? 'Connect a monitoring service' : 'Change');
+  if (action === 'Connect') await fillIn();
+  api.refuse(422, { detail: 'the monitoring service did not accept the connection', code: 'validation', failure: 'key_refused' });
+  const answer = api.hold();
+  await pressInDialog(action);
+  await until(() => api.writes.length === 1, 'the pending save');
+  await pressInDialog('Cancel');
+  expect(dialog()).not.toBeNull();
+  if (dismiss === 'Escape') await act(async () => dialog()?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })));
+  expect(dialog()).not.toBeNull();
+  const backdrop = document.querySelector<HTMLElement>('.ui-scrim');
+  if (!backdrop) throw new Error('no dialog backdrop');
+  if (dismiss === 'outside') await act(async () => {
+    backdrop.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerType: 'mouse', button: 0 }));
+    backdrop.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, pointerType: 'mouse', button: 0 }));
+    backdrop.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, button: 0 }));
+    backdrop.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, button: 0 }));
+    backdrop.click();
+  });
+  expect(dialog()).not.toBeNull();
+  await act(async () => answer());
+  await shows('The service refused the key. Check the key and the header name.');
+  expect(dialog()?.textContent).toContain('The service refused the key.');
+  await act(async () => dialog()?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })));
+  await until(() => dialog() === null, 'the closed form after refusal');
+});
+
+test('a saved form can be closed while the page still waits for the new status', async () => {
   const api = fakeApi(connected());
   await using _page = await mount();
   await shows('KeySaved and hidden');
   await press('Change');
-  await type('label', 'First');
+  const status = api.holdStatus();
   const answer = api.hold();
   await pressInDialog('Save');
-  const cancel = [...(dialog()?.querySelectorAll('button') ?? [])].find((b) => b.textContent === 'Cancel');
-  expect(cancel).toBeDefined();
-  await act(async () => cancel?.click());
-  expect(dialog()).not.toBeNull();
+  await until(() => api.writes.length === 1, 'the pending save');
+  await act(async () => answer());
   await act(async () => dialog()?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })));
   await until(() => dialog() === null, 'the closed form');
-  await press('Change');
-  await type('label', 'Second');
-  answer();
-  await until(() => document.querySelector('.ui-dlg') !== null && text().includes('First'), 'the first save');
-  expect(input('label').value).toBe('Second');
+  await act(async () => status());
 });
 
 test('the keyboard focus goes on to the new card after connecting and after removing', async () => {
@@ -494,4 +528,16 @@ test('the answer to a test log goes away with the connection it was sent over', 
   await page.refresh();
   await shows('https://other.example.com');
   expect(text()).not.toContain('The service accepted the test log.');
+});
+
+test('an unreadable key only says nothing is sent after this server takes over', async () => {
+  const state = overview({ source: 'admin', connection: connection({ key: 'unreadable' }), up_to_date: false });
+  const api = fakeApi(state);
+  await using page = await mount();
+  await shows(CHANGING);
+  expect(text()).toContain("The saved key can't be read any more. Enter the key again to continue.");
+  expect(text()).not.toContain('so nothing is sent');
+  api.become({ ...state, up_to_date: true });
+  await page.refresh();
+  await shows("The saved key can't be read any more, so nothing is sent. Enter the key again to continue.");
 });

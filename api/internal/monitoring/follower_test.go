@@ -1,7 +1,9 @@
 package monitoring_test
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"log/slog"
@@ -506,4 +508,130 @@ func TestFollowerFollowsNoVersionAfterAFailedSwitch(t *testing.T) {
 	if follower.Follows(uuid.Nil) || follower.Follows(connection.Version) {
 		t.Fatal("the follower names a version after a failed switch")
 	}
+}
+
+func TestFollowerWarnsOncePerFailedVersion(t *testing.T) {
+	pool := testdb.Open(t)
+	store, err := monitoring.NewStore(pool, "test session encryption key", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	input := monitoring.Input{Label: "Off", Address: "https://secret.example", HeaderName: "X-Private-Key", Key: logging.Secret("private-key"), Logs: true}
+	connection, err := store.Connect(t.Context(), input, testdb.User(t, pool, "administrator"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	off := false
+	connection, err = store.Update(t.Context(), connection.ID, connection.Version, monitoring.Settings{Enabled: &off})
+	if err != nil {
+		t.Fatal(err)
+	}
+	firstVersion := connection.Version
+	monitor := testMonitor(t)
+	attempts := make(chan chan error)
+	var armed atomic.Bool
+	if err := monitor.OnMeterProvider(func(metric.MeterProvider) error {
+		if !armed.Load() {
+			return nil
+		}
+		answer := make(chan error)
+		attempts <- answer
+		return <-answer
+	}); err != nil {
+		t.Fatal(err)
+	}
+	var output bytes.Buffer
+	previous := slog.Default()
+	slog.SetDefault(slog.New(slog.NewJSONHandler(&output, nil)))
+	defer slog.SetDefault(previous)
+	follower := monitoring.NewFollower(store, monitor, nil)
+	follower.CheckInterval = time.Millisecond
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan struct{})
+	armed.Store(true)
+	go func() { defer close(done); _ = follower.Run(ctx) }()
+	var pending chan error
+	defer func() {
+		defer armed.Store(false)
+		cancel()
+		if pending != nil {
+			pending <- nil
+		}
+		select {
+		case <-done:
+		case answer := <-attempts:
+			answer <- nil
+			<-done
+		}
+	}()
+	next := func() {
+		t.Helper()
+		select {
+		case pending = <-attempts:
+		case <-time.After(3 * time.Second):
+			t.Fatal("no switch attempt")
+		}
+	}
+	finish := func(err error) { pending <- err; pending = nil }
+	check := func(want int) {
+		t.Helper()
+		lines := strings.Split(strings.TrimSpace(output.String()), "\n")
+		if output.Len() == 0 || len(lines) != want {
+			t.Fatalf("switch warnings = %d bytes %q, want %d records", output.Len(), output.String(), want)
+		}
+		for _, line := range lines {
+			var record map[string]any
+			if err := json.Unmarshal([]byte(line), &record); err != nil {
+				t.Fatal(err)
+			}
+			if record["level"] != "WARN" || record["event"] != "monitoring.switch_failed" || record["msg"] != "the monitoring connection could not be applied; it will be retried" || len(record) != 4 {
+				t.Fatalf("unexpected warning: %s", line)
+			}
+		}
+	}
+	failure := errors.New("https://secret.example X-Private-Key private-key: switch failed")
+	next()
+	finish(failure)
+	next()
+	check(1)
+	finish(failure)
+	next()
+	check(1)
+	finish(nil)
+	for deadline := time.Now().Add(3 * time.Second); !follower.Follows(firstVersion); time.Sleep(time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("successful switch never followed")
+		}
+	}
+	label := "Renamed"
+	connection, err = store.Update(t.Context(), connection.ID, connection.Version, monitoring.Settings{Label: &label})
+	if err != nil {
+		t.Fatal(err)
+	}
+	next()
+	finish(nil)
+	for deadline := time.Now().Add(3 * time.Second); !follower.Follows(connection.Version); time.Sleep(time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("renamed connection never followed")
+		}
+	}
+	if _, err := pool.Exec(t.Context(), `UPDATE monitoring_connections SET version = $1 WHERE id = $2`, firstVersion, connection.ID); err != nil {
+		t.Fatal(err)
+	}
+	next()
+	finish(failure)
+	next()
+	check(2)
+	finish(failure)
+	next()
+	check(2)
+	label = "Another version"
+	if _, err := store.Update(t.Context(), connection.ID, firstVersion, monitoring.Settings{Label: &label}); err != nil {
+		t.Fatal(err)
+	}
+	finish(failure)
+	next()
+	finish(failure)
+	next()
+	check(3)
 }

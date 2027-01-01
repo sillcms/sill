@@ -323,7 +323,7 @@ func registerMonitoringRoutes(adm fiber.Router, d Deps) {
 			}
 			runsShown = func() bool { return d.MonitoringFollows != nil && d.MonitoringFollows(shown) }
 		}
-		otherVersion := fiber.NewError(fiber.StatusConflict, "The server that answered is taking over a change of this connection. Try again in a minute.")
+		otherVersion := fiber.NewError(fiber.StatusConflict, "This server doesn't run the connection the page shows. Reload the page, or try again in a minute.")
 		result, err := d.Monitoring.TestLogIf(c.Context(), runsShown)
 		switch {
 		case errors.Is(err, logging.ErrMonitoringSwitched), !runsShown():

@@ -214,7 +214,7 @@ The collector publishes no port, so only the other containers reach it. Keep it 
 
 Start both with `docker compose --profile app up -d`. **Integrations → Monitoring** then shows `otel-collector:4318` as set by the server's environment, and **Send a test log** works from there. With metrics only there is no test log: wait until the page shows when the metrics were last accepted, then look for `cms.jobs.count` in the service. "Accepted" on that page means that the **collector** took the data. Whether the service took it is in the collector's own log: `docker compose logs otel-collector`.
 
-To connect the collector in the admin instead, leave `OTEL_EXPORTER_OTLP_ENDPOINT` out and set `MONITORING_ALLOW_PRIVATE_ADDRESSES: "true"` on the `api` service; Sill otherwise refuses private addresses and plain `http`.
+To connect the collector in the admin instead, leave `OTEL_EXPORTER_OTLP_ENDPOINT` out and set `MONITORING_ALLOW_PRIVATE_ADDRESSES: "true"` on the `api` service; Sill otherwise refuses private addresses and plain `http`. Enter `http://otel-collector:4318` as the address. The form also requires a header name and a key, although the collector asks for neither: enter `X-Collector` and any word.
 
 ## When nothing arrives
 

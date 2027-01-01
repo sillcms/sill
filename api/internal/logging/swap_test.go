@@ -668,7 +668,7 @@ func TestASwapDuringRegistrationLeavesTheNewMeterProvider(t *testing.T) {
 
 func TestANilMonitorSendsNoTestLog(t *testing.T) {
 	var monitor *Monitor
-	if _, err := monitor.TestLog(context.Background()); !errors.Is(err, ErrMonitoringLogsOff) {
+	if _, err := monitor.TestLogIf(context.Background(), func() bool { return true }); !errors.Is(err, ErrMonitoringLogsOff) {
 		t.Fatalf("error = %v, want %v", err, ErrMonitoringLogsOff)
 	}
 }
