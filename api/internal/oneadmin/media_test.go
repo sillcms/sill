@@ -198,6 +198,61 @@ func TestAdminMediaStripsCredentialsAndCookies(t *testing.T) {
 	}
 }
 
+func TestAdminMediaDropsTheReadBodyBeforeTheFrontDoor(t *testing.T) {
+	type seen struct {
+		body             string
+		contentLength    int64
+		transferEncoding []string
+		trailerHeader    []string
+		trailer          http.Header
+	}
+	seenCh := make(chan seen, 2)
+	gateway := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, err := io.ReadAll(r.Body)
+		if err != nil {
+			seenCh <- seen{body: "read error: " + err.Error()}
+			return
+		}
+		seenCh <- seen{
+			body:             string(body),
+			contentLength:    r.ContentLength,
+			transferEncoding: append([]string(nil), r.TransferEncoding...),
+			trailerHeader:    append([]string(nil), r.Header.Values("Trailer")...),
+			trailer:          r.Trailer.Clone(),
+		}
+		w.Header().Set("X-Media-Answer", "front-door")
+		_, _ = w.Write([]byte("front answer"))
+	}))
+	defer gateway.Close()
+	handler := oneadmin.NewHandler(oneadmin.Config{SiteOrigin: gateway.URL})
+
+	for _, method := range []string{http.MethodGet, http.MethodHead} {
+		req := httptest.NewRequest(method, "/media/photo.png", strings.NewReader("browser body"))
+		req.Header.Set("Trailer", "X-Checksum")
+		req.TransferEncoding = []string{"chunked"}
+		req.Trailer = http.Header{"X-Checksum": []string{"abc"}}
+		res := httptest.NewRecorder()
+		handler.ServeHTTP(res, req)
+
+		if res.Code != http.StatusOK || res.Header().Get("X-Media-Answer") != "front-door" {
+			t.Errorf("%s answer = %d %q, want the unchanged front-door answer", method, res.Code, res.Header().Get("X-Media-Answer"))
+		}
+		got := <-seenCh
+		if got.body != "" {
+			t.Errorf("%s forwarded body = %q, want none", method, got.body)
+		}
+		if got.contentLength != 0 {
+			t.Errorf("%s forwarded Content-Length = %d, want 0", method, got.contentLength)
+		}
+		if len(got.transferEncoding) != 0 {
+			t.Errorf("%s forwarded Transfer-Encoding = %#v, want none", method, got.transferEncoding)
+		}
+		if len(got.trailerHeader) != 0 || len(got.trailer) != 0 {
+			t.Errorf("%s forwarded trailers = header %#v trailer %#v, want none", method, got.trailerHeader, got.trailer)
+		}
+	}
+}
+
 func TestAdminMediaKeepsThePortBoundary(t *testing.T) {
 	root := t.TempDir()
 	if err := os.WriteFile(filepath.Join(root, "index.html"), []byte("admin shell"), 0o600); err != nil {

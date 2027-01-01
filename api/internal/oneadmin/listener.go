@@ -76,6 +76,11 @@ func NewHandler(cfg Config) http.Handler {
 		Transport: &http.Transport{ResponseHeaderTimeout: mediaAnswerTimeout, IdleConnTimeout: 90 * time.Second, DisableCompression: true},
 		Rewrite: func(r *httputil.ProxyRequest) {
 			r.SetURL(siteTarget)
+			r.Out.Body = http.NoBody
+			r.Out.GetBody = nil
+			r.Out.ContentLength = 0
+			r.Out.TransferEncoding = nil
+			r.Out.Trailer = nil
 			r.Out.Header = http.Header{}
 			for _, name := range mediaRequestHeaders {
 				if values, ok := r.In.Header[name]; ok {
