@@ -55,6 +55,33 @@ func TestCounterBoundsAndFlush(t *testing.T) {
 	}
 }
 
+func TestCounterLastUsedAtKeepsTheLaterTime(t *testing.T) {
+	pool := testdb.Open(t)
+	s := netaccess.NewStore(pool, nil)
+	_, err := s.Save(t.Context(), "watch", []netaccess.NetworkInput{{ID: "office", Name: "Office", Range: "192.0.2.0/24", Use: "all"}}, uuid.Nil, uuid.Nil, "192.0.2.1", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := netaccess.NewCounter(pool)
+	first := time.Date(2027, time.January, 1, 12, 0, 0, 100000000, time.UTC)
+	later := time.Date(2027, time.January, 1, 12, 0, 0, 100001000, time.UTC)
+	c.Used("office", first)
+	if err := c.Flush(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	c.Used("office", later)
+	if err := c.Flush(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	state, err := s.Read(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if state.Networks[0].LastUsedAt == nil || !state.Networks[0].LastUsedAt.Equal(later) {
+		t.Fatalf("last_used_at = %v, want %v", state.Networks[0].LastUsedAt, later)
+	}
+}
+
 func TestCounterCapsTheStoredRows(t *testing.T) {
 	pool := testdb.Open(t)
 	s := netaccess.NewStore(pool, nil)

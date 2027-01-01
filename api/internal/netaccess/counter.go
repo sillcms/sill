@@ -112,7 +112,7 @@ func (c *Counter) Flush(ctx context.Context) error {
 		}
 		if len(used) > 0 {
 			_, err := tx.Exec(ctx, `UPDATE network_access SET networks = (SELECT coalesce(jsonb_agg(
-				CASE WHEN $1::jsonb ? (n->>'id') THEN jsonb_set(n, '{last_used_at}', greatest(coalesce(n->'last_used_at','null'::jsonb), $1::jsonb->(n->>'id'))) ELSE n END), '[]'::jsonb)
+				CASE WHEN $1::jsonb ? (n->>'id') THEN jsonb_set(n, '{last_used_at}', to_jsonb(greatest(coalesce((n->>'last_used_at')::timestamptz, '-infinity'::timestamptz), ($1::jsonb->>(n->>'id'))::timestamptz))) ELSE n END), '[]'::jsonb)
 				FROM jsonb_array_elements(networks) n) WHERE id`, used)
 			if err != nil {
 				return err
