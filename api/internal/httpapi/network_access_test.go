@@ -39,6 +39,7 @@ func TestNetworkAccessRefusesBeforeCredentials(t *testing.T) {
 	for _, path := range []string{
 		"/api/v1/admin/me", "/api/v1/admin/login", "/API/V1/ADMIN/login", "/api/v1/admin/login/",
 		"/api//v1/admin/login", "/api/v1/%61dmin/login", "/mcp", "/MCP/", "/oauth/token", "/oauth/authorize",
+		"/api/v1/admin/entries/..%2f..%2f..%2f..%2fhealthz",
 	} {
 		t.Run(path, func(t *testing.T) {
 			req := httptest.NewRequest("POST", path, strings.NewReader(`{"password":"secret"}`))
