@@ -570,6 +570,55 @@ func TestNetworkAccessRecordsValidCredentialNamesPassively(t *testing.T) {
 	}
 }
 
+func TestNetworkAccessLooksUpAtMostFiveSubjectsASecond(t *testing.T) {
+	pool := testdb.Open(t)
+	store := netaccess.NewStore(pool, nil)
+	if _, err := store.Save(t.Context(), "on", []netaccess.NetworkInput{{ID: "office", Name: "Office", Range: "192.0.2.0/24", Use: "all"}}, uuid.Nil, uuid.Nil, "192.0.2.1", nil); err != nil {
+		t.Fatal(err)
+	}
+	follower := netaccess.NewFollower(store, nil)
+	if err := follower.Refresh(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	counter := netaccess.NewCounter(pool)
+	limiter := auth.NewRateLimiter(5, time.Second)
+	now := time.Now()
+	limiter.Now = func() time.Time { return now }
+	app, _ := newAppWithPool(t, pool, func(d *httpapi.Deps) {
+		_, testPeer, _ := net.ParseCIDR("0.0.0.0/32")
+		d.TrustedProxies = []*net.IPNet{testPeer}
+		d.NetworkAccess = follower
+		d.NetworkAccessCounter = counter
+		d.NetworkAccessSubjectLookup = limiter
+	})
+	for range 6 {
+		req := httptest.NewRequest("GET", "/api/v1/admin/me", nil)
+		req.Header.Set("Authorization", "Bearer "+adminToken)
+		req.Header.Set("X-Forwarded-For", "198.51.100.30")
+		resp, err := app.Test(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = resp.Body.Close()
+		if resp.StatusCode != 403 {
+			t.Fatalf("status = %d, want 403", resp.StatusCode)
+		}
+	}
+	if err := counter.Flush(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	var named, unnamed int
+	if err := pool.QueryRow(t.Context(), `SELECT
+		coalesce(sum(count) FILTER (WHERE subject = 'test'), 0),
+		coalesce(sum(count) FILTER (WHERE subject = ''), 0)
+		FROM network_access_attempts WHERE address = '198.51.100.30'`).Scan(&named, &unnamed); err != nil {
+		t.Fatal(err)
+	}
+	if named != 5 || unnamed != 1 {
+		t.Fatalf("subject lookups named/unnamed = %d/%d, want 5/1", named, unnamed)
+	}
+}
+
 func TestNetworkAccessBlockedList(t *testing.T) {
 	pool := testdb.Open(t)
 	store := netaccess.NewStore(pool, nil)
