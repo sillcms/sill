@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"context"
 	"errors"
 	"log/slog"
 	"net"
@@ -73,7 +74,9 @@ func registerNetworkAccessRoutes(adm fiber.Router, d Deps) {
 		if d.NetworkAccess == nil {
 			return
 		}
-		if err := d.NetworkAccess.Refresh(c.Context()); err != nil {
+		ctx, cancel := context.WithTimeout(c.Context(), 5*time.Second)
+		defer cancel()
+		if err := d.NetworkAccess.Refresh(ctx); err != nil {
 			slog.WarnContext(c.Context(), "the changed network rule applies here after the next read", "event", "network_access.refresh_failed", "err", err)
 		}
 	}
