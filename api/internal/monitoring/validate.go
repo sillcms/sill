@@ -125,7 +125,7 @@ func NormalizeAddress(raw string, allowPrivate bool) (string, error) {
 	address := strings.TrimSuffix(raw, "/")
 	host := u.Hostname()
 	if metadataAddress(host) {
-		return "", ValidationError{Msg: "address must not point to cloud metadata", Field: "address"}
+		return "", ValidationError{Msg: "address must be the address of a monitoring service, not an internal address of the cloud provider", Field: "address"}
 	}
 	if !allowPrivate && !botauth.PublicHost(host) {
 		return "", ValidationError{Msg: "address must point to a public address", Field: "address"}

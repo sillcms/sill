@@ -222,7 +222,11 @@ func registerMonitoringRoutes(adm fiber.Router, d Deps) {
 		if err != nil {
 			return err
 		}
-		noteAudit(c, auditNote{ObjectID: connection.ID.String(), ObjectName: connection.Label})
+		note := auditNote{ObjectID: connection.ID.String(), ObjectName: connection.Label}
+		if exists {
+			note.Action = "monitoring.connection_change"
+		}
+		noteAudit(c, note)
 		return sendData(c, fiber.StatusOK, connection)
 	})
 

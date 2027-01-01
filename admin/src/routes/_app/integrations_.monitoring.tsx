@@ -5,7 +5,7 @@ import { sessionQuery } from '../../api';
 import { can } from '../../capabilities';
 import { formatDateTime } from '../../format';
 import { cannotUse, monitoringFailureText, monitoringKeys, monitoringQuery, sendMonitoringTestLog, type MonitoringOverview, type MonitoringSignalStatus, type MonitoringTestResult } from '../../monitoring';
-import { ConnectMonitoring, MonitoringConnectionCard } from '../../monitoring-connection-card';
+import { ConnectMonitoring, EnvironmentNote, MonitoringConnectionCard } from '../../monitoring-connection-card';
 import { Badge, type BadgeTone } from '../../ui/Badge';
 import { Button } from '../../ui/Button';
 import { Card, EmptyState, LoadError, Page, PageHeader } from '../../ui/Page';
@@ -60,7 +60,7 @@ function MonitoringContent({ status, testAnswer, testing, onTest }: { status: Us
     </EmptyState></>;
   }
   return <>{failed}{changed}{changing}
-    {source === 'environment' && <p className="pg-note">The server's environment decides where logs and metrics go.</p>}
+    {source === 'environment' && <EnvironmentNote key={connection ? 'overruling' : 'alone'} handOver={handOver} />}
     {connection && <MonitoringConnectionCard connection={connection} waiting={source === 'environment'} upToDate={upToDate} handOver={handOver} onChangedElsewhere={setChangedElsewhere} />}
     {(source === 'environment' || connection?.enabled) && <Card title="Status" className="integration-category">
       {cannotUse(status.data) && <p role="status" className="pg-note">This server can't use the connection. Its log says why.</p>}

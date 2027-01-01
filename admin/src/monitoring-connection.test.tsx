@@ -58,7 +58,7 @@ function fakeApi(start: MonitoringOverview) {
       await held;
       if (refusal) return Response.json(refusal.body, { status: refusal.status });
       if (method === 'DELETE') {
-        current = overview();
+        current = current.source === 'environment' ? { ...current, connection: null } : overview();
         return new Response(null, { status: 204 });
       }
       const { key: _key, version: _version, ...details } = body;
@@ -347,6 +347,15 @@ test('the environment decides: no form, and a waiting connection can only be rem
   expect(text()).toContain('This connection is not used while the environment decides.');
   expect(buttons()).toContain('Remove');
   for (const absent of ['Connect a monitoring service', 'Change', 'Turn sending off', 'Turn sending on']) expect(buttons()).not.toContain(absent);
+});
+
+test('removing a connection the environment overrules leaves the keyboard focus on the page', async () => {
+  fakeApi(overview({ logs: ON, metrics: ON, source: 'environment', connection: connection() }));
+  await using _page = await mount();
+  await shows('This connection is not used while the environment decides.');
+  await press('Remove');
+  await pressInDialog('Remove');
+  await until(() => document.activeElement?.textContent === "The server's environment decides where logs and metrics go.", 'the focus on the note');
 });
 
 test('a failure of a stored connection names no environment variable', async () => {

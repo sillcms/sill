@@ -114,6 +114,7 @@
 .pg-card-ht {
   flex: 1 1 auto;
   min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .pg-card-h h2 {
@@ -285,6 +286,7 @@
 
 .pg-dl dd {
   margin: 0;
+  overflow-wrap: anywhere;
   color: var(--mut);
 }
 

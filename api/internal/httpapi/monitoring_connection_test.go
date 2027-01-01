@@ -202,7 +202,7 @@ func TestConnectingAMonitoringServiceChecksThenStoresIt(t *testing.T) {
 
 func TestReplacingAMonitoringConnectionVersionsAndReusesOnlyAnUnchangedKey(t *testing.T) {
 	tester := &fakeMonitoringConnectionTester{}
-	app, _ := newApp(t, func(d *httpapi.Deps) {
+	app, pool := newApp(t, func(d *httpapi.Deps) {
 		monitoringConnectionDeps(t, d)
 		d.MonitoringConnectionTester = tester
 	})
@@ -260,6 +260,10 @@ func TestReplacingAMonitoringConnectionVersionsAndReusesOnlyAnUnchangedKey(t *te
 	}
 	if strings.Contains(string(raw), "second-key-marker") {
 		t.Fatalf("replacement answer contains the key: %s", raw)
+	}
+	rows := auditRows(t, pool)
+	if len(rows) != 3 || rows[0].Action != "monitoring.connection_change" || rows[1].Action != "monitoring.connection_change" || rows[2].Action != "monitoring.connection_connect" {
+		t.Fatalf("audit rows = %+v, want one connect and two changes", rows)
 	}
 }
 

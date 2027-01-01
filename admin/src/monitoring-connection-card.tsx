@@ -28,14 +28,19 @@ const isConflict = (error: unknown) => error instanceof ApiError && error.status
 // the button that had it is gone.
 export type HandOver = RefObject<boolean>;
 
-function useHandedFocus(handOver: HandOver) {
-  const button = useRef<HTMLButtonElement>(null);
+function useHandedFocus<T extends HTMLElement = HTMLButtonElement>(handOver: HandOver) {
+  const target = useRef<T>(null);
   useEffect(() => {
     if (!handOver.current) return;
     handOver.current = false;
-    button.current?.focus();
+    target.current?.focus();
   }, [handOver]);
-  return button;
+  return target;
+}
+
+export function EnvironmentNote({ handOver }: { handOver: HandOver }) {
+  const note = useHandedFocus<HTMLParagraphElement>(handOver);
+  return <p ref={note} tabIndex={-1} className="pg-note">The server's environment decides where logs and metrics go.</p>;
 }
 
 export function ConnectMonitoring({ handOver, onOpen, onConflict }: { handOver: HandOver; onOpen: () => void; onConflict: () => void }) {
@@ -92,7 +97,7 @@ export function MonitoringConnectionCard({
     mutationFn: removeMonitoringConnection,
     meta: { errorToast: false },
     onSuccess: async () => {
-      handOver.current = !waiting;
+      handOver.current = true;
       await refresh();
       setRemoving(null);
     },
