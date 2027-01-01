@@ -79,7 +79,7 @@ variables themselves, so vendor tokens for them go in
 `service.version`. On shutdown the exporters flush within 5 seconds. Without
 an endpoint or stored connection, nothing is exported.
 
-A monitoring service can also be connected through the admin API; see
+A monitoring service can also be connected in the admin; see
 [Connect a service in the admin](#connect-a-service-in-the-admin). Any
 `OTEL_EXPORTER_OTLP_ENDPOINT`, `OTEL_EXPORTER_OTLP_LOGS_ENDPOINT` or
 `OTEL_EXPORTER_OTLP_METRICS_ENDPOINT` wins over that stored connection.
@@ -118,7 +118,15 @@ These collectors add no database queries to visitor requests.
 
 ## Connect a service in the admin
 
-The admin API stores one monitoring-service connection: a label, a base address, one header name and key, and a switch each for logs and metrics, at least one of them on. Sill adds `/v1/logs` and `/v1/metrics` to the base address. Connecting or replacing first tries the connection, as does turning it or a signal on: one test log when logs are on, one empty metrics export when metrics are on, without retrying and for ten seconds at most. A refused try saves nothing and answers with one of the fixed failure codes. Connecting, changing and removing reach every API server without a restart, within a minute even when a server misses the database notice. The form on **Integrations → Monitoring** follows separately.
+An administrator connects one service under **Integrations → Monitoring**, without the server's environment and without a restart:
+
+1. Choose **Connect a monitoring service**.
+2. Enter a name, the service's OTLP address, the name of the header that carries the key, and the key. The key is the whole value of the header, with a word such as `Basic` or `Bearer` in front when the service asks for it.
+3. Choose whether to send logs, metrics or both, then **Connect**. Sill tries the service first and saves nothing when it refuses.
+
+**Change** keeps the saved key while the address and the header name stay the same, and asks for it again when one of them changes. Saving a change also turns sending on. **Turn sending off** keeps the connection for later; **Remove** deletes the address and the key.
+
+Sill stores one monitoring-service connection: a label, a base address, one header name and key, and a switch each for logs and metrics, at least one of them on. Sill adds `/v1/logs` and `/v1/metrics` to the base address. Connecting or replacing first tries the connection, as does turning it or a signal on: one test log when logs are on, one empty metrics export when metrics are on, without retrying and for ten seconds at most. A refused try saves nothing and answers with one of the fixed failure codes. Connecting, changing and removing reach every API server without a restart, within a minute even when a server misses the database notice.
 
 The address is an absolute `https` URL without credentials, a query or a fragment, and it must be public. `MONITORING_ALLOW_PRIVATE_ADDRESSES=true` also allows plain `http` and loopback and private addresses for a collector on the same network; link-local and cloud metadata addresses stay refused. The header name is a valid HTTP field name, but not one HTTP or the exporter sets. The key is sealed in the database and the API only ever says `saved` or `unreadable`; no answer, log line, error or audit row carries the key or the service's answer. A stored connection follows no redirect and uses no proxy from the environment. When a server starts without `MONITORING_ALLOW_PRIVATE_ADDRESSES` and the stored address needs it, that server sends nothing and logs the warning `monitoring.address_refused`. A server whose `SESSION_ENCRYPTION_KEY` can't open the saved key also sends nothing and logs `monitoring.key_unreadable`; enter the key again. A restored database keeps the connection off until an administrator turns it on, which tries it again. When an endpoint variable configures monitoring, connecting through the admin answers `409` because the environment wins; a connection stored earlier can still be changed or removed. Turning it on tries it, but the server's logs and metrics keep going where the environment says.
 
@@ -136,14 +144,16 @@ A failure on the page is one of these fixed sentences:
 
 | Code | Sentence |
 | --- | --- |
-| `key_refused` | The service refused the key. Check the key in OTEL_EXPORTER_OTLP_HEADERS. |
-| `not_found` | The service has nothing at this address. Check OTEL_EXPORTER_OTLP_ENDPOINT. |
+| `key_refused` | The service refused the key. |
+| `not_found` | The service has nothing at this address. |
 | `rejected` | The service refused the data. |
 | `rate_limited` | The service gets more than it allows. |
 | `service_error` | The service had an error of its own. |
 | `unreachable` | Sill can't reach the service. |
 | `certificate` | Sill doesn't trust the service's certificate. |
 | `timeout` | The service didn't answer in time. |
+
+For the key and the address the page adds what to check: the variable when the server's environment sets the service, the field of the connection when an administrator connected it.
 
 ## Slow database queries
 

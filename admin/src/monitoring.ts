@@ -1,15 +1,17 @@
 import { queryOptions } from '@tanstack/react-query';
 import type { components } from '../../web/src/lib/api/admin-schema';
-import { api } from './api';
+import { ApiError, api } from './api';
 
-export type MonitoringStatus = components['schemas']['MonitoringStatus'];
+export type MonitoringOverview = components['schemas']['MonitoringOverview'];
+export type MonitoringConnection = components['schemas']['MonitoringConnection'];
+export type MonitoringConnectionInput = components['schemas']['MonitoringConnectionInput'];
 export type MonitoringSignalStatus = components['schemas']['MonitoringSignalStatus'];
 export type MonitoringTestResult = components['schemas']['MonitoringTestResult'];
 export type MonitoringFailure = NonNullable<MonitoringTestResult['failure']>;
 
-export const MONITORING_FAILURE_TEXT: Record<MonitoringFailure, string> = {
-  key_refused: 'The service refused the key. Check the key in OTEL_EXPORTER_OTLP_HEADERS.',
-  not_found: 'The service has nothing at this address. Check OTEL_EXPORTER_OTLP_ENDPOINT.',
+const FAILURE_TEXT: Record<MonitoringFailure, string> = {
+  key_refused: 'The service refused the key.',
+  not_found: 'The service has nothing at this address.',
   rejected: 'The service refused the data.',
   rate_limited: 'The service gets more than it allows.',
   service_error: 'The service had an error of its own.',
@@ -18,6 +20,29 @@ export const MONITORING_FAILURE_TEXT: Record<MonitoringFailure, string> = {
   timeout: "The service didn't answer in time.",
 };
 
+// What to check depends on where the connection was set.
+const ENVIRONMENT_HINT: Partial<Record<MonitoringFailure, string>> = {
+  key_refused: 'Check the key in OTEL_EXPORTER_OTLP_HEADERS.',
+  not_found: 'Check OTEL_EXPORTER_OTLP_ENDPOINT.',
+};
+const CONNECTION_HINT: Partial<Record<MonitoringFailure, string>> = {
+  key_refused: 'Check the key and the header name.',
+  not_found: 'Check the address.',
+  unreachable: 'Check the address.',
+};
+
+export function monitoringFailureText(failure: MonitoringFailure, source: MonitoringOverview['source']): string {
+  const hint = (source === 'environment' ? ENVIRONMENT_HINT : CONNECTION_HINT)[failure];
+  return hint ? `${FAILURE_TEXT[failure]} ${hint}` : FAILURE_TEXT[failure];
+}
+
+// The fixed code of a try the service did not accept, or undefined for any other error.
+export function refusedTry(error: unknown): MonitoringFailure | undefined {
+  if (!(error instanceof ApiError)) return undefined;
+  return failureCodes.find((code) => code === error.problem.failure);
+}
+const failureCodes: MonitoringFailure[] = ['key_refused', 'not_found', 'rejected', 'rate_limited', 'service_error', 'unreachable', 'certificate', 'timeout'];
+
 export const monitoringKeys = {
   all: ['monitoring'] as const,
   status: () => [...monitoringKeys.all, 'status'] as const,
@@ -25,10 +50,30 @@ export const monitoringKeys = {
 
 export const monitoringQuery = queryOptions({
   queryKey: monitoringKeys.status(),
-  queryFn: async ({ signal }) => (await api<{ data: MonitoringStatus }>('/monitoring', { signal })).data,
-  refetchInterval: 10_000,
+  queryFn: async ({ signal }) => (await api<{ data: MonitoringOverview }>('/monitoring', { signal })).data,
+  // A connection that was just saved reaches this server within moments.
+  refetchInterval: ({ state }) => (state.data && notPickedUp(state.data) ? 2_000 : 10_000),
 });
 
 export function sendMonitoringTestLog() {
   return api<{ data: MonitoringTestResult }>('/monitoring/test', { method: 'POST' });
+}
+
+// Whether the stored connection is on while this server still sends nothing.
+export function notPickedUp({ source, connection, logs, metrics }: MonitoringOverview): boolean {
+  return source === 'admin' && !!connection?.enabled && connection.key === 'saved' && ((connection.logs && !logs.on) || (connection.metrics && !metrics.on));
+}
+
+export function saveMonitoringConnection(input: MonitoringConnectionInput) {
+  return api<{ data: MonitoringConnection }>('/monitoring/connection', { method: 'PUT', body: JSON.stringify(input) });
+}
+
+const ifMatch = (version: string) => ({ 'If-Match': `"${version}"` });
+
+export function setMonitoringSending(enabled: boolean, version: string) {
+  return api<{ data: MonitoringConnection }>('/monitoring/connection', { method: 'PATCH', body: JSON.stringify({ enabled }), headers: ifMatch(version) });
+}
+
+export function removeMonitoringConnection(version: string) {
+  return api<void>('/monitoring/connection', { method: 'DELETE', headers: ifMatch(version) });
 }
