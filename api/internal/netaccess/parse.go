@@ -68,7 +68,8 @@ func ParseRule(data []byte, trusted []netip.Prefix) (Rule, error) {
 	if err != nil {
 		return Rule{}, err
 	}
-	var versionNode, modeNode, networksNode *yaml.Node
+	var versionNode, modeNode, networksNode, gatewayNode *yaml.Node
+	gatewayLine := 0
 	for _, entry := range entries {
 		switch entry.key.Value {
 		case "version":
@@ -77,6 +78,9 @@ func ParseRule(data []byte, trusted []netip.Prefix) (Rule, error) {
 			modeNode = entry.value
 		case "networks":
 			networksNode = entry.value
+		case "gateway":
+			gatewayNode = entry.value
+			gatewayLine = entry.key.Line
 		default:
 			return Rule{}, documentError(entry.key.Line, "unknown key %q", shorten(entry.key.Value))
 		}
@@ -159,15 +163,99 @@ func ParseRule(data []byte, trusted []netip.Prefix) (Rule, error) {
 			positions = append(positions, position)
 		}
 	}
-	rule, err := Validate(mode, inputs, trusted)
+	gateway := Gateway{Mode: "off"}
+	if gatewayNode != nil {
+		gateway, err = parseGatewayDocument(gatewayNode, gatewayLine)
+		if err != nil {
+			return Rule{}, err
+		}
+	}
+	var rule Rule
+	rule, err = Validate(mode, inputs, trusted)
 	if err != nil {
 		return Rule{}, validateDocumentError(err, modeNode, networksNode, positions)
 	}
+	rule.Gateway = gateway
 	for i := range rule.Networks {
 		network := &rule.Networks[i]
 		network.ID = network.Range.String() + "/" + network.Use
 	}
 	return rule, nil
+}
+
+func parseGatewayDocument(node *yaml.Node, mappingLine int) (Gateway, error) {
+	if node.Kind != yaml.MappingNode {
+		return Gateway{}, documentError(node.Line, "gateway must be a mapping")
+	}
+	entries, err := mappingEntries(node, "")
+	if err != nil {
+		return Gateway{}, err
+	}
+	var modeNode *yaml.Node
+	fieldLines := map[string]int{}
+	var in Gateway
+	for _, entry := range entries {
+		fieldLines[entry.key.Value] = entry.value.Line
+		text := func() (string, error) {
+			if entry.value.Kind != yaml.ScalarNode || entry.value.Tag != "!!str" {
+				return "", documentError(entry.value.Line, "gateway %s must be text", entry.key.Value)
+			}
+			return entry.value.Value, nil
+		}
+		switch entry.key.Value {
+		case "mode":
+			modeNode = entry.value
+			if entry.value.Kind != yaml.ScalarNode || entry.value.Tag != "!!str" && entry.value.Tag != "!!bool" {
+				return Gateway{}, documentError(entry.value.Line, "gateway mode must be text")
+			}
+			if entry.value.Value == "true" || entry.value.Value == "false" {
+				return Gateway{}, documentError(entry.value.Line, "gateway mode must be off, watch or on; true and false are not modes")
+			}
+			in.Mode = entry.value.Value
+		case "provider":
+			value, err := text()
+			if err != nil {
+				return Gateway{}, err
+			}
+			in.Provider = value
+		case "team_domain":
+			value, err := text()
+			if err != nil {
+				return Gateway{}, err
+			}
+			in.TeamDomain = value
+		case "audience":
+			value, err := text()
+			if err != nil {
+				return Gateway{}, err
+			}
+			in.Audience = value
+		default:
+			return Gateway{}, documentError(entry.key.Line, "unknown key %q", shorten(entry.key.Value))
+		}
+	}
+	if modeNode == nil {
+		return Gateway{}, documentError(mappingLine, "gateway mode is required")
+	}
+	gateway, err := ValidateGateway(in)
+	if err != nil {
+		var validation ValidationError
+		if !errors.As(err, &validation) {
+			return Gateway{}, err
+		}
+		line := mappingLine
+		switch validation.Field {
+		case "gateway.mode":
+			line = modeNode.Line
+		case "gateway.provider", "gateway.team_domain", "gateway.audience":
+			field := strings.TrimPrefix(validation.Field, "gateway.")
+			if fieldLine := fieldLines[field]; fieldLine != 0 {
+				line = fieldLine
+			}
+		}
+		return Gateway{}, documentError(line, "%s", validation.Msg)
+	}
+	return gateway, nil
 }
 
 // syntaxError hides the text after an unknown alias's star, which the library
