@@ -39,7 +39,7 @@ groups:
         labels: { severity: warning }
         annotations:
           summary: A job was given up after all its retries
-          description: Look for the log records of that time with level error.
+          description: The error is stored with the job, in the column errors of the table river_job.
       - alert: SillMailNotDelivered
         expr: round(sum by (job) (increase(cms_mail_messages_total{result=~"refused|failed"}[30m]))) > 3
         labels: { severity: warning }

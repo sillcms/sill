@@ -85,6 +85,7 @@ visitor ──▶ Go front door :8080 ──(cache miss)──▶ Astro renderer
 | **Media** | Uploads with size limits and metadata stripping for JPEG, PNG and WebP (GIF, AVIF and PDF are stored as uploaded), local or S3-compatible storage, translatable alt text and captions |
 | **Themes** | `starter`, `business` and `twentytwentyfive`, chosen in the admin with an accent colour and logo and a preview before you save, light and dark, WCAG AA contrast in both modes, WordPress-style template resolution (`page-about.astro`, `category-news.astro`) |
 | **Agents** | MCP server with per-user API tokens, OAuth 2.1 sign-in for the admin API, OpenAPI and API catalog discovery, problem-detail errors, cursor paging and idempotency keys |
+| **Logs and monitoring** | Structured JSON logs on stdout; logs and metrics sent over OpenTelemetry to the service you already use, connected in the admin or by environment variables; steps for Grafana Cloud, groundcover, Datadog, Splunk, Better Stack and any other OpenTelemetry service, some through a collector; a status that shows whether the data arrives; a Grafana dashboard and Prometheus alert rules. See [the guide](docs/guides/monitoring-services.md) |
 | **Operations** | Docker and Railway deploy guides, database backups with a restore drill, the `sill` CLI for users and JSON Lines import and export |
 
 Coming next: plugins, one table per content type, WPML and Rank Math import, and more admin screens. See the [roadmap](https://github.com/sillcms/sill/issues?q=is%3Aissue+is%3Aopen+label%3Aepic).
@@ -159,7 +160,7 @@ The API listener answers two probes. `GET /healthz` only proves the process is a
 | [Caching and publishing](docs/guides/caching-and-publishing.md) | Front door, cache tags, publishers, redirects |
 | [Media storage](docs/guides/media-storage.md) | Local, S3, R2, CORS and migration |
 | [Email](docs/guides/email.md) | Sender, DNS check, which notifications send mail, tests and failed mail |
-| [Monitoring services](docs/guides/monitoring-services.md) | Sending logs and metrics to Grafana Cloud, groundcover, Datadog, Splunk or a collector |
+| [Monitoring services](docs/guides/monitoring-services.md) | Sending logs and metrics to Grafana Cloud, groundcover, Datadog, Splunk, Better Stack or a collector, with a dashboard and alerts |
 | [Webhooks](docs/guides/webhooks.md) | Outgoing webhooks for publish, update, unpublish and delete |
 | [Backups](docs/guides/backups.md) | Database dumps, media backups and the restore drill |
 | [Hosting](docs/guides/hosting.md), [Docker](docs/guides/deploy-docker.md), [Railway](docs/guides/deploy-railway.md) | Recommended hosts, and how to deploy Sill on your own server |
