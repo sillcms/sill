@@ -189,6 +189,7 @@ func TestNetworkAccessFromConfiguration(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(pool.Close)
+	counter := netaccess.NewCounter(pool)
 	var store *netaccess.Store
 	var follower *netaccess.Follower
 	app, _ := newAppWithPool(t, pool, trustEveryProxy, func(d *httpapi.Deps) {
@@ -196,6 +197,7 @@ func TestNetworkAccessFromConfiguration(t *testing.T) {
 		follower = netaccess.NewConfiguredFollower(store, nil, rule)
 		d.NetworkAccess = follower
 		d.NetworkAccessStore = store
+		d.NetworkAccessCounter = counter
 	})
 	personWithPassword(t, pool, "configured-network@example.test")
 	if _, err := pool.Exec(t.Context(), `UPDATE users SET role = 'administrator' WHERE email = 'configured-network@example.test'`); err != nil {
@@ -276,8 +278,11 @@ func TestNetworkAccessFromConfiguration(t *testing.T) {
 	if status != 200 || !strings.Contains(string(body), `"allowed_for_people":true`) || !strings.Contains(string(body), `"allowed_for_tokens":true`) {
 		t.Fatalf("check inside = %d %s, want both allowed", status, body)
 	}
+	if err := counter.Flush(t.Context()); err != nil {
+		t.Fatal(err)
+	}
 	if got := ruleQueries.Load(); got != 0 {
-		t.Fatalf("reading and checking the configured rule ran %d network rule queries, want 0", got)
+		t.Fatalf("reading, checking and counting through the configured rule ran %d network rule queries, want 0", got)
 	}
 
 	status, body = send("GET", "/api/v1/admin/security/network-access/blocked", "203.0.113.5", adminToken, nil, "")
